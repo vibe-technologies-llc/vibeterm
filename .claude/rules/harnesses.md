@@ -47,4 +47,5 @@ What follows from it:
 - **It redraws a tall region many times a second.** Synchronized updates and damage by the row are what
   keep that steady, and scrolling back while it writes does not jump.
 - **A session is recorded and replayed as a test.** What a harness writes is kept as bytes beside the
-  screen it should leave, so one that changed is noticed without running it.
+  screen it should leave, so one that changed is noticed without running it. Kept so far are the first screens of
+  Claude Code, Codex and OpenCode, each run without an account.
