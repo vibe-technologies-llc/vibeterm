@@ -97,7 +97,7 @@ mod tests {
     use std::{
         env, fs,
         num::{NonZeroU16, NonZeroU32},
-        path::PathBuf,
+        path::{Path, PathBuf},
         process,
         time::{Duration, Instant},
     };
@@ -127,6 +127,16 @@ mod tests {
         }
 
         fn said_by(&self, shell: &str, typed: &str, until: &str) -> Option<String> {
+            self.said_in(shell, None, typed, until)
+        }
+
+        fn said_in(
+            &self,
+            shell: &str,
+            folder: Option<&Path>,
+            typed: &str,
+            until: &str,
+        ) -> Option<String> {
             let path = ["/usr/bin", "/bin"]
                 .map(|folder| PathBuf::from(folder).join(shell))
                 .into_iter()
@@ -139,7 +149,7 @@ mod tests {
             let program = Program::shell(path)
                 .marking_its_prompts(&self.0.join("scripts"), Some(&environment))
                 .unwrap();
-            let session = Session::start(&program, None, Some(&environment), GRID, CELL).unwrap();
+            let session = Session::start(&program, folder, Some(&environment), GRID, CELL).unwrap();
             let start = Instant::now();
             let mut said = String::new();
             let mut bytes = [0; 4096];
@@ -228,6 +238,42 @@ mod tests {
     #[test]
     fn zsh_deletes_one_piece_of_a_path_at_a_time() {
         deletes_a_piece_of_a_path("zsh", ".zshrc");
+    }
+
+    fn tells_a_folder_with_special_characters_whole(shell: &str, file: &str) {
+        let home = Home::with(&format!("folder-{shell}"), file, "");
+        let folder = home.0.join("a 100% #1?done");
+
+        fs::create_dir_all(&folder).unwrap();
+
+        let Some(said) = home.said_in(shell, Some(&folder), "printf '<%s>' done\nexit\n", "<done>")
+        else {
+            return;
+        };
+
+        let osc7 = said
+            .split("\x1b]7;file://")
+            .nth(1)
+            .and_then(|rest| rest.split('\x07').next());
+        let expected_tail = format!(
+            "/{}/a 100%25 %231%3Fdone",
+            home.0.file_name().unwrap().to_str().unwrap()
+        );
+
+        assert!(
+            osc7.is_some_and(|address| address.ends_with(&expected_tail)),
+            "expected OSC 7 ending in {expected_tail:?}, got {osc7:?} from {said:?}"
+        );
+    }
+
+    #[test]
+    fn bash_tells_a_folder_with_special_characters_whole() {
+        tells_a_folder_with_special_characters_whole("bash", ".bashrc");
+    }
+
+    #[test]
+    fn zsh_tells_a_folder_with_special_characters_whole() {
+        tells_a_folder_with_special_characters_whole("zsh", ".zshrc");
     }
 
     #[test]

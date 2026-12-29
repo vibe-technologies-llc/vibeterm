@@ -11,10 +11,17 @@ if [[ -o interactive ]]; then
     }
 
     _vibeterm_begins() {
+        emulate -L zsh
+
+        local folder
+
         print -rn -- $'\e]133;A\a'
 
         if [[ $PWD != *[[:cntrl:]]* ]]; then
-            print -rn -- $'\e]7;file://'${HOST-}${PWD//\%/%25}$'\a'
+            folder=${PWD//\%/%25}
+            folder=${folder//\#/%23}
+            folder=${folder//\?/%3F}
+            print -rn -- $'\e]7;file://'${HOST-}${folder}$'\a'
         fi
     }
 

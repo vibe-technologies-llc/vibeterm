@@ -35,12 +35,15 @@ __vibeterm_line() {
 }
 
 __vibeterm_ended() {
-    local code=$?
+    local code=$? folder
 
     builtin printf '\e]133;D;%s\a' "$code"
 
     if [[ $PWD != *[[:cntrl:]]* ]]; then
-        builtin printf '\e]7;file://%s%s\a' "${HOSTNAME-}" "${PWD//%/%25}"
+        folder=${PWD//%/%25}
+        folder=${folder//\#/%23}
+        folder=${folder//\?/%3F}
+        builtin printf '\e]7;file://%s%s\a' "${HOSTNAME-}" "$folder"
     fi
 
     __vibeterm_known=$(__vibeterm_number)
