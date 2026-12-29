@@ -363,8 +363,9 @@ mod tests {
 
     use flate2::{Compression, write::ZlibEncoder};
     use vibeterm_core::PixelSize;
+    use zune_jpeg::{JpegDecoder, zune_core::bytestream::ZCursor};
 
-    use super::Job;
+    use super::{Job, MOST_BYTES};
     use crate::{
         Error, Picture, Result, base64,
         kitty::{Command, Format, Medium},
@@ -649,5 +650,133 @@ mod tests {
 
             let _ = done(two_by_one(Format::Png), &broken);
         }
+    }
+
+    fn as_jpeg() -> Vec<u8> {
+        base64::decoded(A_JPEG.as_bytes()).unwrap()
+    }
+
+    fn jpeg_header_size(bytes: &[u8]) -> Option<PixelSize> {
+        let mut decoder = JpegDecoder::new(ZCursor::new(bytes));
+
+        decoder.decode_headers().ok()?;
+
+        let (width, height) = decoder.dimensions()?;
+
+        Some(PixelSize {
+            width: width as u32,
+            height: height as u32,
+        })
+    }
+
+    #[test]
+    fn a_jpeg_cut_at_any_length_is_refused_or_of_its_headers_size() {
+        let whole = as_jpeg();
+        let command = Command {
+            format: Format::AsItBegins,
+            ..Command::default()
+        };
+
+        assert!(matches!(
+            done(command.clone(), &whole[..whole.len() / 2]),
+            Err(Error::NotJpeg { .. })
+        ));
+
+        for length in 0..whole.len() {
+            if let Ok(picture) = done(command.clone(), &whole[..length]) {
+                assert_eq!(
+                    picture.size(),
+                    PixelSize {
+                        width: 8,
+                        height: 8
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn no_jpeg_however_broken_does_harm() {
+        let whole = as_jpeg();
+        let command = Command {
+            format: Format::AsItBegins,
+            ..Command::default()
+        };
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+
+        for _ in 0..3000 {
+            let mut broken = whole.clone();
+
+            for _ in 0..=seed % 4 {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+
+                let place = seed as usize % broken.len();
+
+                broken[place] = (seed >> 32) as u8;
+            }
+
+            broken.truncate(1 + (seed >> 40) as usize % whole.len());
+
+            if let Ok(picture) = done(command.clone(), &broken) {
+                assert_eq!(Some(picture.size()), jpeg_header_size(&broken));
+            }
+        }
+    }
+
+    #[test]
+    fn a_jpeg_whose_header_claims_a_huge_size_is_refused_before_allocating() {
+        let whole = as_jpeg();
+        let sof = whole
+            .windows(2)
+            .position(|pair| pair == [0xff, 0xc0])
+            .unwrap();
+
+        let with_size = |width: u16, height: u16| {
+            let mut huge = whole.clone();
+
+            huge[sof + 5..sof + 7].copy_from_slice(&height.to_be_bytes());
+            huge[sof + 7..sof + 9].copy_from_slice(&width.to_be_bytes());
+
+            done(
+                Command {
+                    format: Format::AsItBegins,
+                    ..Command::default()
+                },
+                &huge,
+            )
+        };
+
+        assert!(matches!(
+            with_size(12_000, 12_000),
+            Err(Error::TooLarge { most: MOST_BYTES })
+        ));
+        assert!(matches!(
+            with_size(u16::MAX, u16::MAX),
+            Err(Error::NotJpeg { .. })
+        ));
+    }
+
+    #[test]
+    fn a_compressed_stream_that_unpacks_beyond_the_bound_is_refused() {
+        let chunk = [0_u8; 1 << 20];
+        let mut compressed = ZlibEncoder::new(Vec::new(), Compression::best());
+
+        for _ in 0..(MOST_BYTES / chunk.len()) + 64 {
+            compressed.write_all(&chunk).unwrap();
+        }
+
+        let mut payload = compressed.finish().unwrap();
+
+        assert!(payload.len() < 1 << 20, "{}", payload.len());
+
+        *payload.last_mut().unwrap() ^= 0xff;
+
+        let header = format!("Gf=32,s=2,v=1,o=z;{}", base64::encoded(&payload));
+        let command = Command::read(header.as_bytes()).unwrap();
+        let outcome = Job { command }.done().picture;
+
+        assert!(matches!(outcome, Err(Error::TooLarge { most: MOST_BYTES })));
     }
 }
