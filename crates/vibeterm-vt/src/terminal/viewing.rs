@@ -115,7 +115,7 @@ impl Terminal {
         let size = self.settings.size;
         let columns = size.columns.get();
         let on_screen = self.first_line_on_screen();
-        let is_another = view.is_new || view.size != size;
+        let is_another = view.is_new || view.size != size || self.seen_in != view.id;
         let (top, shift) = self.glided(view, is_another);
 
         let rows_above = on_screen - top;
@@ -129,6 +129,7 @@ impl Terminal {
         view.size = size;
         view.cell = self.settings.cell;
         view.is_new = false;
+        self.seen_in = view.id;
         view.is_inverse = self.modes.inverse_screen;
         view.shift = shift;
         view.rows_above = rows_above;

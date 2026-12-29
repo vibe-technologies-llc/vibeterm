@@ -1,12 +1,12 @@
 use vibeterm_config::Design;
 
 use super::{
-    Chrome, ChromeLook, Part, Placed, STATE, Seen, draw_state, parts_from_the_right,
+    Chrome, ChromeLook, Cover, Part, Placed, STATE, Seen, draw_state, parts_from_the_right,
     scrolled_to_show, window_parts,
 };
 use crate::{
     Along, Entrance, Glider, Icon, Ink, Lifted, Measure, Moving, Rect, Size, Sketch, State, Tab,
-    TabId, Tabs, Tint, mixed,
+    TabId, Tabs, Tint, mixed, sketch::named,
 };
 
 pub const HEIGHT: f32 = 40.0;
@@ -61,6 +61,7 @@ pub fn draw_island(rect: Rect, on: &mut Sketch<'_>) {
             width: on.thin(),
             reach: if is_large { on.of(26.0) } else { 0.0 },
         }),
+        is_held: false,
     });
     on.moving(Moving::ClipTo(Glider::Island));
 }
@@ -91,6 +92,7 @@ pub fn laid_out(tabs: &Tabs, window: Rect, measure: &Measure, look: ChromeLook) 
             ..window
         },
         gap: None,
+        held: None,
         strip: Rect::default(),
         tabs: Vec::new(),
         parts: Vec::new(),
@@ -192,18 +194,20 @@ fn written(
     let widest = measure.of(WIDEST_TITLE);
 
     let title = match (is_named, look.is_named) {
-        (true, true) => {
-            measure.fitted_at_both_ends(&format!("{} {}", place + 1, tab.title), widest, is_focused)
-        }
+        (true, true) => measure.fitted_at_both_ends(
+            &format!("{} {}", place + 1, tab.name().whole),
+            widest,
+            is_focused,
+        ),
 
-        (true, false) => measure.fitted_at_both_ends(&tab.title, widest, is_focused),
+        (true, false) => measure.fitted_at_both_ends(&tab.name().whole, widest, is_focused),
         (false, _) => String::new(),
     };
     let saying = match state {
         State::Running(percent) => format!("{percent}%"),
 
         _ if is_focused && fullness == Fullness::Whole && !look.is_named => {
-            measure.fitted_in(Size::Small, &tab.says, measure.of(WIDEST_SAYING))
+            measure.fitted_in(Size::Small, tab.says(), measure.of(WIDEST_SAYING))
         }
 
         _ => String::new(),
@@ -251,6 +255,14 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
         }
     }
 
+    on.moving(Moving::Glow {
+        who: named("scrim"),
+        rect: seen.window,
+        tint: Tint::solid(wear.ground).faded(0.62),
+        radius: 0.0,
+        is_on: seen.look.cover == Some(Cover::Settings),
+    });
+
     let Some(island) = chrome.gap else {
         return;
     };
@@ -259,34 +271,28 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     on.enter(Entrance::Tabs, (0.0, 0.0));
     on.clip_to(Some(chrome.strip));
 
-    if let Some((_, placed)) = chrome
-        .placed(seen.tabs)
-        .find(|(tab, _)| seen.is_focused(tab))
-    {
-        super::lens(
-            placed.rect,
-            placed.rect.height / 2.0,
-            Along::Across,
-            wear.ground,
-            on,
-        );
-    }
-
     let fullness = chrome.fullness(seen, on.measure);
 
-    for (place, (tab, placed)) in chrome.placed(seen.tabs).enumerate() {
-        let written = written(
-            place,
-            tab,
-            seen.tabs.focused().id,
-            fullness,
-            seen.look,
-            on.measure,
-        );
+    chrome.draw_tabs(
+        seen,
+        on,
+        |placed, on| {
+            super::lens(
+                placed.rect,
+                placed.rect.height / 2.0,
+                Along::Across,
+                wear.ground,
+                chrome.is_held(placed),
+                on,
+            );
+        },
+        |place, tab, placed, on| {
+            let focused = seen.tabs.focused().id;
+            let written = written(place, tab, focused, fullness, seen.look, on.measure);
 
-        draw_pip(tab, placed.rect, &written, seen, on);
-    }
-
+            draw_pip(tab, placed.rect, &written, seen, on);
+        },
+    );
     on.clip_to(None);
 
     if let Some(new) = chrome.part_rect(Part::OpenTab) {
@@ -297,10 +303,7 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
             (wear.raised, wear.faint)
         };
 
-        if is_pointed {
-            on.fill(new, behind, new.height / 2.0);
-        }
-
+        on.glow(Part::OpenTab, new, behind, new.height / 2.0, is_pointed);
         on.icon_within(new, 12.0, Icon::Plus, colour, behind);
     }
 
@@ -338,9 +341,13 @@ fn draw_pip(tab: &Tab, rect: Rect, written: &Written, seen: &Seen<'_>, on: &mut 
         wear.raised
     };
 
-    if !is_focused && behind != wear.raised {
-        on.fill(rect, behind, rect.height / 2.0);
-    }
+    on.glow(
+        Part::Tab(tab.id),
+        rect,
+        behind,
+        rect.height / 2.0,
+        !is_focused && behind != wear.raised,
+    );
 
     let glyph = Rect::new(rect.x + on.of(5.0), rect.y, on.of(STATE), rect.height);
     let between = on.of(BETWEEN);
@@ -381,14 +388,14 @@ fn draw_tip(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     let line = on.measure.plain.height;
     let title = on
         .measure
-        .fitted_at_both_ends(&tab.title, on.of(360.0), false);
+        .fitted_at_both_ends(&tab.name().whole, on.of(360.0), false);
     let widest = on
         .measure
         .width_of(&title)
-        .max(on.measure.width_in(Size::Small, &tab.says));
+        .max(on.measure.width_in(Size::Small, tab.says()));
 
     let width = (widest + 2.0 * aside).min(seen.window.width).ceil();
-    let height = if tab.says.is_empty() {
+    let height = if tab.says().is_empty() {
         line + on.of(10.0)
     } else {
         2.0 * line + on.of(10.0)
@@ -403,18 +410,20 @@ fn draw_tip(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     let row = |place: f32| {
         Rect::new(
             tip.x + aside,
-            tip.y + tip.height / 2.0 - line * if tab.says.is_empty() { 0.5 } else { 1.0 }
+            tip.y + tip.height / 2.0 - line * if tab.says().is_empty() { 0.5 } else { 1.0 }
                 + line * place,
             tip.width - 2.0 * aside,
             line,
         )
     };
 
+    on.enter(Entrance::Tip(tab.id), (0.0, -6.0));
     on.card(tip, wear.raised, on.of(9.0));
     on.left(row(0.0), &title, Ink::of(wear.text, wear.raised));
     on.left(
         row(1.0),
-        &tab.says,
+        tab.says(),
         Ink::of(wear.faint, wear.raised).small(),
     );
+    on.entered();
 }

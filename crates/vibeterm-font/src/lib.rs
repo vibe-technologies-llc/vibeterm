@@ -5,6 +5,7 @@ mod fitted;
 mod fonts;
 mod preferences;
 mod prose;
+mod remembered;
 mod sfnt;
 mod typesetter;
 

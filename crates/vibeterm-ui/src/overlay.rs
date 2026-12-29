@@ -1,4 +1,5 @@
 mod message;
+mod palette;
 mod question;
 mod search;
 
@@ -7,10 +8,11 @@ use vibeterm_core::Rgb;
 
 pub use self::{
     message::Message,
+    palette::{Entry, Palette, Picked},
     question::{Answer, Question},
     search::{Search, Searched},
 };
-use crate::{Chrome, Ink, Measure, Part, Rect, Sketch, TabId, TextField};
+use crate::{Chrome, Glider, Ink, Measure, Part, Rect, Sketch, TabId, TextField};
 
 const PALETTE_TOP: f32 = 56.0;
 
@@ -101,7 +103,8 @@ pub fn draw_field(
     let before = on.measure.width_of(field.before_the_cursor());
     let scrolled = (before + caret - rect.width).max(0.0);
 
-    on.clip_to(Some(rect));
+    let outer = on.clip_within(rect);
+
     on.write(
         rect.x - scrolled,
         y,
@@ -124,7 +127,7 @@ pub fn draw_field(
         );
     }
 
-    on.clip_to(None);
+    on.clip_to(outer);
 }
 
 fn draw_choice(
@@ -146,7 +149,7 @@ fn draw_choice(
     on.middle(rect, text, Ink::of(colour, behind));
 
     if is_chosen {
-        on.ring(rect, radius);
+        on.ring(Glider::Answer, rect, radius);
     }
 }
 

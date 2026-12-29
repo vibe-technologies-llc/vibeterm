@@ -30,7 +30,7 @@ what wins when two of these disagree:
 
 Linux and Wayland only. No X11, no server-side decorations, no OpenGL or CPU fallback renderer.
 
-**It is young and whole**: a window with tabs, a terminal, pictures, notifications, settings and themes. No
+**It is young and whole**: a window with tabs, panes, a terminal, pictures, notifications, settings and themes. No
 release has been made. A rules file says what the code does; what is settled and not written is under
 *Decided*, and moves up in the commit that lands it.
 
@@ -46,7 +46,7 @@ vibeterm              bin: the command line, the loop, wiring
   ├── vibeterm-render     what is seen, turned into what the GPU draws
   │     ├── vibeterm-vk       Vulkan behind a safe API; the one crate with `unsafe`
   │     ├── vibeterm-font     finding fonts, cell metrics, shaping and rasterizing
-  │     ├── vibeterm-ui       tabs, chrome, settings in five designs: state and layout, no drawing
+  │     ├── vibeterm-ui       tabs, panes, chrome, settings in five designs: state and layout, no drawing
   │     └── vibeterm-vt       parser, grid, scrollback, modes, damage
   │           └── vibeterm-image    image protocols and decoding
   ├── vibeterm-wayland    connection, window, input, clipboard
@@ -67,7 +67,8 @@ What the layering protects:
 - **The interface knows nothing of the GPU.** `vibeterm-ui` says what is where; `vibeterm-render`
   draws it with the same passes as the cells.
 - **Only `vibeterm-vk` holds `unsafe`** and only `vibeterm-render` and the binary reach it.
-- **Only the binary knows every crate.** It owns the threads, and nothing calls back into it.
+- **Only the binary knows every crate.** It owns the threads, and nothing calls back into it. One process
+  holds every window (`latency.md`).
 
 ## Commands
 

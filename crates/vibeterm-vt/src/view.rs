@@ -1,4 +1,8 @@
-use std::{ops::Range, time::Instant};
+use std::{
+    ops::Range,
+    sync::atomic::{AtomicU64, Ordering},
+    time::Instant,
+};
 
 use vibeterm_core::{CellSize, GridSize, Position};
 use vibeterm_image::Place;
@@ -70,6 +74,7 @@ pub struct View {
     pub(crate) glide: Glide,
     pub(crate) rows_above: u64,
     pub(crate) is_new: bool,
+    pub(crate) id: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -115,6 +120,8 @@ impl Glide {
 
 impl View {
     pub fn new(size: GridSize, cell: CellSize) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+
         Self {
             size,
             cell,
@@ -133,6 +140,7 @@ impl View {
             glide: Glide::default(),
             rows_above: 0,
             is_new: true,
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
         }
     }
 

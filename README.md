@@ -46,11 +46,25 @@ Recipes for Arch, Fedora, Debian and a plain tarball are in [`packaging/`](packa
 ## Use
 
 `vibeterm -e PROGRAM ARGS` runs a program instead of a shell, and `--working-directory FOLDER` says where.
+
+Drag a tab, or a window with a single tab, near an edge of a terminal and it splits there; where it will land is
+shown first. A pane is dragged by its title in the same way: to another edge, onto another pane to change places,
+onto the tabs to become one, or out to a window of its own. Dividers are dragged too, and a double click on one
+makes the panes even. The notification of an agent that waits has a button that goes straight to it.
+
+Drag a tab out of its window and it becomes a window that follows the pointer; drag it, or a window with a
+single tab, onto the tabs of another window and it joins them. Whatever runs in it goes on. For this, all
+windows share one process, and a second launch opens a window in the first; `--alone` starts one apart.
 `vibeterm themes` and `vibeterm config` print the themes and the settings in effect.
 
 | Keys | What they do |
 |---|---|
-| `Ctrl+Shift+T`, `Ctrl+Shift+W` | open a tab, close it |
+| `Ctrl+Shift+P` | find anything to do: an action, a tab, a setting, a theme |
+| `Ctrl+Shift+T`, `Ctrl+Shift+W` | open a tab, close it or the pane in it |
+| `Ctrl+Shift+Z` | bring back what was closed in the last ten seconds, still running |
+| `Ctrl+Shift+D`, `Ctrl+Shift+E` | split to the right, downwards |
+| `Ctrl+Alt+arrows` | go between panes; with `Shift` too, move the divider |
+| `Ctrl+Shift+Enter` | let one pane fill the tab, and back |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Alt+1` to `Alt+9` | go between tabs |
 | `Ctrl+Shift+J` | go to the tab that waits for you |
 | `Ctrl+Shift+C`, `Ctrl+Shift+V` | copy, paste |

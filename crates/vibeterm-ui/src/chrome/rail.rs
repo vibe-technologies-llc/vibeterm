@@ -5,9 +5,10 @@ use super::{
     parts_from_the_right, scrolled_to_show, window_parts,
 };
 use crate::{
-    Along, Icon, Ink, Measure, Rect, Sketch, State, Tab, TabId, Tabs,
+    Along, Coming, Entrance, Glider, Icon, Ink, Measure, Rect, Sketch, State, Tab, TabId, Tabs,
     keycaps::{draw_chords, width_of_chords},
     mixed,
+    sketch::named,
 };
 
 const WIDTH: f32 = 240.0;
@@ -91,6 +92,7 @@ pub fn laid_out(tabs: &Tabs, window: Rect, measure: &Measure, look: ChromeLook) 
         whole,
         body,
         gap: None,
+        held: None,
         strip: Rect::default(),
         tabs: Vec::new(),
         parts,
@@ -294,24 +296,28 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
 
     on.clip_to(Some(chrome.strip));
 
-    if let Some((_, placed)) = chrome
-        .placed(seen.tabs)
-        .find(|(tab, _)| seen.is_focused(tab))
-    {
-        let radius = on.of(9.0);
-        let joined = Rect {
-            x: placed.rect.x - radius,
-            width: placed.rect.width + radius,
-            ..placed.rect
-        };
+    chrome.draw_tabs(
+        seen,
+        on,
+        |placed, on| {
+            let radius = on.of(9.0);
+            let joined = Rect {
+                x: placed.rect.x - radius,
+                width: placed.rect.width + radius,
+                ..placed.rect
+            };
 
-        lens(joined, radius, Along::Down, wear.ground, on);
-    }
-
-    for (tab, placed) in chrome.placed(seen.tabs) {
-        draw_entry(tab, placed, is_thin, seen, on);
-    }
-
+            lens(
+                joined,
+                radius,
+                Along::Down,
+                wear.ground,
+                chrome.is_held(placed),
+                on,
+            );
+        },
+        |_, tab, placed, on| draw_entry(tab, placed, is_thin, seen, on),
+    );
     on.clip_to(None);
 }
 
@@ -330,9 +336,13 @@ fn draw_entry(tab: &Tab, placed: &Placed, is_thin: bool, seen: &Seen<'_>, on: &m
         wear.bar
     };
 
-    if is_pointed && !is_focused {
-        on.fill(rect, behind, on.of(9.0));
-    }
+    on.glow(
+        Part::Tab(tab.id),
+        rect,
+        behind,
+        on.of(9.0),
+        is_pointed && !is_focused,
+    );
 
     let title = on.of(TITLE).max(on.measure.plain.height);
     let under = on.of(UNDER).max(on.measure.small.height);
@@ -346,11 +356,11 @@ fn draw_entry(tab: &Tab, placed: &Placed, is_thin: bool, seen: &Seen<'_>, on: &m
 
     draw_state(state, glyph, behind, on);
 
-    let ink = Ink::of(wear.text, behind).bold_if(is_focused || tab.mark.is_some());
+    let ink = Ink::of(wear.text, behind).bold_if(is_focused || tab.is_marked());
 
     if is_thin {
         draw_in_two_lines(
-            &tab.title,
+            &tab.name().whole,
             Rect::new(text, rect.y, right - text + on.of(4.0), rect.height),
             ink.small(),
             on,
@@ -363,7 +373,7 @@ fn draw_entry(tab: &Tab, placed: &Placed, is_thin: bool, seen: &Seen<'_>, on: &m
         right = closing.x - on.of(3.0);
     } else {
         let faint = Ink::of(wear.faint, behind).small();
-        let told = on.right(Rect::new(text, top, right - text, title), &tab.time, faint);
+        let told = on.right(Rect::new(text, top, right - text, title), tab.time(), faint);
 
         right -= if told > 0.0 { told + on.of(9.0) } else { 0.0 };
     }
@@ -371,13 +381,13 @@ fn draw_entry(tab: &Tab, placed: &Placed, is_thin: bool, seen: &Seen<'_>, on: &m
     let room = (right - text).max(0.0);
     let name = on
         .measure
-        .fitted_at_both_ends(&tab.title, room, ink.is_bold);
+        .fitted_at_both_ends(&tab.name().whole, room, ink.is_bold);
 
     on.left(Rect::new(text, top, room, title), &name, ink);
 
     let below = Rect::new(text, top + title, rect.right() - on.of(10.0) - text, under);
-    let taken = match (state, tab.pulse) {
-        (State::Running(percent), _) => draw_share(percent, below, on),
+    let taken = match (state, tab.pulse()) {
+        (State::Running(percent), _) => draw_share(tab.id, percent, below, on),
         (State::Working, Some(pulse)) => draw_pulse(&pulse, below, on),
         _ => 0.0,
     };
@@ -392,7 +402,7 @@ fn draw_entry(tab: &Tab, placed: &Placed, is_thin: bool, seen: &Seen<'_>, on: &m
             width: (below.width - taken).max(0.0),
             ..below
         },
-        &tab.says,
+        tab.says(),
         Ink::of(colour, behind).small(),
     );
 }
@@ -426,7 +436,7 @@ fn draw_in_two_lines(text: &str, within: Rect, ink: Ink, on: &mut Sketch<'_>) {
     }
 }
 
-fn draw_share(percent: u8, within: Rect, on: &mut Sketch<'_>) -> f32 {
+fn draw_share(tab: TabId, percent: u8, within: Rect, on: &mut Sketch<'_>) -> f32 {
     let wear = *on.wear;
     let width = on.of(54.0);
     let tall = on.of(4.0);
@@ -439,7 +449,9 @@ fn draw_share(percent: u8, within: Rect, on: &mut Sketch<'_>) -> f32 {
     );
 
     on.fill(whole, wear.off, tall / 2.0);
-    on.fill(
+    on.gliding(
+        Glider::Of(named(("share", tab))),
+        Along::Across,
         Rect {
             width: (width * f32::from(percent.min(100)) / 100.0).round(),
             ..whole
@@ -481,10 +493,7 @@ fn draw_new(rect: Rect, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     };
     let icon = Rect::new(rect.x + on.of(12.0), rect.y, on.of(STATE), rect.height);
 
-    if is_pointed {
-        on.fill(rect, behind, on.of(9.0));
-    }
-
+    on.glow(Part::OpenTab, rect, behind, on.of(9.0), is_pointed);
     on.icon_within(icon, 14.0, Icon::Plus, colour, behind);
     on.left(
         Rect {
@@ -548,11 +557,19 @@ fn draw_watched(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
         let is_pointed = seen.is_pointed(tab);
         let behind = if is_pointed { wear.lifted } else { wear.bar };
 
-        if is_pointed {
-            on.fill(placed.rect, behind, on.of(7.0));
-        }
-
+        on.come(
+            Coming::from(Entrance::Watched(tab.id), (0.0, on.of(8.0)))
+                .at((placed.rect.x, placed.rect.y)),
+        );
+        on.glow(
+            Part::Tab(tab.id),
+            placed.rect,
+            behind,
+            on.of(7.0),
+            is_pointed,
+        );
         draw_state(tab.state(), placed.rect, behind, on);
+        on.entered();
     }
 
     on.clip_to(None);

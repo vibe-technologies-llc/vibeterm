@@ -18,7 +18,7 @@ pub fn report(config: &Config) -> Result<()> {
     let missing = checks.into_iter().filter(|passed| !passed).count();
 
     println!("Shell");
-    println!("  {}", Program::shell_of_this_person().path.display());
+    println!("  {}", Program::shell_of_this_person(None).path.display());
 
     match missing {
         0 => Ok(()),

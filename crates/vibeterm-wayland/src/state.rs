@@ -32,6 +32,10 @@ use wayland_client::{
 };
 use wayland_protocols::{
     wp::{
+        alpha_modifier::v1::client::{
+            wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1,
+            wp_alpha_modifier_v1::WpAlphaModifierV1,
+        },
         cursor_shape::v1::client::{
             wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
             wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
@@ -70,11 +74,17 @@ use wayland_protocols::{
             xdg_toplevel::{self, XdgToplevel},
             xdg_wm_base::{self, XdgWmBase},
         },
+        toplevel_drag::v1::client::{
+            xdg_toplevel_drag_manager_v1::XdgToplevelDragManagerV1,
+            xdg_toplevel_drag_v1::XdgToplevelDragV1,
+        },
     },
 };
 
 use crate::{
-    Arrived, Can, Clipboard, Configured, Event, Pointed, PointerButton, Sides, States, Waker,
+    Arrived, Can, Carried, Carrier, Clipboard, Configured, Dragged, Event, Pointed, PointerButton,
+    Sides, States, Waker,
+    carrying::{OfATab, kind_of_a_tab},
     keyboard::Keyboard,
     transfer::{self, FILES, Source, TEXT},
     window::SCALE_ONE,
@@ -142,7 +152,21 @@ pub struct State {
     scrolled: Scrolled,
     composing: Composing,
     data_offers: HashMap<u32, Offered>,
-    drop: Option<(WlDataOffer, u32)>,
+    drop: Option<Drop>,
+    pub(crate) pressed: u32,
+    pub(crate) carrier: Option<Carrier>,
+    pub(crate) has_dropped: bool,
+    is_wanted: bool,
+    is_pointed_at: bool,
+    has_the_keys: bool,
+}
+
+#[derive(Debug)]
+struct Drop {
+    offer: WlDataOffer,
+    serial: u32,
+    is_a_tab: bool,
+    is_accepted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -197,7 +221,62 @@ impl State {
             composing: Composing::default(),
             data_offers: HashMap::new(),
             drop: None,
+            pressed: 0,
+            carrier: None,
+            has_dropped: false,
+            is_wanted: false,
+            is_pointed_at: false,
+            has_the_keys: false,
         }
+    }
+
+    pub fn release(&mut self) {
+        if let Some(shape) = self.shape.take() {
+            shape.destroy();
+        }
+
+        if let Some(shapes) = self.shapes.take() {
+            shapes.destroy();
+        }
+
+        if let Some(pointer) = self.pointer.take() {
+            pointer.release();
+        }
+
+        if let Some(keyboard) = self.keyboard.take() {
+            keyboard.release();
+        }
+
+        if let Some(activation) = self.activation.take() {
+            activation.destroy();
+        }
+
+        for (offer, _) in self.offers.values() {
+            offer.destroy();
+        }
+    }
+
+    fn is_ours(&self, surface: &WlSurface) -> bool {
+        self.surface.as_ref() == Some(surface)
+    }
+
+    pub fn accept_the_drag(&mut self, accepts: bool) {
+        let Some(drop) = self
+            .drop
+            .as_mut()
+            .filter(|drop| drop.is_a_tab && drop.is_accepted != accepts)
+        else {
+            return;
+        };
+        let actions = if accepts {
+            DndAction::Move
+        } else {
+            DndAction::None
+        };
+
+        drop.is_accepted = accepts;
+        drop.offer.accept(drop.serial, accepts.then(kind_of_a_tab));
+        drop.offer.set_actions(actions, actions);
     }
 
     pub fn repeat_what_is_held(&mut self, now: Instant) {
@@ -488,12 +567,21 @@ impl Dispatch<WlKeyboard, ()> for State {
                 }
             }
 
-            wl_keyboard::Event::Enter { serial, .. } => {
+            wl_keyboard::Event::Enter {
+                serial, surface, ..
+            } => {
+                state.has_the_keys = state.is_ours(&surface);
+
+                if !state.has_the_keys {
+                    return;
+                }
+
                 state.serial = serial;
                 state.events.push(Event::Focused(true));
             }
 
-            wl_keyboard::Event::Leave { .. } => {
+            wl_keyboard::Event::Leave { surface, .. } if state.is_ours(&surface) => {
+                state.has_the_keys = false;
                 state.repeat = None;
 
                 if let Some(keys) = &mut state.keys {
@@ -508,7 +596,7 @@ impl Dispatch<WlKeyboard, ()> for State {
                 key,
                 state: WEnum::Value(pressed),
                 ..
-            } => {
+            } if state.has_the_keys => {
                 state.serial = serial;
 
                 if pressed == wl_keyboard::KeyState::Released {
@@ -539,11 +627,15 @@ impl Dispatch<WlKeyboard, ()> for State {
                 mods_locked,
                 group,
             } => {
-                state.serial = serial;
-
                 if let Some(keys) = &mut state.keys {
                     keys.hold(mods_depressed, mods_latched, mods_locked, group);
-                    state.events.push(Event::Held(keys.modifiers()));
+                }
+
+                if state.has_the_keys {
+                    let held = state.keys.as_ref().map(Keyboard::modifiers);
+
+                    state.serial = serial;
+                    state.events.extend(held.map(Event::Held));
                 }
             }
 
@@ -574,8 +666,14 @@ impl Dispatch<WlPointer, ()> for State {
                 serial,
                 surface_x,
                 surface_y,
-                ..
+                surface,
             } => {
+                state.is_pointed_at = state.is_ours(&surface);
+
+                if !state.is_pointed_at {
+                    return;
+                }
+
                 state.entered = serial;
                 state.events.push(Event::Pointer(Pointed::Moved {
                     x: surface_x,
@@ -583,9 +681,14 @@ impl Dispatch<WlPointer, ()> for State {
                 }));
             }
 
-            wl_pointer::Event::Leave { .. } => {
-                state.events.push(Event::Pointer(Pointed::Left));
+            wl_pointer::Event::Leave { surface, .. } => {
+                if state.is_ours(&surface) {
+                    state.is_pointed_at = false;
+                    state.events.push(Event::Pointer(Pointed::Left));
+                }
             }
+
+            _ if !state.is_pointed_at => {}
 
             wl_pointer::Event::Motion {
                 surface_x,
@@ -609,6 +712,11 @@ impl Dispatch<WlPointer, ()> for State {
                 };
 
                 state.serial = serial;
+
+                if pressed == ButtonState::Pressed {
+                    state.pressed = serial;
+                }
+
                 state
                     .events
                     .push(Event::Pointer(if pressed == ButtonState::Pressed {
@@ -728,28 +836,59 @@ impl Dispatch<WlDataDevice, ()> for State {
 
             wl_data_device::Event::Enter {
                 serial,
+                surface,
+                x,
+                y,
                 id: Some(offer),
-                ..
             } => {
-                let kind = state
+                if !state.is_ours(&surface) {
+                    state.data_offers.remove(&offer.id().protocol_id());
+                    offer.destroy();
+                    return;
+                }
+
+                let kinds = state
                     .data_offers
                     .get(&offer.id().protocol_id())
-                    .and_then(|offered| transfer::preferred_for_a_drop(&offered.kinds))
-                    .map(str::to_owned);
+                    .map(|offered| offered.kinds.as_slice())
+                    .unwrap_or_default();
+                let is_a_tab = kinds.contains(&kind_of_a_tab());
 
-                offer.accept(serial, kind);
-
-                if offer.version() >= 3 {
+                if is_a_tab {
+                    state.events.push(Event::Dragged(Dragged::Over { x, y }));
+                } else {
+                    offer.accept(
+                        serial,
+                        transfer::preferred_for_a_drop(kinds).map(str::to_owned),
+                    );
                     offer.set_actions(DndAction::Copy, DndAction::Copy);
                 }
 
-                state.drop = Some((offer, serial));
+                state.drop = Some(Drop {
+                    offer,
+                    serial,
+                    is_a_tab,
+                    is_accepted: false,
+                });
+            }
+
+            wl_data_device::Event::Motion { x, y, .. }
+                if state.drop.as_ref().is_some_and(|drop| drop.is_a_tab) =>
+            {
+                state.events.push(Event::Dragged(Dragged::Over { x, y }));
             }
 
             wl_data_device::Event::Leave => {
-                if let Some((offer, _)) = state.drop.take() {
+                if let Some(Drop {
+                    offer, is_a_tab, ..
+                }) = state.drop.take()
+                {
                     state.data_offers.remove(&offer.id().protocol_id());
                     offer.destroy();
+
+                    if is_a_tab {
+                        state.events.push(Event::Dragged(Dragged::Left));
+                    }
                 }
             }
 
@@ -761,11 +900,32 @@ impl Dispatch<WlDataDevice, ()> for State {
 
 impl State {
     fn take_the_drop(&mut self) {
-        let Some((offer, _)) = self.drop.take() else {
+        let Some(Drop {
+            offer,
+            is_a_tab,
+            is_accepted,
+            ..
+        }) = self.drop.take()
+        else {
             return;
         };
 
         let offered = self.data_offers.remove(&offer.id().protocol_id());
+
+        if is_a_tab {
+            if is_accepted {
+                offer.finish();
+            }
+
+            offer.destroy();
+            self.events.push(Event::Dragged(if is_accepted {
+                Dragged::Dropped
+            } else {
+                Dragged::Left
+            }));
+            return;
+        }
+
         let kind = offered
             .as_ref()
             .and_then(|offered| transfer::preferred_for_a_drop(&offered.kinds));
@@ -782,9 +942,7 @@ impl State {
                 self.waker.clone(),
             );
 
-            if offer.version() >= 3 {
-                offer.finish();
-            }
+            offer.finish();
         }
 
         offer.destroy();
@@ -825,6 +983,41 @@ impl Dispatch<WlDataSource, Arc<str>> for State {
             wl_data_source::Event::Cancelled => {
                 state.forget_copied(Clipboard::Clipboard, text);
                 source.destroy();
+            }
+
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlDataSource, OfATab> for State {
+    fn event(
+        state: &mut Self,
+        _: &WlDataSource,
+        event: wl_data_source::Event,
+        _: &OfATab,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_source::Event::Target { mime_type } => {
+                state.is_wanted = mime_type.is_some_and(|kind| !kind.is_empty());
+            }
+
+            wl_data_source::Event::DndDropPerformed => {
+                state.has_dropped = true;
+
+                if state.is_wanted {
+                    state.events.push(Event::Carried(Carried::Taken));
+                }
+            }
+
+            wl_data_source::Event::DndFinished | wl_data_source::Event::Cancelled => {
+                if let Some(carrier) = state.carrier.take() {
+                    carrier.let_go();
+                }
+
+                state.events.push(Event::Carried(Carried::Over));
             }
 
             _ => {}
@@ -932,7 +1125,7 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            zwp_text_input_v3::Event::Enter { .. } => {
+            zwp_text_input_v3::Event::Enter { surface } if state.is_ours(&surface) => {
                 state.has_input_method = true;
                 state.composes_at = None;
                 input.enable();
@@ -940,12 +1133,14 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
                 input.commit();
             }
 
-            zwp_text_input_v3::Event::Leave { .. } => {
+            zwp_text_input_v3::Event::Leave { surface } if state.is_ours(&surface) => {
                 state.has_input_method = false;
                 input.disable();
                 input.commit();
                 state.compose(String::new());
             }
+
+            _ if !state.has_input_method => {}
 
             zwp_text_input_v3::Event::PreeditString { text, .. } => {
                 state.composing.text = text;
@@ -1000,6 +1195,10 @@ delegate_noop!(State: WpCursorShapeDeviceV1);
 delegate_noop!(State: ZwpPrimarySelectionDeviceManagerV1);
 delegate_noop!(State: ZwpTextInputManagerV3);
 delegate_noop!(State: XdgActivationV1);
+delegate_noop!(State: WpAlphaModifierV1);
+delegate_noop!(State: WpAlphaModifierSurfaceV1);
+delegate_noop!(State: XdgToplevelDragManagerV1);
+delegate_noop!(State: XdgToplevelDragV1);
 delegate_noop!(State: ignore WpPresentation);
 delegate_noop!(State: ignore ZwpLinuxDmabufV1);
 delegate_noop!(State: ignore WlBuffer);

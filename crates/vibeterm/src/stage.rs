@@ -4,9 +4,10 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex};
+use vibeterm_config::Design;
 use vibeterm_core::Rgb;
 use vibeterm_render::{Hand, Marks};
-use vibeterm_ui::{Measure, Rect, Scrollbar, Shape, TabId, Track, Wear, Working};
+use vibeterm_ui::{Measure, PaneId, Rect, Scrollbar, Shape, Track, Wear, Working};
 use vibeterm_vt::LinkSeen;
 use vibeterm_wayland::Shown;
 
@@ -25,6 +26,9 @@ pub struct Writing {
 pub struct OnScreen {
     pub shell: Arc<Shell>,
     pub on: Rect,
+    pub within: Rect,
+    pub has_the_keys: bool,
+    pub working: Working,
     pub track: Option<Track>,
     pub scrollbar: Scrollbar,
     pub marks: Option<Marks>,
@@ -37,6 +41,8 @@ pub struct Frame {
     pub size: (u32, u32),
     pub shown: Shown,
     pub window: Rect,
+    pub design: Design,
+    pub is_hidden: bool,
     pub radius: f32,
     pub shadow: f32,
     pub opacity: f32,
@@ -44,9 +50,8 @@ pub struct Frame {
     pub measure: Measure,
     pub selection: Rgb,
     pub writing: Writing,
-    pub screen: Option<OnScreen>,
+    pub screens: Vec<OnScreen>,
     pub is_focused: bool,
-    pub working: Working,
     pub motions: Motions,
     pub shapes: Vec<Shape>,
 }
@@ -61,6 +66,7 @@ pub struct Turn {
 struct Staged {
     frame: Option<Arc<Frame>>,
     has_changed: bool,
+    has_changed_beside: bool,
     is_owed: bool,
     is_answered: bool,
     is_seen: bool,
@@ -78,6 +84,7 @@ impl Staged {
         Self {
             frame: None,
             has_changed: false,
+            has_changed_beside: false,
             is_owed: false,
             is_answered: false,
             is_seen: true,
@@ -88,13 +95,15 @@ impl Staged {
 
     fn takes_its_turn(&mut self, is_due: bool) -> bool {
         let has_changed = self.has_changed;
-        let may_change = has_changed && (self.is_seen || self.is_owed);
+        let may_change = has_changed && (self.is_seen || self.is_owed)
+            || self.has_changed_beside && self.is_seen;
 
         if !may_change && !(is_due && self.is_seen) {
             return false;
         }
 
         self.has_changed = false;
+        self.has_changed_beside = false;
         self.is_owed &= !has_changed;
         self.is_seen = false;
         true
@@ -120,20 +129,27 @@ impl Stage {
         self.called.notify_one();
     }
 
-    pub fn touched(&self, tab: TabId) {
+    pub fn touched(&self, pane: PaneId) {
         let mut staged = self.staged.lock();
 
-        let is_shown = staged
+        let has_the_keys = staged
             .frame
-            .as_ref()
-            .and_then(|frame| frame.screen.as_ref())
-            .is_some_and(|screen| screen.shell.tab == tab);
+            .iter()
+            .flat_map(|frame| &frame.screens)
+            .find(|screen| screen.shell.pane == pane)
+            .map(|screen| screen.has_the_keys);
 
-        if is_shown {
-            staged.has_changed = true;
-            staged.is_answered = true;
-            self.called.notify_one();
+        match has_the_keys {
+            Some(true) => {
+                staged.has_changed = true;
+                staged.is_answered = true;
+            }
+
+            Some(false) => staged.has_changed_beside = true,
+            None => return,
         }
+
+        self.called.notify_one();
     }
 
     pub fn struck(&self) {
@@ -237,6 +253,25 @@ mod tests {
         staged.has_changed = true;
 
         assert!(!staged.takes_its_turn(true));
+    }
+
+    #[test]
+    fn what_a_pane_beside_says_never_takes_the_frame_a_key_is_owed() {
+        let mut staged = Staged::new();
+
+        staged.is_owed = true;
+        staged.has_changed_beside = true;
+
+        assert!(staged.takes_its_turn(false));
+
+        staged.has_changed_beside = true;
+
+        assert!(!staged.takes_its_turn(false));
+
+        staged.has_changed = true;
+
+        assert!(staged.takes_its_turn(false));
+        assert!(!staged.is_owed);
     }
 
     #[test]

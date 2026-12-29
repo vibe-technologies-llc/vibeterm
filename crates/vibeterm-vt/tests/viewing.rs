@@ -269,3 +269,20 @@ fn a_finger_moves_the_lines_by_less_than_one() {
     assert_eq!((first_letters(&view).as_str(), view.shift), ("36", 0));
     assert!(!terminal.is_scrolled_back());
 }
+
+#[test]
+fn what_one_window_looked_at_is_whole_in_the_next_and_in_the_first_again() {
+    let mut terminal = fed(8, 4, "one\r\ntwo");
+
+    let mut first = View::new(terminal.size(), CELL);
+    let mut second = View::new(terminal.size(), CELL);
+
+    seen(&mut terminal, &mut first);
+    seen(&mut terminal, &mut second);
+    feed(&mut terminal, "x");
+
+    assert_eq!(seen(&mut terminal, &mut first), [0, 1, 2, 3]);
+    assert_eq!(seen(&mut terminal, &mut second), [0, 1, 2, 3]);
+    assert_eq!(first.rows[1].row.text_in(0..4), "twox");
+    assert_eq!(second.rows[1].row.text_in(0..4), "twox");
+}

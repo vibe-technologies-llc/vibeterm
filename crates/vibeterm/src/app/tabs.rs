@@ -1,61 +1,58 @@
-use std::{
-    env,
-    path::PathBuf,
-    process::{Command, Stdio},
-    sync::Arc,
-    thread,
-};
+use std::{env, os::unix::net::UnixStream, path::PathBuf, sync::Arc};
 
+use vibeterm_core::GridSize;
 use vibeterm_pty::Program;
-use vibeterm_ui::{Closed, Question, TabId};
+use vibeterm_ui::{Closed, Name, Pane, PaneId, Question, Tab, TabId};
 use vibeterm_vt::{CursorShape, Settings};
 
-use super::{App, Asking, NAME, Open};
-use crate::{error::Result, shell::Shell};
+use super::{App, Closing, NAME, Open};
+use crate::{error::Result, house::Opening, shell::Shell};
 
 impl App {
     pub(super) fn start_the_first(&mut self) -> Result<()> {
         let program = self.program.take().unwrap_or_else(|| self.usual_program());
         let folder = self.first_folder.take();
-        let tab = self.tabs.focused().id;
+        let waited_for_by = self.waited_for_by.take();
+        let pane = self.focused_pane();
 
-        let shell = self.started(tab, &program, folder)?;
+        let shell = self.started(pane, &program, folder)?;
 
-        self.keep(tab, shell);
+        self.keep(pane, shell, waited_for_by);
         Ok(())
     }
 
-    fn usual_program(&self) -> Program {
-        self.dress
-            .config
-            .terminal
-            .shell
-            .clone()
-            .map_or_else(Program::shell_of_this_person, Program::shell)
+    pub(super) fn usual_program(&self) -> Program {
+        self.dress.config.terminal.shell.clone().map_or_else(
+            || Program::shell_of_this_person(self.environment.as_deref()),
+            Program::shell,
+        )
     }
 
-    fn started(
+    pub(super) fn started(
         &self,
-        tab: TabId,
+        pane: PaneId,
         program: &Program,
         folder: Option<PathBuf>,
     ) -> Result<Arc<Shell>> {
         Shell::start(
-            tab,
+            pane,
             program,
             folder.as_deref(),
-            self.terminal_settings(),
+            self.environment.as_ref(),
+            self.terminal_settings(pane),
             self.dress.colours(),
-            &self.stage,
-            &self.herald,
+            self.address(),
         )
     }
 
-    pub(super) fn terminal_settings(&self) -> Settings {
+    fn terminal_settings(&self, pane: PaneId) -> Settings {
         let config = &self.dress.config;
 
         Settings {
-            size: self.layout.grid,
+            size: self
+                .layout
+                .place_of(pane)
+                .map_or(GridSize::CLASSIC, |place| place.grid),
             cell: self.layout.cell,
             scrollback_lines: config.terminal.scrollback_lines,
             cursor: self.cursor_shape(),
@@ -71,35 +68,59 @@ impl App {
         }
     }
 
-    fn keep(&mut self, tab: TabId, shell: Arc<Shell>) {
-        if let Some(tab) = self.tabs.tab_mut(tab) {
-            tab.title.clone_from(&shell.program);
-        }
+    pub(super) fn keep(
+        &mut self,
+        pane: PaneId,
+        shell: Arc<Shell>,
+        waited_for_by: Option<UnixStream>,
+    ) {
+        self.house.has_come_home(pane, self.id);
 
         self.open.insert(
-            tab,
+            pane,
             Open {
                 shell,
                 pointer: None,
                 watched: super::Watched::default(),
+                waited_for_by,
             },
         );
-        self.tell_the_tab(tab);
+        self.name(pane, String::new());
+        self.tell_the_tab(pane);
         self.is_stale = true;
     }
 
-    pub(super) fn title_of(&self, tab: TabId) -> String {
+    pub(super) fn title_of(&self, pane: PaneId) -> String {
         self.tabs
-            .open()
-            .iter()
-            .find(|open| open.id == tab)
-            .map_or_else(|| NAME.to_owned(), |open| open.title.clone())
+            .pane(pane)
+            .map_or_else(|| NAME.to_owned(), |pane| pane.name.whole.clone())
     }
 
-    pub(super) fn title_or_name(&self, tab: TabId, title: String) -> String {
-        match self.open.get(&tab) {
-            Some(open) if title.trim().is_empty() => open.shell.program.clone(),
-            _ => title,
+    pub(super) fn name(&mut self, pane: PaneId, title: String) {
+        let Some(open) = self.open.get(&pane) else {
+            return;
+        };
+        let shell = &open.shell;
+        let title = if title.trim().is_empty() {
+            shell.program.clone()
+        } else {
+            title
+        };
+
+        let folder = shell.folder(&self.host);
+        let folder = folder.as_deref().and_then(|folder| {
+            if env::home_dir().is_some_and(|home| home == folder) {
+                Some("~")
+            } else {
+                folder.to_str()
+            }
+        });
+        let name = Name::of(&title, &shell.program, &self.host).in_folder(folder);
+
+        if let Some(pane) = self.tabs.pane_mut(pane) {
+            pane.title = title;
+            pane.name = name;
+            self.is_stale = true;
         }
     }
 
@@ -107,13 +128,15 @@ impl App {
         let folder = self.shell().and_then(|shell| shell.folder(&self.host));
         let program = self.usual_program();
         let before = self.tabs.focused().id;
-        let tab = self.tabs.open_beside_the_focused(NAME.to_owned());
+        let opened = Tab::of(Pane::new(NAME.to_owned()));
+        let pane = opened.focused();
+        let tab = self.tabs.open_beside_the_focused(opened);
 
         self.lay_out();
 
-        match self.started(tab, &program, folder) {
+        match self.started(pane, &program, folder) {
             Ok(shell) => {
-                self.keep(tab, shell);
+                self.keep(pane, shell, None);
                 self.after_a_change_of_tab();
             }
 
@@ -127,29 +150,12 @@ impl App {
 
     pub(super) fn open_window(&mut self) {
         let folder = self.shell().and_then(|shell| shell.folder(&self.host));
-        let started = env::current_exe().and_then(|program| {
-            let mut command = Command::new(program);
 
-            command
-                .arg("--config")
-                .arg(&self.places.config)
-                .stdin(Stdio::null())
-                .env_remove("XDG_ACTIVATION_TOKEN");
-
-            if let Some(folder) = folder {
-                command.arg("--working-directory").arg(folder);
-            }
-
-            command.spawn()
+        self.house.open(Opening {
+            folder,
+            environment: self.environment.clone(),
+            ..Opening::default()
         });
-
-        match started {
-            Ok(mut child) => {
-                thread::spawn(move || child.wait());
-            }
-
-            Err(error) => self.say_what_failed(&error),
-        }
     }
 
     pub(super) fn focus(&mut self, tab: TabId) {
@@ -189,6 +195,7 @@ impl App {
 
     fn make_way_for_a_question(&mut self) {
         self.close_the_settings_in_the_way();
+        self.leave_the_palette();
         self.leave_the_search();
     }
 
@@ -203,98 +210,137 @@ impl App {
     }
 
     pub(super) fn focus_the_one_that_waits(&mut self) {
-        match self.tabs.the_one_that_waits() {
-            Some(tab) => {
+        match self.tabs.the_pane_that_waits() {
+            Some(pane) => {
                 self.close_the_settings_in_the_way();
-                self.focus(tab);
+                self.focus_pane(pane);
             }
 
             None => self.say_briefly("No other tab waits"),
         }
     }
 
-    fn after_a_change_of_tab(&mut self) {
+    pub(super) fn after_a_change_of_tab(&mut self) {
+        self.leave_the_palette();
         self.leave_the_search();
         self.composing.clear();
         self.pointer.forget();
         self.resized_at = None;
         self.is_stale = true;
         self.is_urgent = true;
+        self.tell_the_focus();
+    }
 
-        if self.is_focused
-            && let Some(shell) = self.shell()
-        {
-            shell.tell_focus(true);
+    pub(super) fn tell_the_focus(&mut self) {
+        let focused = self.is_focused.then(|| self.focused_pane());
+
+        if focused == self.told_the_focus {
+            return;
+        }
+
+        for (pane, is_focused) in [(self.told_the_focus, false), (focused, true)] {
+            if let Some(open) = pane.and_then(|pane| self.open.get(&pane)) {
+                open.shell.tell_focus(is_focused);
+            }
+        }
+
+        self.told_the_focus = focused;
+
+        if let Some(pane) = focused {
+            self.forget_the_notice(pane);
         }
     }
 
-    fn running_in(&self, tab: TabId) -> Option<String> {
-        self.open.get(&tab)?.shell.running()
+    fn running_in(&self, panes: &[PaneId]) -> Vec<String> {
+        panes
+            .iter()
+            .filter_map(|pane| self.open.get(pane)?.shell.running())
+            .collect()
     }
 
     pub(super) fn ask_to_close(&mut self, tab: TabId) {
-        let running = self
-            .running_in(tab)
-            .filter(|_| self.dress.config.terminal.asks_before_closing);
+        let panes = self
+            .tabs
+            .tab(tab)
+            .map(|tab| tab.split().panes())
+            .unwrap_or_default();
 
-        match running {
-            Some(program) => {
-                self.make_way_for_a_question();
-                self.question = Some(Question::new(
-                    "Close this tab?".to_owned(),
-                    format!("{program} is still running."),
-                    "Close",
-                    Asking::CloseTab(tab),
-                ));
-                self.is_stale = true;
-            }
+        self.ask(&panes, "Close this tab?", Closing::Tab(tab));
+    }
 
-            None => self.drop_tab(tab),
+    pub(super) fn ask_to_close_the_pane(&mut self, pane: PaneId) {
+        match self.tabs.tab_of(pane) {
+            Some(tab) if !self.tabs.tab(tab).is_some_and(Tab::is_split) => self.ask_to_close(tab),
+            _ => self.ask(&[pane], "Close this pane?", Closing::Pane(pane)),
         }
     }
 
     pub(super) fn ask_to_close_the_window(&mut self) {
-        let running: Vec<String> = self
-            .tabs
-            .open()
-            .iter()
-            .filter_map(|tab| self.running_in(tab.id))
-            .collect();
+        let panes: Vec<PaneId> = self.open.keys().copied().collect();
 
-        if running.is_empty() || !self.dress.config.terminal.asks_before_closing {
-            self.is_over = true;
-            return;
-        }
+        self.ask(&panes, "Close the window?", Closing::Window);
+    }
+
+    fn ask(&mut self, about: &[PaneId], asked: &str, means: Closing) {
+        let running = self.running_in(about);
 
         let about = match running.as_slice() {
             [program] => format!("{program} is still running."),
             several => format!("{} programs are still running.", several.len()),
         };
 
+        if running.is_empty() || !self.dress.config.terminal.asks_before_closing {
+            self.do_what_was_asked(means);
+            return;
+        }
+
         self.make_way_for_a_question();
-        self.question = Some(Question::new(
-            "Close the window?".to_owned(),
-            about,
-            "Close",
-            Asking::CloseWindow,
-        ));
+        self.question = Some(Question::new(asked.to_owned(), about, "Close", means));
         self.is_stale = true;
     }
 
-    pub(super) fn drop_tab(&mut self, tab: TabId) {
-        let was_focused = self.tabs.focused().id == tab;
-
-        if let Some(open) = self.open.remove(&tab) {
-            open.shell.hang_up();
+    pub(super) fn do_what_was_asked(&mut self, means: Closing) {
+        match means {
+            Closing::Tab(tab) => self.shut_tab(tab),
+            Closing::Pane(pane) => self.shut_pane(pane),
+            Closing::Window => self.is_over = true,
         }
+    }
 
+    pub(super) fn end_the_pane(&mut self, pane: PaneId) {
+        let moved = match self.tabs.tab_of(pane) {
+            Some(tab) if !self.tabs.tab(tab).is_some_and(Tab::is_split) => self.take_out(tab),
+            _ => self.take_pane_out(pane),
+        };
+
+        if let Some(moved) = moved {
+            for (pane, open) in &moved.open {
+                open.hang_up();
+                self.house.has_gone(*pane);
+            }
+        }
+    }
+
+    pub(super) fn forget_the_question_about(&mut self, pane: PaneId) {
         if self
             .question
             .as_ref()
-            .is_some_and(|question| question.means == Asking::CloseTab(tab))
+            .is_some_and(|question| question.means == Closing::Pane(pane))
         {
             self.question = None;
         }
+    }
+
+    pub(super) fn forget_the_tab(&mut self, tab: TabId, was_focused: bool) {
+        if self
+            .question
+            .as_ref()
+            .is_some_and(|question| question.means == Closing::Tab(tab))
+        {
+            self.question = None;
+        }
+
+        self.is_over |= self.open.is_empty();
 
         match self.tabs.close(tab) {
             Closed::TheLast => self.is_over = true,

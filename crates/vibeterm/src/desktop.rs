@@ -12,11 +12,11 @@ use std::{
 
 use futures_core::Stream;
 use parking_lot::Mutex;
-use vibeterm_ui::TabId;
+use vibeterm_ui::PaneId;
 use vibeterm_vt::Urgency;
 use zbus::{Connection, MatchRule, Message, MessageStream, OwnedVariant, Variant, message::Type};
 
-use crate::news::{Herald, News, Pressed};
+use crate::news::{News, Pressed};
 
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_AT: &str = "/org/freedesktop/Notifications";
@@ -28,23 +28,26 @@ const COLOUR_SCHEME: &str = "color-scheme";
 const LESS_MOTION: &str = "reduced-motion";
 const TASKBAR: &str = "com.canonical.Unity.LauncherEntry";
 const TASKBAR_AT: &str = "/com/canonical/unity/launcherentry/vibeterm";
+const PRESSED: &str = "default";
+const BUTTON: &str = "go";
 const PREFERS_LIGHT: u32 = 2;
 const MOST_REMEMBERED: usize = 256;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
-    pub tab: TabId,
+    pub pane: PaneId,
     pub id: Option<String>,
     pub title: String,
     pub body: String,
     pub urgency: Urgency,
     pub is_reported: bool,
+    pub is_waited_for: bool,
 }
 
 #[derive(Debug)]
 enum Asked {
     Show(Notice),
-    Close { tab: TabId, id: String },
+    Close { pane: PaneId, id: String },
     ShowProgress(Option<u8>),
 }
 
@@ -58,9 +61,8 @@ struct Shown {
 pub struct Desktop(Sender<Asked>);
 
 impl Desktop {
-    pub fn reached(herald: &Herald) -> Self {
+    pub fn reached(tell: impl Fn(News) + Send + 'static) -> Self {
         let (asked, asking) = channel();
-        let herald = herald.clone();
 
         thread::spawn(move || {
             let connection = match zbus::block_on(Connection::session()) {
@@ -79,7 +81,7 @@ impl Desktop {
             let listening = connection.clone();
 
             thread::spawn(move || {
-                if let Err(error) = zbus::block_on(listen(&listening, &heard, &herald)) {
+                if let Err(error) = zbus::block_on(listen(&listening, &heard, &tell)) {
                     tracing::info!(
                         error = &error as &dyn std::error::Error,
                         "the desktop is not listened to"
@@ -101,8 +103,8 @@ impl Desktop {
         let _ = self.0.send(Asked::ShowProgress(percent));
     }
 
-    pub fn close(&self, tab: TabId, id: String) {
-        let _ = self.0.send(Asked::Close { tab, id });
+    pub fn close(&self, pane: PaneId, id: String) {
+        let _ = self.0.send(Asked::Close { pane, id });
     }
 }
 
@@ -110,7 +112,7 @@ fn answer(connection: &Connection, shown: &Mutex<Shown>, asking: &Receiver<Asked
     for asked in asking {
         let done = match asked {
             Asked::Show(notice) => zbus::block_on(show(connection, shown, notice)),
-            Asked::Close { tab, id } => zbus::block_on(close(connection, shown, tab, &id)),
+            Asked::Close { pane, id } => zbus::block_on(close(connection, shown, pane, &id)),
             Asked::ShowProgress(percent) => zbus::block_on(show_progress(connection, percent)),
         };
 
@@ -127,7 +129,7 @@ async fn show(connection: &Connection, shown: &Mutex<Shown>, notice: Notice) -> 
     let replaced = notice
         .id
         .as_deref()
-        .and_then(|id| shown.lock().number_of(notice.tab, id))
+        .and_then(|id| shown.lock().number_of(notice.pane, id))
         .unwrap_or(0);
     let urgency: u8 = match notice.urgency {
         Urgency::Low => 0,
@@ -139,6 +141,11 @@ async fn show(connection: &Connection, shown: &Mutex<Shown>, notice: Notice) -> 
         ("desktop-entry", Variant::from(crate::APP_ID)),
     ]);
     let body = escaped(&notice.body);
+    let button = if notice.is_waited_for {
+        "Answer"
+    } else {
+        "Go to it"
+    };
 
     let answer = connection
         .call_method(
@@ -152,7 +159,7 @@ async fn show(connection: &Connection, shown: &Mutex<Shown>, notice: Notice) -> 
                 crate::APP_ID,
                 notice.title.as_str(),
                 body.as_str(),
-                ["default", "Go to the tab"].as_slice(),
+                [PRESSED, "Go to it", BUTTON, button].as_slice(),
                 hints,
                 -1_i32,
             ),
@@ -188,10 +195,10 @@ async fn show_progress(connection: &Connection, percent: Option<u8>) -> zbus::Re
 async fn close(
     connection: &Connection,
     shown: &Mutex<Shown>,
-    tab: TabId,
+    pane: PaneId,
     id: &str,
 ) -> zbus::Result<()> {
-    let number = shown.lock().number_of(tab, id);
+    let number = shown.lock().number_of(pane, id);
 
     if let Some(number) = number {
         connection
@@ -211,7 +218,7 @@ async fn close(
 async fn listen(
     connection: &Connection,
     shown: &Mutex<Shown>,
-    herald: &Herald,
+    tell: &(impl Fn(News) + Send),
 ) -> zbus::Result<()> {
     let notified = MatchRule::builder()
         .msg_type(Type::Signal)
@@ -231,7 +238,7 @@ async fn listen(
             .await
             .and_then(|value| news_of(key, value))
         {
-            herald.tell(news);
+            tell(news);
         }
     }
 
@@ -252,7 +259,7 @@ async fn listen(
         };
 
         if let Some(news) = understood(&message?, shown) {
-            herald.tell(news);
+            tell(news);
         }
     }
 }
@@ -316,7 +323,7 @@ fn understood(message: &Message, shown: &Mutex<Shown>) -> Option<News> {
             let notice = shown.notices.get(&number)?;
 
             Some(News::Pressed(Pressed {
-                tab: notice.tab,
+                pane: notice.pane,
                 id: notice.id.clone(),
                 is_reported: notice.is_reported,
                 token,
@@ -337,10 +344,10 @@ fn understood(message: &Message, shown: &Mutex<Shown>) -> Option<News> {
 }
 
 impl Shown {
-    fn number_of(&self, tab: TabId, id: &str) -> Option<u32> {
+    fn number_of(&self, pane: PaneId, id: &str) -> Option<u32> {
         self.notices
             .iter()
-            .find(|(_, notice)| notice.tab == tab && notice.id.as_deref() == Some(id))
+            .find(|(_, notice)| notice.pane == pane && notice.id.as_deref() == Some(id))
             .map(|(number, _)| *number)
     }
 

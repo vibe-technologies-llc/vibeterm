@@ -24,6 +24,11 @@ pub struct Arguments {
     #[arg(long, value_name = "FOLDER", help = "Start in FOLDER")]
     pub working_directory: Option<PathBuf>,
     #[arg(
+        long,
+        help = "Run in a process of its own, whose windows share no tabs with others"
+    )]
+    pub alone: bool,
+    #[arg(
         short = 'e',
         long = "execute",
         value_name = "PROGRAM",

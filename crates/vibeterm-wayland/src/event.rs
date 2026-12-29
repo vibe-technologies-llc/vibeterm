@@ -1,6 +1,6 @@
 use vibeterm_core::{KeyEvent, Modifiers};
 
-use crate::Arrived;
+use crate::{Arrived, Carried, Dragged};
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Clipboard {
@@ -95,4 +95,6 @@ pub enum Event {
     Composing { text: String },
     Committed { text: String },
     Arrived(Arrived),
+    Carried(Carried),
+    Dragged(Dragged),
 }

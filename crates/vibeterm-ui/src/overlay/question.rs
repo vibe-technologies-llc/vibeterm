@@ -3,7 +3,7 @@ use vibeterm_core::{Key, KeyEvent, Stroke};
 
 use super::{Room, draw_choice};
 use crate::{
-    Entrance, Icon, Ink, Measure, Rect, Size, Sketch,
+    Along, Entrance, Glider, Icon, Ink, Measure, Rect, Size, Sketch,
     chrome::{draw_island, island_of, leave_island},
 };
 
@@ -152,6 +152,7 @@ impl<T> Question<T> {
         let wear = *on.wear;
         let ink = Ink::of(wear.ground, wear.warning);
 
+        on.enter(Entrance::Question, (0.0, 6.0));
         on.fill(laid.card, wear.warning, 0.0);
         on.left(laid.asked, &format!("{} {}", self.asked, self.about), ink);
 
@@ -161,8 +162,11 @@ impl<T> Question<T> {
         ];
 
         for (rect, key, word, is_chosen) in answers {
+            if is_chosen {
+                on.gliding(Glider::Answer, Along::Across, rect, wear.ground, 0.0);
+            }
+
             let ink = if is_chosen {
-                on.fill(rect, wear.ground, 0.0);
                 Ink::of(wear.warning, wear.ground)
             } else {
                 ink
@@ -185,6 +189,8 @@ impl<T> Question<T> {
                 ink,
             );
         }
+
+        on.entered();
     }
 
     fn laid_out(&self, room: &Room, measure: &Measure) -> Laid {
@@ -348,7 +354,7 @@ mod tests {
 
     use super::{Answer, Question};
     use crate::{
-        Cover, Sketch, Tabs, Wear,
+        Cover, Pane, Sketch, Tab, Tabs, Wear,
         overlay::tests::{WINDOW, measure, room},
     };
 
@@ -364,7 +370,7 @@ mod tests {
 
         let mut tabs = Tabs::with_one("one".to_owned());
 
-        tabs.open_beside_the_focused("two".to_owned());
+        tabs.open_beside_the_focused(Tab::of(Pane::new("two".to_owned())));
 
         for design in Design::ALL {
             for about in [None, Some(tabs.focused().id)] {

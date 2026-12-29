@@ -4,7 +4,7 @@ use std::{
     num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::{
-        Arc, OnceLock,
+        Arc, OnceLock, Weak,
         atomic::{AtomicUsize, Ordering},
     },
     thread,
@@ -13,7 +13,12 @@ use std::{
 use parking_lot::Mutex;
 use swash::{Attributes, FontRef, StringId, Style, Weight};
 
-use crate::{Error, Face, Hinting, Manner, Result, preferences::Preferences, sfnt::tables_alone};
+use crate::{
+    Error, Face, Hinting, Manner, Result,
+    preferences::Preferences,
+    remembered::{Known, Remembered, Stamp, remember},
+    sfnt::tables_alone,
+};
 
 const EXTENSIONS: [&str; 4] = ["ttf", "otf", "ttc", "otc"];
 const NAMING: [&[u8; 4]; 4] = [b"name", b"OS/2", b"post", b"head"];
@@ -24,7 +29,7 @@ const DEEPEST_FOLDER: usize = 12;
 const MOST_READERS: usize = 8;
 const BATCH: usize = 16;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Installed {
     pub path: PathBuf,
     pub index: usize,
@@ -46,16 +51,43 @@ pub struct Fonts {
     installed: Vec<Installed>,
     coverage: OnceLock<Vec<Coverage>>,
     read: Mutex<HashMap<(usize, Manner), Arc<Face>>>,
+    typefaces: Mutex<HashMap<String, Weak<Faces>>>,
 }
 
 impl Fonts {
     pub fn installed() -> Self {
         let preferences = Preferences::of_the_desktop();
         let files = font_files(&preferences.folders);
-        let mut installed: Vec<Installed> = in_parallel(&files, |path| read_names(path))
+        let faces = in_parallel(&files, |path| read_names(path));
+
+        Self::with(preferences, faces)
+    }
+
+    pub fn installed_or_remembered(file: &Path) -> Self {
+        let preferences = Preferences::of_the_desktop();
+        let files = font_files(&preferences.folders);
+        let remembered = Remembered::read(file);
+
+        let known: Vec<(Known, bool)> = in_parallel(&files, |path| known(path, &remembered))
             .into_iter()
             .flatten()
             .collect();
+
+        let is_news = known.len() != remembered.len() || known.iter().any(|(_, is_new)| *is_new);
+        let known: Vec<Known> = known.into_iter().map(|(known, _)| known).collect();
+
+        if is_news {
+            let _ = remember(&known, file);
+        }
+
+        Self::with(
+            preferences,
+            known.into_iter().map(|known| known.faces).collect(),
+        )
+    }
+
+    fn with(preferences: Preferences, faces: Vec<Vec<Installed>>) -> Self {
+        let mut installed: Vec<Installed> = faces.into_iter().flatten().collect();
 
         installed.sort_by(|one, other| (&one.path, one.index).cmp(&(&other.path, other.index)));
 
@@ -63,7 +95,8 @@ impl Fonts {
             preferences,
             installed,
             coverage: OnceLock::new(),
-            read: Mutex::new(HashMap::new()),
+            read: Mutex::default(),
+            typefaces: Mutex::default(),
         }
     }
 
@@ -218,20 +251,30 @@ impl Fonts {
                 .filter(|face| face.families.iter().any(|named| spelled(named) == wanted))
                 .min_by_key(|face| face.distance(manner))
         };
-        let read = |manner: Manner| nearest(manner).map(|face| Face::read(face, manner));
-        let name = nearest(Manner::Plain)?.families.first()?.clone();
+        let plain = nearest(Manner::Plain)?;
+        let family = plain.families.first()?.clone();
 
-        Some(
-            Manner::ALL
-                .into_iter()
-                .filter_map(read)
-                .map(|face| face.map(Arc::new))
-                .collect::<Result<Vec<Arc<Face>>>>()
-                .map(|faces| Typeface {
-                    family: name,
-                    faces,
-                }),
-        )
+        let mut typefaces = self.typefaces.lock();
+
+        if let Some(faces) = typefaces.get(&wanted).and_then(Weak::upgrade) {
+            return Some(Ok(Typeface { family, faces }));
+        }
+
+        let read = match Face::read(plain, Manner::Plain) {
+            Ok(read) => read,
+            Err(error) => return Some(Err(error)),
+        };
+        let faces = Arc::new(Faces {
+            plain: Arc::new(read),
+            others: Manner::ALL.map(|manner| Later {
+                from: nearest(manner).unwrap_or(plain).clone(),
+                read: OnceLock::new(),
+            }),
+        });
+
+        typefaces.retain(|_, faces| faces.strong_count() > 0);
+        typefaces.insert(wanted, Arc::downgrade(&faces));
+        Some(Ok(Typeface { family, faces }))
     }
 
     fn writes_letters(&self, family: &str) -> bool {
@@ -247,15 +290,53 @@ impl Fonts {
     }
 }
 
+#[derive(Debug)]
+struct Later {
+    from: Installed,
+    read: OnceLock<Option<Arc<Face>>>,
+}
+
+#[derive(Debug)]
+struct Faces {
+    plain: Arc<Face>,
+    others: [Later; Manner::ALL.len()],
+}
+
 #[derive(Clone, Debug)]
 pub struct Typeface {
     pub family: String,
-    faces: Vec<Arc<Face>>,
+    faces: Arc<Faces>,
 }
 
 impl Typeface {
     pub fn face(&self, manner: Manner) -> &Arc<Face> {
-        &self.faces[manner as usize]
+        let Faces { plain, others } = &*self.faces;
+
+        if manner == Manner::Plain {
+            return plain;
+        }
+
+        let Later { from, read } = &others[manner as usize];
+
+        read.get_or_init(|| Face::read(from, manner).ok().map(Arc::new))
+            .as_ref()
+            .unwrap_or(plain)
+    }
+
+    pub fn read_every_face(&self) {
+        for manner in Manner::ALL {
+            self.face(manner);
+        }
+    }
+
+    pub(crate) fn has(&self, face: &Arc<Face>) -> bool {
+        let Faces { plain, others } = &*self.faces;
+
+        others
+            .iter()
+            .filter_map(|other| other.read.get()?.as_ref())
+            .chain([plain])
+            .any(|ours| Arc::ptr_eq(ours, face))
     }
 }
 
@@ -333,6 +414,22 @@ fn font_files(folders: &[PathBuf]) -> Vec<PathBuf> {
     }
 
     files
+}
+
+fn known(path: &Path, remembered: &Remembered) -> Option<(Known, bool)> {
+    let stamp = Stamp::of(path)?;
+
+    if let Some(known) = remembered.faces_of(path, stamp) {
+        return Some((known.clone(), false));
+    }
+
+    let known = Known {
+        path: path.to_path_buf(),
+        stamp,
+        faces: read_names(path),
+    };
+
+    Some((known, true))
 }
 
 fn read_names(path: &Path) -> Vec<Installed> {
@@ -493,7 +590,7 @@ mod tests {
         assert_ne!(super::spelled("Hack"), super::spelled("Hack Nerd Font"));
     }
 
-    use std::env;
+    use std::{env, fs, process, sync::Arc};
 
     use super::Fonts;
     use crate::{Error, Manner};
@@ -550,6 +647,37 @@ mod tests {
         fonts.preferences.monospace = vec!["Nowhere Mono".to_owned(), any.family.clone()];
 
         assert_eq!(fonts.monospace().unwrap().family, any.family);
+    }
+
+    #[test]
+    fn fonts_remembered_are_those_found_by_reading_them() {
+        let file = env::temp_dir().join(format!("vibeterm-remembered-{}", process::id()));
+        let read = Fonts::installed_or_remembered(&file);
+        let is_remembered = file.exists();
+        let remembered = Fonts::installed_or_remembered(&file);
+
+        let _ = fs::remove_file(file);
+
+        assert!(is_remembered);
+        assert_eq!(read.installed, remembered.installed);
+        assert_eq!(read.installed, Fonts::installed().installed);
+    }
+
+    #[test]
+    fn a_typeface_in_use_is_read_once() {
+        let fonts = Fonts::installed();
+
+        let Ok(one) = fonts.monospace() else {
+            assert!(!is_required());
+
+            return;
+        };
+        let other = fonts.family(&one.family).unwrap();
+
+        for manner in Manner::ALL {
+            assert!(Arc::ptr_eq(one.face(manner), other.face(manner)));
+            assert!(other.has(one.face(manner)));
+        }
     }
 
     #[test]

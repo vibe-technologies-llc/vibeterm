@@ -192,9 +192,7 @@ impl Typesetter {
             (pieces, advance) = self.shaped(face, cluster, pixels);
         }
 
-        let is_ours = Manner::ALL
-            .iter()
-            .any(|manner| Arc::ptr_eq(face, self.typeface.face(*manner)));
+        let is_ours = self.typeface.has(face);
         let inset = if is_ours {
             self.metrics.aside as f32
         } else {

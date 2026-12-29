@@ -7,9 +7,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use vibeterm_core::{CellSize, GridSize};
 use vibeterm_font::Fonts;
 use vibeterm_render::{CursorLook, CursorPath, Renderer, Scene, Screen};
-use vibeterm_ui::{Design, Meter, Mover, Position, Shape, Sketch, TabId};
+use vibeterm_ui::{
+    COMES, Design, Meter, Moment, Mover, PaneId, Position, Shape, Sketch, Spring, Stand,
+};
 use vibeterm_vk::{Instance, Painted, Painter, Wanted};
 use vibeterm_vt::View;
 use vibeterm_wayland::Canvas;
@@ -24,6 +27,10 @@ use crate::{
 const MOST_REBUILDS: usize = 5;
 const BETWEEN_TRIES: Duration = Duration::from_millis(4);
 const A_FRAME_OF_PROGRESS: Duration = Duration::from_millis(16);
+const FIRST_STEP: f32 = 0.008;
+const LONGEST_STEP: f32 = 0.05;
+
+pub type Making = Receiver<vibeterm_vk::Result<Instance>>;
 
 pub struct Artist {
     pub canvas: Canvas,
@@ -34,20 +41,37 @@ pub struct Artist {
     pub wants_the_time: bool,
 }
 
+struct Seat {
+    view: View,
+    viewed: Option<PaneId>,
+    glide: CursorGlide,
+    meter: Meter,
+}
+
 struct Drawing {
     renderer: Renderer,
     written: u64,
-    view: View,
-    viewed: Option<TabId>,
-    glide: CursorGlide,
-    meter: Meter,
+    seats: Vec<Seat>,
     mover: Mover,
     drawn: Vec<Shape>,
-    placed: Vec<Shape>,
+    presence: Spring,
+    last: Option<Instant>,
     wakes_at: Option<Instant>,
 }
 
-pub fn draw(artist: Artist, instance: Receiver<vibeterm_vk::Result<Instance>>) -> Receiver<()> {
+pub fn instance_in_the_making() -> Making {
+    let (opened, instance) = channel();
+
+    thread::spawn(move || {
+        let _ = opened.send(Instance::open().inspect(|instance| {
+            let _ = instance.adapters();
+        }));
+    });
+
+    instance
+}
+
+pub fn draw(artist: Artist, instance: Making) -> Receiver<()> {
     let (over, is_over) = channel();
 
     thread::spawn(move || {
@@ -64,7 +88,7 @@ pub fn draw(artist: Artist, instance: Receiver<vibeterm_vk::Result<Instance>>) -
 }
 
 impl Artist {
-    fn draw_until_the_end(&self, instance: &Receiver<vibeterm_vk::Result<Instance>>) -> Result<()> {
+    fn draw_until_the_end(&self, instance: &Making) -> Result<()> {
         let mut drawing: Option<Drawing> = None;
         let mut rebuilds = 0;
 
@@ -123,16 +147,25 @@ impl Artist {
 
         Ok(Drawing {
             written: writing.serial,
-            view: View::new(vibeterm_core::GridSize::CLASSIC, metrics.cell),
-            viewed: None,
-            glide: CursorGlide::default(),
-            meter: Meter::default(),
+            seats: vec![Seat::new(metrics.cell)],
             mover: Mover::default(),
             drawn: Vec::new(),
-            placed: Vec::new(),
+            presence: Spring::resting(1.0),
+            last: None,
             wakes_at: None,
             renderer,
         })
+    }
+}
+
+impl Seat {
+    fn new(cell: CellSize) -> Self {
+        Self {
+            view: View::new(GridSize::CLASSIC, cell),
+            viewed: None,
+            glide: CursorGlide::default(),
+            meter: Meter::default(),
+        }
     }
 }
 
@@ -153,16 +186,37 @@ impl Drawing {
         self.look(frame, now);
         self.place(frame, now);
 
-        let cursor_path = self.cursor_path(frame, now);
-        let cursor = self.cursor(turn, now, cursor_path.is_some());
+        let cursors = self.cursors(turn, now);
+        let is_moving = cursors.iter().any(|(_, path)| path.is_some())
+            || self
+                .seats
+                .iter()
+                .any(|seat| seat.viewed.is_some() && seat.view.is_moving);
 
-        if self.view.is_moving || cursor_path.is_some() {
+        if is_moving {
             self.wake_at(now);
         }
 
+        self.show_through(frame, now, artist);
         artist
             .canvas
             .prepare(&frame.shown, artist.wants_the_time && turn.is_an_answer);
+
+        let screens: Vec<Screen<'_>> = frame
+            .screens
+            .iter()
+            .zip(&self.seats)
+            .zip(cursors)
+            .map(|((screen, seat), (cursor, cursor_path))| Screen {
+                view: &seat.view,
+                on: screen.on,
+                within: screen.within,
+                cursor,
+                cursor_path,
+                marks: screen.marks,
+                composing: &screen.composing,
+            })
+            .collect();
 
         let painted = self.renderer.paint(&Scene {
             size: frame.size,
@@ -172,15 +226,8 @@ impl Drawing {
             opacity: frame.opacity,
             wear: &frame.wear,
             selection: frame.selection,
-            screen: frame.screen.as_ref().map(|screen| Screen {
-                view: &self.view,
-                on: screen.on,
-                cursor,
-                cursor_path,
-                marks: screen.marks,
-                composing: &screen.composing,
-            }),
-            shapes: &self.placed,
+            screens: &screens,
+            shapes: self.mover.placed(),
         })?;
 
         if painted != Painted::Shown {
@@ -195,43 +242,85 @@ impl Drawing {
         Ok(())
     }
 
+    fn show_through(&mut self, frame: &Frame, now: Instant, artist: &Artist) {
+        const NEAR: f32 = 0.004;
+
+        let to = if frame.is_hidden { 0.0 } else { 1.0 };
+
+        if self.presence.at == to {
+            self.last = None;
+            return;
+        }
+
+        let step = self.last.replace(now).map_or(FIRST_STEP, |last| {
+            (now - last).as_secs_f32().min(LONGEST_STEP)
+        });
+
+        if frame.motions.is_still {
+            self.presence = Spring::resting(to);
+        } else if self.presence.go(to, step, COMES, NEAR) {
+            self.wake_at(now);
+        }
+
+        artist.canvas.show_through(self.presence.at);
+    }
+
     fn wake_at(&mut self, at: Instant) {
         self.wakes_at = Some(self.wakes_at.map_or(at, |sooner| sooner.min(at)));
     }
 
     fn look(&mut self, frame: &Frame, now: Instant) {
         self.drawn.clear();
+        self.seats.truncate(frame.screens.len().max(1));
 
-        let Some(screen) = &frame.screen else {
-            self.viewed = None;
-            self.view.is_moving = false;
-            return;
-        };
-
-        if self.viewed != Some(screen.shell.tab) {
-            self.viewed = Some(screen.shell.tab);
-            self.view.look_again_at_all();
-            self.glide.forget();
-            self.meter = Meter::default();
+        while self.seats.len() < frame.screens.len() {
+            self.seats.push(Seat::new(self.renderer.metrics().cell));
         }
 
-        self.view.glides_at = (frame.motions.scrolls && !frame.motions.is_still).then_some(now);
+        if frame.screens.is_empty() {
+            self.seats[0].viewed = None;
+        }
 
-        self.view.follows_commands = screen
+        for place in 0..frame.screens.len() {
+            self.look_at(place, frame, now);
+        }
+    }
+
+    fn look_at(&mut self, place: usize, frame: &Frame, now: Instant) {
+        let screen = &frame.screens[place];
+        let seat = &mut self.seats[place];
+
+        let is_new = seat.viewed != Some(screen.shell.pane);
+
+        if is_new {
+            seat.viewed = Some(screen.shell.pane);
+            seat.view.look_again_at_all();
+            seat.glide.forget();
+            seat.meter = Meter::default();
+        }
+
+        seat.view.glides_at = (frame.motions.scrolls && !frame.motions.is_still).then_some(now);
+
+        seat.view.follows_commands = screen
             .marks
             .is_some_and(|marks| marks.design == Design::Hairline);
 
-        screen.shell.look(&mut self.view, screen.pointed.as_ref());
+        let looks_again_at = screen.shell.look(
+            &mut seat.view,
+            screen.pointed.as_ref(),
+            is_new || screen.has_the_keys,
+        );
 
         let mut sketch = Sketch {
             wear: &frame.wear,
             measure: &frame.measure,
             shapes: std::mem::take(&mut self.drawn),
+            clip: None,
         };
 
         let is_metered = screen.track.as_ref().is_some_and(|track| {
-            self.meter.draw(
-                frame.working,
+            seat.meter.draw(
+                screen.working,
                 track,
                 now,
                 frame.motions.is_still,
@@ -241,11 +330,11 @@ impl Drawing {
 
         screen.scrollbar.draw(
             &Position {
-                lines_above: self.view.lines_above,
-                lines_kept: self.view.lines_kept,
-                rows: usize::from(self.view.size.rows.get()),
+                lines_above: seat.view.lines_above,
+                lines_kept: seat.view.lines_kept,
+                rows: usize::from(seat.view.size.rows.get()),
                 failed: if screen.marks.is_some() {
-                    &self.view.failed
+                    &seat.view.failed
                 } else {
                     &[]
                 },
@@ -255,54 +344,77 @@ impl Drawing {
 
         self.drawn = sketch.shapes;
 
+        if let Some(at) = looks_again_at {
+            self.wake_at(at);
+        }
+
         if is_metered {
             self.wake_at(now + A_FRAME_OF_PROGRESS);
         }
     }
 
     fn place(&mut self, frame: &Frame, now: Instant) {
-        self.placed.clear();
-        self.placed.append(&mut self.drawn);
-
-        let wakes_at =
-            self.mover
-                .place(&frame.shapes, now, frame.motions.is_still, &mut self.placed);
+        let wakes_at = self.mover.place(
+            self.drawn.iter().chain(&frame.shapes),
+            Moment {
+                now,
+                is_still: frame.motions.is_still,
+                stand: Stand {
+                    size: frame.size,
+                    scale: frame.writing.hand.scale,
+                    design: frame.design,
+                },
+            },
+        );
 
         if let Some(wakes_at) = wakes_at {
             self.wake_at(wakes_at);
         }
     }
 
-    fn cursor_path(&mut self, frame: &Frame, now: Instant) -> Option<CursorPath> {
-        let cursor = self.view.cursor.filter(|_| {
-            frame.screen.is_some()
-                && frame.is_focused
+    fn cursors(&mut self, turn: &Turn, now: Instant) -> Vec<(CursorLook, Option<CursorPath>)> {
+        (0..turn.frame.screens.len())
+            .map(|place| {
+                let path = self.cursor_path(place, &turn.frame, now);
+
+                (self.cursor(place, turn, now, path.is_some()), path)
+            })
+            .collect()
+    }
+
+    fn cursor_path(&mut self, place: usize, frame: &Frame, now: Instant) -> Option<CursorPath> {
+        let seat = &mut self.seats[place];
+        let cursor = seat.view.cursor.filter(|_| {
+            frame.is_focused
+                && frame.screens[place].has_the_keys
                 && !frame.motions.is_still
-                && self.view.lines_above == 0.0
+                && seat.view.lines_above == 0.0
         });
 
         let Some(cursor) = cursor else {
-            self.glide.forget();
+            seat.glide.forget();
             return None;
         };
-        let cell = self.view.cell;
+        let cell = seat.view.cell;
 
         let at = (
             f32::from(cursor.at.column) * cell.width.get() as f32,
             f32::from(cursor.at.row) * cell.height.get() as f32,
         );
 
-        self.glide
+        seat.glide
             .go_to(at, cell.width.get() as f32, frame.motions.cursor, now)
     }
 
-    fn cursor(&mut self, turn: &Turn, now: Instant, is_moving: bool) -> CursorLook {
-        if !turn.frame.is_focused {
+    fn cursor(&mut self, place: usize, turn: &Turn, now: Instant, is_moving: bool) -> CursorLook {
+        if !turn.frame.is_focused || !turn.frame.screens[place].has_the_keys {
             return CursorLook::Hollow;
         }
 
-        let blinks =
-            turn.frame.screen.is_some() && self.view.cursor.is_some_and(|cursor| cursor.blinks);
+        let blinks = self.seats[place]
+            .view
+            .cursor
+            .is_some_and(|cursor| cursor.blinks);
 
         if !blinks || is_moving {
             return CursorLook::Solid;

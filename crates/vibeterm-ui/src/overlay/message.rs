@@ -45,6 +45,7 @@ impl Message {
                 ..line
             };
 
+            on.enter(Entrance::Message, (0.0, 6.0));
             on.fill(line, wear.raised, 0.0);
 
             let taken = on.left(inner, "!", Ink::of(wear.accent_ink, wear.raised).bold()) + aside;
@@ -59,6 +60,7 @@ impl Message {
                 &text,
                 Ink::of(wear.text, wear.raised),
             );
+            on.entered();
             return;
         }
 

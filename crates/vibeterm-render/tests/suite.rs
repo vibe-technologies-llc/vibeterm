@@ -131,9 +131,10 @@ impl Stand {
                 opacity: 1.0,
                 wear: &self.wear,
                 selection: self.selection,
-                screen: Some(Screen {
+                screens: &[Screen {
                     view: &self.view,
                     on: whole.inset(INSET),
+                    within: whole,
                     cursor: CursorLook::Solid,
                     cursor_path: self.cursor_path,
                     marks: Some(Marks {
@@ -141,7 +142,7 @@ impl Stand {
                         margin: INSET,
                     }),
                     composing: "",
-                }),
+                }],
                 shapes,
             })
             .unwrap();

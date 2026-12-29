@@ -9,16 +9,24 @@ use crate::error::{Error, Result};
 const FOLDER: &str = "vibeterm";
 const CONFIG: &str = "config.toml";
 const THEMES: &str = "themes";
+const FONTS: &str = "fonts";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Places {
     pub config: PathBuf,
     pub themes: PathBuf,
+    pub fonts: Option<PathBuf>,
 }
 
 impl Places {
     pub fn found(config: Option<&Path>) -> Result<Self> {
-        Self::under(config, env::var_os("XDG_CONFIG_HOME"), env::var_os("HOME"))
+        let found = Self::under(config, env::var_os("XDG_CONFIG_HOME"), env::var_os("HOME"))?;
+
+        Ok(Self {
+            fonts: kept_under(env::var_os("XDG_CACHE_HOME"), env::var_os("HOME"), ".cache")
+                .map(|folder| folder.join(FONTS)),
+            ..found
+        })
     }
 
     fn under(
@@ -26,21 +34,28 @@ impl Places {
         config_home: Option<OsString>,
         home: Option<OsString>,
     ) -> Result<Self> {
-        let folder = config_home
-            .map(PathBuf::from)
-            .filter(|folder| folder.is_absolute())
-            .or_else(|| {
-                home.filter(|home| !home.is_empty())
-                    .map(|home| PathBuf::from(home).join(".config"))
-            })
-            .map(|folder| folder.join(FOLDER))
-            .ok_or(Error::NoHome)?;
+        let folder = kept_under(config_home, home, ".config").ok_or(Error::NoHome)?;
 
         Ok(Self {
             config: config.map_or_else(|| folder.join(CONFIG), Path::to_path_buf),
             themes: folder.join(THEMES),
+            fonts: None,
         })
     }
+}
+
+fn kept_under(
+    said: Option<OsString>,
+    home: Option<OsString>,
+    unless_said: &str,
+) -> Option<PathBuf> {
+    said.map(PathBuf::from)
+        .filter(|folder| folder.is_absolute())
+        .or_else(|| {
+            home.filter(|home| !home.is_empty())
+                .map(|home| PathBuf::from(home).join(unless_said))
+        })
+        .map(|folder| folder.join(FOLDER))
 }
 
 #[cfg(test)]
@@ -75,6 +90,7 @@ mod tests {
             Places {
                 config: PathBuf::from("other.toml"),
                 themes: PathBuf::from("/set/vibeterm/themes"),
+                fonts: None,
             }
         );
     }

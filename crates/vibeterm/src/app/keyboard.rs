@@ -1,10 +1,10 @@
 use vibeterm_config::{Action, Design};
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
-use vibeterm_ui::{Answer, Search, Searched};
+use vibeterm_ui::{Answer, Search, Searched, Side};
 use vibeterm_vt::{Scroll, pasted, typed};
 use vibeterm_wayland::Clipboard;
 
-use super::{App, Asking};
+use super::App;
 
 const ZOOM_STEP: f32 = 1.1;
 const LEAST_ZOOM: f32 = 0.3;
@@ -26,6 +26,18 @@ impl App {
             self.is_stale = true;
             self.swallow(event);
             self.take_answer(answer);
+            return;
+        }
+
+        if self.palette.is_some() {
+            self.swallow(event);
+
+            if self.action_of(event) == Some(Action::OpenPalette) {
+                self.leave_the_palette();
+            } else {
+                self.type_in_the_palette(event);
+            }
+
             return;
         }
 
@@ -152,14 +164,17 @@ impl App {
             return;
         };
         let at = shell.terminal().cursor();
+        let Some(place) = self.layout.place_of(self.focused_pane()) else {
+            return;
+        };
         let window = self.extent.window();
         let cell = self.layout.cell;
         let scale = self.extent.factor();
         let width = cell.width.get() as f32;
         let height = cell.height.get() as f32;
 
-        let x = window.x + self.layout.cells.x + f32::from(at.column) * width;
-        let y = window.y + self.layout.cells.y + f32::from(at.row) * height;
+        let x = window.x + place.cells.x + f32::from(at.column) * width;
+        let y = window.y + place.cells.y + f32::from(at.row) * height;
 
         self.window.compose_at(
             (x / scale) as i32,
@@ -204,6 +219,13 @@ impl App {
     }
 
     fn take_text_in_the_interface(&mut self, text: &str) -> bool {
+        if let Some(palette) = &mut self.palette {
+            palette.insert(text);
+            self.is_stale = true;
+            self.try_what_is_chosen();
+            return true;
+        }
+
         if let Some(panel) = &mut self.panel
             && panel.has_the_keys()
         {
@@ -232,10 +254,7 @@ impl App {
         self.is_stale = true;
 
         if answer == Answer::Yes {
-            match question.means {
-                Asking::CloseTab(tab) => self.drop_tab(tab),
-                Asking::CloseWindow => self.is_over = true,
-            }
+            self.do_what_was_asked(question.means);
         }
     }
 
@@ -269,7 +288,7 @@ impl App {
         }
     }
 
-    fn perform(&mut self, action: Action, is_repeated: bool) {
+    pub(super) fn perform(&mut self, action: Action, is_repeated: bool) {
         if let Some(scroll) = scroll_of(action) {
             self.scroll(scroll);
             return;
@@ -280,6 +299,10 @@ impl App {
             Action::SmallerText => return self.zoom(self.dress.zoom / ZOOM_STEP),
             Action::NextTab => return self.focus_beside(true),
             Action::PreviousTab => return self.focus_beside(false),
+            Action::GrowLeft => return self.nudge_the_divider(Side::Left),
+            Action::GrowRight => return self.nudge_the_divider(Side::Right),
+            Action::GrowUp => return self.nudge_the_divider(Side::Above),
+            Action::GrowDown => return self.nudge_the_divider(Side::Below),
             Action::PreviousPrompt => return self.go_to_a_prompt(true),
             Action::NextPrompt => return self.go_to_a_prompt(false),
             _ if is_repeated => return,
@@ -296,7 +319,21 @@ impl App {
             Action::ClearScrollback => self.clear_the_scrollback(),
             Action::Search => self.open_search(),
             Action::OpenTab => self.open_tab(),
-            Action::CloseTab => self.ask_to_close(self.tabs.focused().id),
+            Action::CloseTab => self.ask_to_close_the_pane(self.focused_pane()),
+            Action::UndoClose => self.bring_back(),
+            Action::SplitRight => self.split(Side::Right),
+            Action::SplitDown => self.split(Side::Below),
+            Action::PaneLeft => self.focus_the_pane(Side::Left),
+            Action::PaneRight => self.focus_the_pane(Side::Right),
+            Action::PaneUp => self.focus_the_pane(Side::Above),
+            Action::PaneDown => self.focus_the_pane(Side::Below),
+            Action::FillTheTab => self.fill_the_tab(),
+            Action::EvenOut => self.even_the_panes_out(),
+
+            Action::PaneToTab => {
+                self.give_the_pane_a_tab(self.focused_pane(), None);
+            }
+
             Action::MoveTabRight => self.move_the_tab(true),
             Action::MoveTabLeft => self.move_the_tab(false),
             Action::TabOne => self.focus_at(0),
@@ -310,6 +347,7 @@ impl App {
             Action::LastTab => self.focus_at(self.tabs.open().len() - 1),
             Action::WaitingTab => self.focus_the_one_that_waits(),
             Action::OpenWindow => self.open_window(),
+            Action::OpenPalette => self.open_the_palette(),
             Action::OpenSettings => self.open_settings(),
             Action::TextAsSet => self.zoom(1.0),
             Action::FullScreen => self
@@ -322,7 +360,7 @@ impl App {
     pub(super) fn scroll(&mut self, scroll: Scroll) {
         if let Some(shell) = self.shell() {
             shell.terminal().scroll(scroll);
-            self.stage.touched(shell.tab);
+            self.stage.touched(shell.pane);
         }
     }
 
@@ -342,6 +380,7 @@ impl App {
             .filter(|text| !text.contains('\n'));
         let mut search = Search::default();
 
+        self.leave_the_palette();
         self.give_the_terminal_the_keys();
 
         if let Some(text) = selected {
@@ -355,7 +394,7 @@ impl App {
     fn go_to_a_prompt(&mut self, is_older: bool) {
         if let Some(shell) = self.shell() {
             shell.terminal().go_to_a_prompt(is_older);
-            self.stage.touched(shell.tab);
+            self.stage.touched(shell.pane);
         }
     }
 
@@ -364,7 +403,7 @@ impl App {
             let is_found = shell.terminal().select_the_last_output();
 
             if is_found {
-                self.stage.touched(shell.tab);
+                self.stage.touched(shell.pane);
                 self.copy(Clipboard::Primary);
             } else {
                 self.say(NO_OUTPUT_KNOWN);
@@ -391,14 +430,14 @@ impl App {
     fn clear_the_scrollback(&mut self) {
         if let Some(shell) = self.shell() {
             shell.terminal().forget_the_scrollback();
-            self.stage.touched(shell.tab);
+            self.stage.touched(shell.pane);
         }
     }
 
     fn select_all(&mut self) {
         if let Some(shell) = self.shell() {
             shell.terminal().select_all();
-            self.stage.touched(shell.tab);
+            self.stage.touched(shell.pane);
         }
     }
 

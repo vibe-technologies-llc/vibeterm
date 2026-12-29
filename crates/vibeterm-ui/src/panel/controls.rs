@@ -1,5 +1,3 @@
-use std::hash::{DefaultHasher, Hash, Hasher};
-
 use vibeterm_config::Design;
 use vibeterm_core::Rgb;
 use vibeterm_theme::Theme;
@@ -10,8 +8,8 @@ use super::{
     page::{Item, PRESS_THE_KEYS},
 };
 use crate::{
-    Along, Gaps, Glider, Icon, Ink, Measure, Rect, Shape, Size, Sketch, Tint, Wear,
-    keycaps::draw_chords, mixed, overlay::draw_field,
+    Along, Gaps, Glider, Icon, Ink, Measure, Moving, Rect, Shape, Size, Sketch, Tint, Wear,
+    keycaps::draw_chords, mixed, overlay::draw_field, sketch::named,
 };
 
 pub const FAMILIES_SHOWN: usize = 4;
@@ -23,6 +21,7 @@ pub struct Style {
     pub inset: Rgb,
     pub radius: f32,
     pub size: Size,
+    pub is_slid: bool,
 }
 
 impl Style {
@@ -48,6 +47,7 @@ impl Style {
             } else {
                 Size::Plain
             },
+            is_slid: false,
         }
     }
 
@@ -150,13 +150,10 @@ pub fn families_in(field: &Field, rect: Rect, design: Design) -> Vec<(usize, Rec
 }
 
 fn thumb_of(key: &str) -> Glider {
-    let mut hasher = DefaultHasher::new();
-
-    key.hash(&mut hasher);
-    Glider::Thumb(hasher.finish())
+    Glider::Of(named(("thumb", key)))
 }
 
-pub fn draw_undo(rect: Rect, ground: Rgb, is_pointed: bool, on: &mut Sketch<'_>) {
+pub fn draw_undo(key: &str, rect: Rect, ground: Rgb, is_pointed: bool, on: &mut Sketch<'_>) {
     let wear = *on.wear;
     let (behind, colour) = if is_pointed {
         (mixed(ground, wear.text, 0.14), wear.text)
@@ -164,10 +161,7 @@ pub fn draw_undo(rect: Rect, ground: Rgb, is_pointed: bool, on: &mut Sketch<'_>)
         (ground, wear.faint)
     };
 
-    if is_pointed {
-        on.fill(rect, behind, on.of(6.0));
-    }
-
+    on.glow(("undo", key), rect, behind, on.of(6.0), is_pointed);
     on.icon_within(rect, 13.0, Icon::Undo, colour, behind);
 }
 
@@ -193,7 +187,9 @@ pub fn draw_control(
             draw_choice(field, options, *chosen, rect, hover, style, on);
         }
 
-        Control::Number { is_slid: true, .. } => draw_slider(&field.control, rect, style, on),
+        Control::Number { is_slid: true, .. } => {
+            draw_slider(&field.key, &field.control, rect, style, on);
+        }
 
         Control::Number { unit, .. } => {
             let (less, more) = steps(rect);
@@ -220,10 +216,11 @@ pub fn draw_control(
                     (style.inset, on.wear.faint)
                 };
 
-                if is_pointed || is_large {
-                    on.fill(part, behind, radius);
+                if is_large {
+                    on.fill(part, style.inset, radius);
                 }
 
+                on.glow((icon, &field.key), part, behind, radius, is_pointed);
                 on.icon_within(
                     part,
                     if is_large { 14.0 } else { 12.0 },
@@ -311,6 +308,13 @@ pub fn draw_control(
             let is_waiting = matches!(doing, Some(Doing::Chord { key }) if *key == field.key);
             let chords: Vec<String> = chords.iter().map(ToString::to_string).collect();
 
+            on.glow(
+                ("bound", &field.key),
+                rect,
+                style.inset,
+                style.radius,
+                hover.is_some() && !is_waiting,
+            );
             draw_bound(&chords, is_waiting, rect, hover.is_some(), style, on);
         }
 
@@ -356,7 +360,6 @@ fn draw_bound(
     }
 
     let ground = if is_pointed {
-        on.fill(rect, style.inset, style.radius);
         style.inset
     } else {
         style.ground
@@ -391,11 +394,7 @@ fn draw_switch(key: &str, is_on: bool, rect: Rect, style: &Style, on: &mut Sketc
     let gap = on.of(3.0);
     let side = rect.height - 2.0 * gap;
 
-    let (track, knob) = if is_on {
-        (wear.accent, wear.on_accent)
-    } else {
-        (wear.off, wear.ground)
-    };
+    let knob = if is_on { wear.on_accent } else { wear.ground };
     let left = if is_on {
         rect.right() - gap - side
     } else {
@@ -407,7 +406,8 @@ fn draw_switch(key: &str, is_on: bool, rect: Rect, style: &Style, on: &mut Sketc
         (rect.height / 2.0, side / 2.0)
     };
 
-    on.fill(rect, track, round);
+    on.fill(rect, wear.off, round);
+    on.glow(("track", key), rect, wear.accent, round, is_on);
     on.gliding(
         thumb_of(key),
         Along::Across,
@@ -453,7 +453,7 @@ fn draw_choice(
     }
 }
 
-fn draw_slider(control: &Control, rect: Rect, style: &Style, on: &mut Sketch<'_>) {
+fn draw_slider(key: &str, control: &Control, rect: Rect, style: &Style, on: &mut Sketch<'_>) {
     let wear = *on.wear;
     let track = track_of(rect, on.measure);
     let share = control.share();
@@ -493,19 +493,28 @@ fn draw_slider(control: &Control, rect: Rect, style: &Style, on: &mut Sketch<'_>
         );
 
         on.fill(track, wear.off, round);
-        on.fill(
-            Rect {
-                width: done,
-                ..track
-            },
-            wear.accent,
-            round,
-        );
-        on.fill(knob, wear.accent, side / 2.0);
 
+        let filled = Rect {
+            width: done,
+            ..track
+        };
         let inner = knob.inset(on.of(3.0));
 
-        on.fill(inner, style.ground, inner.width / 2.0);
+        for (part, rect, colour, radius) in [
+            ("filled", filled, wear.accent, round),
+            ("knob", knob, wear.accent, side / 2.0),
+            ("inner", inner, style.ground, inner.width / 2.0),
+        ] {
+            on.moving(Moving::Gliding {
+                who: Glider::Of(named((part, key))),
+                along: Along::Across,
+                rect,
+                tint: Tint::solid(colour),
+                radius,
+                lifted: None,
+                is_held: style.is_slid,
+            });
+        }
     }
 
     on.right(rect, &control.shown(), Ink::of(wear.text, style.ground));
@@ -575,15 +584,27 @@ fn draw_families(
         let is_pointed = matches!(hover, Some(Hit::Family(_, family)) if family == *place);
 
         let ink = if name == chosen {
-            on.fill(wide, wear.accent, radius);
+            on.gliding(
+                Glider::Of(named("family")),
+                Along::Down,
+                wide,
+                wear.accent,
+                radius,
+            );
             Ink::of(wear.on_accent, wear.accent)
         } else if is_pointed {
-            on.fill(wide, style.inset, radius);
             Ink::of(wear.text, style.inset)
         } else {
             Ink::of(wear.text, style.ground)
         };
 
+        on.glow(
+            ("family", name),
+            wide,
+            style.inset,
+            radius,
+            is_pointed && name != chosen,
+        );
         on.left(*rect, name, ink);
     }
 }
@@ -690,7 +711,7 @@ pub fn draw_theme(
     }
 
     if is_focused {
-        on.ring(rect, radius);
+        on.ring(Glider::Ring, rect, radius);
     }
 }
 
@@ -794,9 +815,13 @@ fn draw_theme_in_a_line(
         ground
     };
 
-    if behind != ground {
-        on.fill(rect, behind, style.radius);
-    }
+    on.glow(
+        ("theme", name),
+        rect,
+        behind,
+        style.radius,
+        behind != ground,
+    );
 
     let faint = Ink::of(wear.faint, behind);
     let wide = on.of(16.0);

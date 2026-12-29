@@ -1,4 +1,5 @@
 mod canvas;
+mod carrying;
 mod compositor;
 mod error;
 mod event;
@@ -10,6 +11,7 @@ mod window;
 
 pub use crate::{
     canvas::{Canvas, Margins, Shown},
+    carrying::{Carried, Carrier, Dragged, Hung},
     compositor::{Compositor, Need, Protocol},
     error::{Error, Result},
     event::{Can, Clipboard, Configured, Event, Pointed, PointerButton, Sides, States},
@@ -17,5 +19,5 @@ pub use crate::{
     state::{LINES_A_NOTCH, PIXELS_A_LINE},
     transfer::{Arrived, Source},
     wake::Waker,
-    window::{PointerShape, SCALE_ONE, Window},
+    window::{Opening, PointerShape, SCALE_ONE, Window, Wire},
 };

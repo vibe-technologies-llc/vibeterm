@@ -1,0 +1,327 @@
+use std::{
+    collections::HashMap,
+    ffi::OsString,
+    os::unix::net::UnixStream,
+    path::PathBuf,
+    sync::{Arc, Once, Weak},
+    thread,
+};
+
+use parking_lot::{Condvar, Mutex};
+use vibeterm_font::{Fonts, Typeface};
+use vibeterm_pty::Program;
+use vibeterm_ui::{PaneId, Tab};
+use vibeterm_wayland::{Hung, Wire};
+
+use crate::{
+    app::{self, Moved},
+    desktop::Desktop,
+    drawing::Making,
+    error::{Error, Result},
+    loaded::in_a_line,
+    news::{Herald, News},
+    places::Places,
+    stage::Stage,
+    watching,
+};
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct WindowId(u64);
+
+pub type Environment = Arc<[(OsString, OsString)]>;
+
+#[derive(Default)]
+pub struct Opening {
+    pub program: Option<Program>,
+    pub folder: Option<PathBuf>,
+    pub environment: Option<Environment>,
+    pub token: Option<String>,
+    pub moved: Option<Box<Moved>>,
+    pub size: Option<(u32, u32)>,
+    pub hung: Option<Hung>,
+    pub waited_for_by: Option<UnixStream>,
+    pub is_measuring: bool,
+    pub instance: Option<Making>,
+}
+
+#[derive(Clone)]
+pub struct Address {
+    pub herald: Herald,
+    pub stage: Arc<Stage>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Dragging {
+    pub tab: Tab,
+    pub holder: WindowId,
+}
+
+#[derive(Default)]
+struct Room {
+    is_left: bool,
+    address: Option<Address>,
+    waiting: Vec<News>,
+}
+
+#[derive(Default)]
+struct Kept {
+    rooms: HashMap<WindowId, Room>,
+    homes: HashMap<PaneId, WindowId>,
+    dragging: Option<Dragging>,
+    next: u64,
+    is_dark: Option<bool>,
+    is_still: Option<bool>,
+    is_shut: bool,
+    failure: Option<Error>,
+}
+
+pub struct House {
+    pub wire: Wire,
+    pub fonts: Arc<Fonts>,
+    pub places: Places,
+    pub desktop: Desktop,
+    kept: Mutex<Kept>,
+    emptied: Condvar,
+    has_learned: Once,
+}
+
+impl House {
+    pub fn built(wire: Wire, fonts: Arc<Fonts>, places: Places) -> Arc<Self> {
+        let house = Arc::new_cyclic(|house: &Weak<Self>| {
+            let house = Weak::clone(house);
+
+            Self {
+                desktop: Desktop::reached(move |news| {
+                    if let Some(house) = house.upgrade() {
+                        house.hear_the_desktop(news);
+                    }
+                }),
+                wire,
+                fonts,
+                places,
+                kept: Mutex::default(),
+                emptied: Condvar::new(),
+                has_learned: Once::new(),
+            }
+        });
+        let told = Arc::clone(&house);
+
+        watching::tell_of_changes(house.places.clone(), move |loaded| {
+            told.tell_everyone(|| News::Saved(Box::new(loaded.clone())));
+        });
+        house
+    }
+
+    pub fn open(self: &Arc<Self>, opening: Opening) -> Option<WindowId> {
+        let id = {
+            let mut kept = self.kept.lock();
+
+            if kept.is_shut {
+                return None;
+            }
+
+            let id = WindowId(kept.next);
+
+            kept.next += 1;
+            kept.rooms.insert(id, Room::default());
+
+            if let Some(moved) = &opening.moved {
+                kept.settle(&moved.tab, id);
+            }
+
+            id
+        };
+        let house = Arc::clone(self);
+
+        thread::spawn(move || {
+            let ended = app::run(&house, id, opening);
+
+            house.close(id, ended);
+        });
+
+        Some(id)
+    }
+
+    fn close(&self, id: WindowId, ended: Result<()>) {
+        let mut kept = self.kept.lock();
+
+        kept.rooms.remove(&id);
+        kept.homes.retain(|_, home| *home != id);
+
+        if let Err(error) = ended {
+            if kept.rooms.is_empty() {
+                kept.failure = Some(error);
+            } else {
+                tracing::error!("a window ended: {}", in_a_line(&error));
+            }
+        }
+
+        if kept.rooms.is_empty() {
+            kept.is_shut = true;
+            self.emptied.notify_all();
+        }
+    }
+
+    pub fn wait_until_empty(&self) -> Result<()> {
+        let mut kept = self.kept.lock();
+
+        while !kept.is_shut {
+            self.emptied.wait(&mut kept);
+        }
+
+        kept.failure.take().map_or(Ok(()), Err)
+    }
+
+    pub fn is_the_last(&self, id: WindowId) -> bool {
+        self.kept.lock().rooms.keys().all(|open| *open == id)
+    }
+
+    pub fn move_in(&self, id: WindowId, address: Address) {
+        let mut kept = self.kept.lock();
+
+        let known = [
+            kept.is_dark.map(News::IsDark),
+            kept.is_still.map(News::IsStill),
+        ];
+
+        if let Some(room) = kept.rooms.get_mut(&id) {
+            let waiting = std::mem::take(&mut room.waiting);
+
+            for news in known.into_iter().flatten().chain(waiting) {
+                address.herald.tell(news);
+            }
+
+            room.address = Some(address);
+        }
+    }
+
+    pub fn move_out(&self, id: WindowId) {
+        if let Some(room) = self.kept.lock().rooms.get_mut(&id) {
+            room.is_left = true;
+        }
+    }
+
+    pub fn hand_over(&self, moved: Box<Moved>, to: WindowId, its: Vec<News>) -> Option<Box<Moved>> {
+        let mut kept = self.kept.lock();
+        let tab = moved.tab.clone();
+
+        let Some(room) = kept.rooms.get_mut(&to).filter(|room| !room.is_left) else {
+            return Some(moved);
+        };
+
+        room.tell(News::CameIn(moved));
+
+        for news in its {
+            room.tell(news);
+        }
+
+        kept.settle(&tab, to);
+        None
+    }
+
+    pub fn address_of(&self, id: WindowId) -> Option<Address> {
+        let kept = self.kept.lock();
+
+        kept.rooms
+            .get(&id)
+            .filter(|room| !room.is_left)?
+            .address
+            .clone()
+    }
+
+    pub fn has_come_home(&self, pane: PaneId, id: WindowId) {
+        self.kept.lock().homes.insert(pane, id);
+    }
+
+    pub fn has_gone(&self, pane: PaneId) {
+        self.kept.lock().homes.remove(&pane);
+    }
+
+    pub fn pass_on(&self, from: WindowId, pane: PaneId, news: News) {
+        let mut kept = self.kept.lock();
+
+        let home = kept.homes.get(&pane).copied().filter(|home| *home != from);
+
+        if let Some(room) = home.and_then(|home| kept.rooms.get_mut(&home)) {
+            room.tell(news);
+        }
+    }
+
+    pub fn tell(&self, id: WindowId, news: News) -> bool {
+        let mut kept = self.kept.lock();
+
+        let room = kept.rooms.get_mut(&id).filter(|room| !room.is_left);
+
+        room.is_some_and(|room| {
+            room.tell(news);
+            true
+        })
+    }
+
+    fn tell_everyone(&self, news: impl Fn() -> News) {
+        for room in self.kept.lock().rooms.values_mut() {
+            room.tell(news());
+        }
+    }
+
+    fn hear_the_desktop(&self, news: News) {
+        match news {
+            News::IsDark(is_dark) => {
+                self.kept.lock().is_dark = Some(is_dark);
+                self.tell_everyone(|| News::IsDark(is_dark));
+            }
+
+            News::IsStill(is_still) => {
+                self.kept.lock().is_still = Some(is_still);
+                self.tell_everyone(|| News::IsStill(is_still));
+            }
+
+            News::Pressed(pressed) => {
+                let home = self.kept.lock().homes.get(&pressed.pane).copied();
+
+                if let Some(home) = home {
+                    self.tell(home, News::Pressed(pressed));
+                }
+            }
+
+            _ => {}
+        }
+    }
+
+    pub fn learn_the_fonts(&self, typeface: &Typeface) {
+        self.has_learned.call_once(|| {
+            let fonts = Arc::clone(&self.fonts);
+            let typeface = typeface.clone();
+
+            thread::spawn(move || {
+                typeface.read_every_face();
+                fonts.learn_what_each_covers();
+            });
+        });
+    }
+
+    pub fn drag(&self, dragging: Option<Dragging>) {
+        self.kept.lock().dragging = dragging;
+    }
+
+    pub fn dragged(&self) -> Option<Dragging> {
+        self.kept.lock().dragging.clone()
+    }
+}
+
+impl Kept {
+    fn settle(&mut self, tab: &Tab, home: WindowId) {
+        for pane in tab.panes() {
+            self.homes.insert(pane.id, home);
+        }
+    }
+}
+
+impl Room {
+    fn tell(&mut self, news: News) {
+        match &self.address {
+            Some(address) => address.herald.tell(news),
+            None => self.waiting.push(news),
+        }
+    }
+}

@@ -1,0 +1,320 @@
+use std::{
+    env,
+    ffi::{OsStr, OsString},
+    fs,
+    hash::{DefaultHasher, Hash, Hasher},
+    io::{self, Read, Write},
+    net::Shutdown,
+    os::unix::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::MetadataExt,
+        net::{UnixListener, UnixStream},
+    },
+    path::{Path, PathBuf},
+    sync::Arc,
+    thread,
+    time::Duration,
+};
+
+use vibeterm_pty::Program;
+
+use crate::{
+    house::{House, Opening},
+    places::Places,
+};
+
+const ITSELF: &str = "/proc/self/exe";
+const DOOR: &str = "vibeterm-";
+const OF_A_DOOR: &str = ".sock";
+const TOKEN: &str = "XDG_ACTIVATION_TOKEN";
+const WELCOME: &[u8] = b"welcome";
+const LONGEST_SILENCE: Duration = Duration::from_secs(2);
+const MOST_BYTES: u64 = 8 << 20;
+const END: u8 = 0;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Launch {
+    pub folder: Option<PathBuf>,
+    pub execute: Vec<OsString>,
+    pub token: Option<String>,
+    pub environment: Vec<(OsString, OsString)>,
+}
+
+impl Launch {
+    pub fn here(folder: Option<PathBuf>, execute: Vec<OsString>) -> Self {
+        Self {
+            folder: folder
+                .and_then(|folder| std::path::absolute(folder).ok())
+                .or_else(|| env::current_dir().ok()),
+            execute,
+            token: env::var(TOKEN).ok(),
+            environment: env::vars_os().filter(|(name, _)| name != TOKEN).collect(),
+        }
+    }
+
+    pub fn opening(self) -> Opening {
+        let mut execute = self.execute.into_iter();
+
+        Opening {
+            program: execute.next().map(|path| Program {
+                path: path.into(),
+                args: execute.collect(),
+            }),
+            folder: self.folder,
+            environment: Some(self.environment.into()),
+            token: self.token,
+            ..Opening::default()
+        }
+    }
+
+    fn written(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+
+        let mut write = |part: &[u8]| {
+            bytes.extend_from_slice(part);
+            bytes.push(END);
+        };
+
+        write(
+            self.folder
+                .as_ref()
+                .map_or(&[][..], |folder| folder.as_os_str().as_bytes()),
+        );
+        write(self.token.as_deref().unwrap_or_default().as_bytes());
+        write(self.execute.len().to_string().as_bytes());
+
+        for argument in &self.execute {
+            write(argument.as_bytes());
+        }
+
+        for (name, value) in &self.environment {
+            write(name.as_bytes());
+            write(value.as_bytes());
+        }
+
+        bytes
+    }
+
+    fn read(bytes: &[u8]) -> Option<Self> {
+        let mut parts = bytes.strip_suffix(&[END])?.split(|byte| *byte == END);
+        let owned = |part: &[u8]| OsString::from_vec(part.to_vec());
+
+        let folder = Some(parts.next()?).filter(|folder| !folder.is_empty());
+        let token = String::from_utf8(parts.next()?.to_vec()).ok()?;
+        let count: usize = std::str::from_utf8(parts.next()?).ok()?.parse().ok()?;
+
+        let execute: Vec<OsString> = parts.by_ref().take(count).map(owned).collect();
+
+        if execute.len() != count {
+            return None;
+        }
+
+        let mut environment = Vec::new();
+
+        while let Some(name) = parts.next() {
+            environment.push((owned(name), owned(parts.next()?)));
+        }
+
+        Some(Self {
+            folder: folder.map(|folder| PathBuf::from(OsStr::from_bytes(folder))),
+            execute,
+            token: Some(token).filter(|token| !token.is_empty()),
+            environment,
+        })
+    }
+}
+
+pub fn door(places: &Places) -> Option<PathBuf> {
+    let folder = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)?;
+    let itself = fs::metadata(ITSELF).ok()?;
+    let mut hasher = DefaultHasher::new();
+
+    (
+        itself.dev(),
+        itself.ino(),
+        itself.size(),
+        itself.mtime(),
+        itself.mtime_nsec(),
+    )
+        .hash(&mut hasher);
+    env::var_os("WAYLAND_DISPLAY").hash(&mut hasher);
+    std::path::absolute(&places.config).ok()?.hash(&mut hasher);
+    places.themes.hash(&mut hasher);
+
+    folder
+        .is_absolute()
+        .then(|| folder.join(format!("{DOOR}{:016x}{OF_A_DOOR}", hasher.finish())))
+}
+
+pub fn joined(door: &PathBuf, launch: &Launch) -> bool {
+    let Ok(mut stream) = UnixStream::connect(door) else {
+        return false;
+    };
+
+    if let Err(error) = asked(&mut stream, launch) {
+        tracing::info!(
+            error = &error as &dyn std::error::Error,
+            "the running vibeterm did not answer"
+        );
+        return false;
+    }
+
+    if !launch.execute.is_empty() {
+        let _ = stream.set_read_timeout(None);
+        let _ = stream.read_to_end(&mut Vec::new());
+    }
+
+    true
+}
+
+fn asked(stream: &mut UnixStream, launch: &Launch) -> io::Result<()> {
+    let mut answer = [0; WELCOME.len()];
+
+    stream.set_read_timeout(Some(LONGEST_SILENCE))?;
+    stream.set_write_timeout(Some(LONGEST_SILENCE))?;
+    stream.write_all(&launch.written())?;
+    stream.shutdown(Shutdown::Write)?;
+    stream.read_exact(&mut answer)
+}
+
+fn is_a_door(path: &Path) -> bool {
+    let name = path.file_name().and_then(OsStr::to_str);
+
+    name.is_some_and(|name| name.starts_with(DOOR) && name.ends_with(OF_A_DOOR))
+}
+
+fn clear_doors_no_one_answers_at(folder: &Path) {
+    let doors = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| is_a_door(path));
+
+    for door in doors {
+        let is_left = UnixStream::connect(&door)
+            .is_err_and(|error| error.kind() == io::ErrorKind::ConnectionRefused);
+
+        if is_left {
+            let _ = fs::remove_file(door);
+        }
+    }
+}
+
+pub fn answer_at(door: PathBuf, house: Arc<House>) {
+    if let Some(folder) = door.parent() {
+        clear_doors_no_one_answers_at(folder);
+    }
+
+    let _ = fs::remove_file(&door);
+
+    let listener = match UnixListener::bind(&door) {
+        Ok(listener) => listener,
+
+        Err(error) => {
+            tracing::info!(
+                error = &error as &dyn std::error::Error,
+                "later launches will not join this one"
+            );
+            return;
+        }
+    };
+
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let house = Arc::clone(&house);
+
+            thread::spawn(move || {
+                if let Err(error) = let_in(stream, &house) {
+                    tracing::info!(
+                        error = &error as &dyn std::error::Error,
+                        "a launch could not be heard"
+                    );
+                }
+            });
+        }
+    });
+}
+
+fn let_in(mut stream: UnixStream, house: &Arc<House>) -> io::Result<()> {
+    let mut bytes = Vec::new();
+
+    stream.set_read_timeout(Some(LONGEST_SILENCE))?;
+    (&mut stream).take(MOST_BYTES).read_to_end(&mut bytes)?;
+
+    let launch = Launch::read(&bytes).ok_or(io::ErrorKind::InvalidData)?;
+    let waited_for_by = stream.try_clone()?;
+
+    let opened = house.open(Opening {
+        waited_for_by: Some(waited_for_by),
+        ..launch.opening()
+    });
+
+    if opened.is_some() {
+        stream.write_all(WELCOME)?;
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, os::unix::net::UnixListener, path::PathBuf, process};
+
+    use super::{Launch, clear_doors_no_one_answers_at};
+
+    #[test]
+    fn only_a_door_no_one_answers_at_is_cleared() {
+        let folder = std::env::temp_dir().join(format!("vibeterm-doors-{}", process::id()));
+        let left = folder.join("vibeterm-0.sock");
+        let open = folder.join("vibeterm-1.sock");
+        let of_another = folder.join("other.sock");
+
+        fs::create_dir_all(&folder).unwrap();
+
+        let answering = UnixListener::bind(&open).unwrap();
+
+        drop(UnixListener::bind(&left).unwrap());
+        drop(UnixListener::bind(&of_another).unwrap());
+        clear_doors_no_one_answers_at(&folder);
+
+        assert!(!left.exists() && open.exists() && of_another.exists());
+
+        drop(answering);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_launch_is_heard_as_it_was_said() {
+        let whole = Launch {
+            folder: Some(PathBuf::from("/a folder")),
+            execute: vec!["ssh".into(), String::new().into(), "host\nname".into()],
+            token: Some("token".to_owned()),
+            environment: vec![
+                ("PATH".into(), "/bin:/usr/bin".into()),
+                ("EMPTY".into(), "".into()),
+            ],
+        };
+
+        for launch in [whole, Launch::default()] {
+            assert_eq!(Launch::read(&launch.written()), Some(launch));
+        }
+    }
+
+    #[test]
+    fn a_launch_cut_short_is_not_heard() {
+        let launch = Launch {
+            execute: vec!["ssh".into(), "host".into()],
+            environment: vec![("PATH".into(), "/bin".into())],
+            ..Launch::default()
+        };
+        let written = launch.written();
+
+        for end in 0..written.len() {
+            assert_ne!(Launch::read(&written[..end]), Some(launch.clone()), "{end}");
+        }
+
+        assert_eq!(Launch::read(b""), None);
+        assert_eq!(Launch::read(b"\0\0many\0"), None);
+    }
+}

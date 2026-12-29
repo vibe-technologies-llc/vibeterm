@@ -1,0 +1,278 @@
+use vibeterm_ui::{Landing, Pane, PaneId, PanePart, Panes, Side, Split, Tab, TabId};
+
+use super::{App, Moved, NAME, carrying::Grip, pointer::Pull};
+
+const LEAST_COLUMNS: u16 = 8;
+const LEAST_ROWS: u16 = 2;
+const A_NUDGE: f32 = 0.04;
+const MOVES_AFTER: f32 = 4.0;
+const LEAVES_AFTER: f32 = 28.0;
+
+impl App {
+    pub(super) fn focused_pane(&self) -> PaneId {
+        self.tabs.focused().focused()
+    }
+
+    pub(super) fn split(&mut self, side: Side) {
+        let beside = self.focused_pane();
+
+        if !self.has_room_beside(beside, side) {
+            self.say_briefly("There is no room for another pane");
+            return;
+        }
+
+        let folder = self.shell().and_then(|shell| shell.folder(&self.host));
+        let program = self.usual_program();
+        let before = self.tabs.focused().clone();
+        let tab = Tab::of(Pane::new(NAME.to_owned()));
+        let pane = tab.focused();
+
+        self.tabs.focused_mut().join(tab, beside, side);
+        self.lay_out();
+
+        match self.started(pane, &program, folder) {
+            Ok(shell) => {
+                self.keep(pane, shell, None);
+                self.after_a_change_of_tab();
+            }
+
+            Err(error) => {
+                *self.tabs.focused_mut() = before;
+                self.say_what_failed(&error);
+            }
+        }
+    }
+
+    fn has_room_beside(&self, pane: PaneId, side: Side) -> bool {
+        self.layout.place_of(pane).is_some_and(|place| {
+            if side.is_across() {
+                place.grid.columns.get() >= 2 * LEAST_COLUMNS
+            } else {
+                place.grid.rows.get() >= 2 * LEAST_ROWS + 2
+            }
+        })
+    }
+
+    pub(super) fn focus_pane(&mut self, pane: PaneId) {
+        let Some(tab) = self.tabs.tab_of(pane) else {
+            return;
+        };
+        let is_there = self.tabs.focused().id == tab && self.focused_pane() == pane;
+
+        self.tabs.focus(tab);
+        self.tabs.focused_mut().focus(pane);
+
+        if !is_there {
+            self.after_a_change_of_tab();
+        }
+    }
+
+    pub(super) fn focus_the_pane(&mut self, side: Side) {
+        let area = self.layout.body;
+        let parted = self.tabs.focused().split().laid_out(area, 1.0);
+
+        if let Some(pane) = parted.beside(self.focused_pane(), side) {
+            self.focus_pane(pane);
+        }
+    }
+
+    pub(super) fn nudge_the_divider(&mut self, side: Side) {
+        let pane = self.focused_pane();
+
+        if self
+            .tabs
+            .focused_mut()
+            .split_mut()
+            .nudge(pane, side, A_NUDGE)
+        {
+            self.is_stale = true;
+        }
+    }
+
+    pub(super) fn even_the_panes_out(&mut self) {
+        self.tabs.focused_mut().split_mut().even_out();
+        self.is_stale = true;
+    }
+
+    pub(super) fn fill_the_tab(&mut self) {
+        let tab = self.tabs.focused_mut();
+
+        if tab.is_split() {
+            tab.is_filled_by_one = !tab.is_filled_by_one;
+            self.after_a_change_of_tab();
+        }
+    }
+
+    pub(super) fn give_the_pane_a_tab(&mut self, pane: PaneId, place: Option<usize>) -> bool {
+        let Some(from) = self.tabs.tab_of(pane) else {
+            return false;
+        };
+        let Some(tab) = self.tabs.tab_mut(from).and_then(|tab| tab.take_out(pane)) else {
+            return false;
+        };
+        let place = place
+            .or_else(|| self.tabs.place_of(from).map(|place| place + 1))
+            .unwrap_or_default();
+        let id = tab.id;
+
+        self.tabs.insert(tab, place);
+        self.tabs.focus(id);
+        self.after_a_change_of_tab();
+        true
+    }
+
+    pub(super) fn part_of_a_pane_under(&self) -> Option<PanePart> {
+        let (x, y) = (self.pointer.x, self.pointer.y);
+
+        self.layout.bars.iter().find_map(|bar| bar.part_at(x, y))
+    }
+
+    pub(super) fn pull_the_pane(&mut self, pull: Pull) {
+        let scale = self.measure.scale;
+        let (x, y) = (self.pointer.x, self.pointer.y);
+
+        let has_moved = (x - pull.pressed.0).hypot(y - pull.pressed.1) > MOVES_AFTER * scale;
+
+        if !pull.is_pulled && !has_moved {
+            return;
+        }
+
+        self.pointer.pull(Pull {
+            is_pulled: true,
+            ..pull
+        });
+
+        let window = self.layout.window;
+        let chrome = self.layout.chrome.as_ref();
+
+        let is_at_the_chrome = chrome.is_some_and(|chrome| chrome.whole.holds(x, y));
+        let has_left = !window.inset(-LEAVES_AFTER * scale).holds(x, y);
+
+        if is_at_the_chrome || has_left {
+            let place = chrome.map(|chrome| chrome.place_for(self.tabs.focused().id, x, y));
+
+            self.pull_it_as_a_tab(pull.pane, place);
+            return;
+        }
+
+        self.landing = self.landing_at(x, y, Some(pull.pane));
+        self.is_stale = true;
+    }
+
+    fn pull_it_as_a_tab(&mut self, pane: PaneId, place: Option<usize>) {
+        self.landing = None;
+
+        if !self.give_the_pane_a_tab(pane, place) {
+            return;
+        }
+
+        self.lay_out();
+
+        let tab = self.tabs.focused().id;
+        let rect = self
+            .layout
+            .chrome
+            .as_ref()
+            .and_then(|chrome| chrome.tab_rect(tab))
+            .unwrap_or_default();
+
+        let grip = Grip {
+            tab,
+            pressed: (self.pointer.x, self.pointer.y),
+            within: (rect.width / 2.0, rect.height / 2.0),
+            is_pulled: true,
+        };
+
+        self.pointer.hold(grip);
+        self.pull(grip);
+    }
+
+    pub(super) fn landing_at(&self, x: f32, y: f32, pulled: Option<PaneId>) -> Option<Landing> {
+        let (pane, rect) = self
+            .layout
+            .parted
+            .panes
+            .iter()
+            .copied()
+            .find(|(_, rect)| rect.holds(x, y))?;
+
+        if self.panel.is_some() || self.question.is_some() || pulled == Some(pane) {
+            return None;
+        }
+
+        match Side::nearest(rect, x, y, &self.measure) {
+            Some(side) => Some(Landing::Beside(pane, side)),
+            None => pulled.map(|_| Landing::InPlaceOf(pane)),
+        }
+    }
+
+    pub(super) fn land_the_pane(&mut self, pane: PaneId) {
+        let Some(landing) = self.landing.take() else {
+            return;
+        };
+        let tab = self.tabs.focused_mut();
+
+        match landing {
+            Landing::InPlaceOf(other) => tab.split_mut().swap(pane, other),
+
+            Landing::Beside(other, side) => {
+                if let Some(pulled) = tab.take_out(pane) {
+                    tab.join(pulled, other, side);
+                }
+            }
+        }
+
+        self.is_stale = true;
+        self.is_urgent = true;
+    }
+
+    pub(super) fn land(&mut self, moved: Tab, landing: Landing) -> Result<(), Tab> {
+        let (Landing::Beside(beside, _) | Landing::InPlaceOf(beside)) = landing;
+        let side = match landing {
+            Landing::Beside(_, side) => side,
+            Landing::InPlaceOf(_) => Side::Right,
+        };
+        let into = self.tabs.tab_of(beside).filter(|tab| *tab != moved.id);
+
+        match into.and_then(|tab| self.tabs.tab_mut(tab)) {
+            Some(tab) => {
+                tab.join(moved, beside, side);
+                Ok(())
+            }
+
+            None => Err(moved),
+        }
+    }
+
+    pub(super) fn put_back(&mut self, pane: Moved, tab: TabId, was: Split, left: &Split) {
+        let Moved { tab: out, open, .. } = pane;
+        let id = out.focused();
+
+        match self.tabs.tab_mut(tab) {
+            Some(tab) if tab.split() == left => tab.put_back(out, was),
+
+            Some(tab) => {
+                let beside = tab.focused();
+
+                tab.join(out, beside, Side::Right);
+            }
+
+            None => self.tabs.insert(out, self.tabs.focused_place() + 1),
+        }
+
+        self.open.extend(open);
+        self.focus_pane(id);
+    }
+
+    pub(super) fn panes_drawn(&self) -> Panes<'_> {
+        Panes {
+            design: self.design(),
+            tab: self.tabs.focused(),
+            bars: &self.layout.bars,
+            dividers: &self.layout.parted.dividers,
+            pointed: self.pointer.over_a_pane,
+            pulled: self.pointer.divider(),
+            is_active: self.is_focused,
+        }
+    }
+}

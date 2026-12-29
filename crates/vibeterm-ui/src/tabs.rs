@@ -1,7 +1,30 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::{Name, Side, Split};
+
 pub const PULSES: usize = 9;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct TabId(u64);
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct PaneId(u64);
+
+impl TabId {
+    pub fn another() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl PaneId {
+    pub fn another() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Working {
@@ -34,9 +57,10 @@ pub enum State {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Tab {
-    pub id: TabId,
+pub struct Pane {
+    pub id: PaneId,
     pub title: String,
+    pub name: Name,
     pub mark: Option<Mark>,
     pub working: Working,
     pub says: String,
@@ -45,7 +69,21 @@ pub struct Tab {
     pub has_just_called: bool,
 }
 
-impl Tab {
+impl State {
+    const fn presses(self) -> u8 {
+        match self {
+            Self::Idle => 0,
+            Self::Called => 1,
+            Self::Done => 2,
+            Self::Working => 3,
+            Self::Running(_) => 4,
+            Self::Failed => 5,
+            Self::Waiting => 6,
+        }
+    }
+}
+
+impl Pane {
     pub fn state(&self) -> State {
         match (self.working, self.mark) {
             (Working::Waiting | Working::Paused(_), _) | (_, Some(Mark::Waits)) => State::Waiting,
@@ -59,9 +97,10 @@ impl Tab {
         }
     }
 
-    fn new(id: TabId, title: String) -> Self {
+    pub fn new(title: String) -> Self {
         Self {
-            id,
+            id: PaneId::another(),
+            name: Name::of(&title, "", ""),
             title,
             mark: None,
             working: Working::Not,
@@ -69,6 +108,160 @@ impl Tab {
             time: String::new(),
             pulse: None,
             has_just_called: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tab {
+    pub id: TabId,
+    pub is_filled_by_one: bool,
+    panes: Vec<Pane>,
+    split: Split,
+    focused: PaneId,
+}
+
+impl Tab {
+    pub fn of(pane: Pane) -> Self {
+        Self {
+            id: TabId::another(),
+            is_filled_by_one: false,
+            split: Split::One(pane.id),
+            focused: pane.id,
+            panes: vec![pane],
+        }
+    }
+
+    pub fn panes(&self) -> &[Pane] {
+        &self.panes
+    }
+
+    pub fn pane(&self, id: PaneId) -> Option<&Pane> {
+        self.panes.iter().find(|pane| pane.id == id)
+    }
+
+    pub fn pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
+        self.panes.iter_mut().find(|pane| pane.id == id)
+    }
+
+    pub fn split(&self) -> &Split {
+        &self.split
+    }
+
+    pub fn split_mut(&mut self) -> &mut Split {
+        &mut self.split
+    }
+
+    pub fn is_split(&self) -> bool {
+        self.panes.len() > 1
+    }
+
+    pub fn is_shown(&self, pane: PaneId) -> bool {
+        if self.is_filled_by_one {
+            self.focused == pane
+        } else {
+            self.pane(pane).is_some()
+        }
+    }
+
+    pub fn focused(&self) -> PaneId {
+        self.focused
+    }
+
+    pub fn focus(&mut self, id: PaneId) -> bool {
+        let is_here = self.pane(id).is_some();
+
+        if is_here {
+            self.focused = id;
+        }
+
+        is_here
+    }
+
+    pub fn join(&mut self, other: Self, beside: PaneId, side: Side) {
+        self.split.join(beside, side, other.split);
+        self.panes.extend(other.panes);
+        self.focused = other.focused;
+        self.is_filled_by_one = false;
+    }
+
+    pub fn take_out(&mut self, id: PaneId) -> Option<Self> {
+        if !self.is_split() {
+            return None;
+        }
+
+        let place = self.panes.iter().position(|pane| pane.id == id)?;
+        let left = self.split.clone().without(id)?;
+        let pane = self.panes.remove(place);
+
+        self.split = left;
+        self.is_filled_by_one = false;
+
+        if self.focused == id {
+            self.focused = self.split.first();
+        }
+
+        Some(Self::of(pane))
+    }
+
+    pub fn put_back(&mut self, other: Self, as_it_was: Split) {
+        self.panes.extend(other.panes);
+        self.split = as_it_was;
+        self.focused = other.focused;
+        self.is_filled_by_one = false;
+    }
+
+    fn the_pane_that_has_the_keys(&self) -> &Pane {
+        self.pane(self.focused).unwrap_or(&self.panes[0])
+    }
+
+    fn the_pane_that_presses_most(&self) -> &Pane {
+        self.panes
+            .iter()
+            .fold(self.the_pane_that_has_the_keys(), |most, pane| {
+                if pane.state().presses() > most.state().presses() {
+                    pane
+                } else {
+                    most
+                }
+            })
+    }
+
+    pub fn title(&self) -> &str {
+        &self.the_pane_that_has_the_keys().title
+    }
+
+    pub fn name(&self) -> &Name {
+        &self.the_pane_that_has_the_keys().name
+    }
+
+    pub fn state(&self) -> State {
+        self.the_pane_that_presses_most().state()
+    }
+
+    pub fn is_marked(&self) -> bool {
+        self.panes.iter().any(|pane| pane.mark.is_some())
+    }
+
+    pub fn says(&self) -> &str {
+        &self.the_pane_that_presses_most().says
+    }
+
+    pub fn time(&self) -> &str {
+        &self.the_pane_that_presses_most().time
+    }
+
+    pub fn pulse(&self) -> Option<[u8; PULSES]> {
+        self.the_pane_that_presses_most().pulse
+    }
+
+    pub fn has_just_called(&self) -> bool {
+        self.the_pane_that_presses_most().has_just_called
+    }
+
+    fn is_looked_at(&mut self) {
+        for pane in &mut self.panes {
+            pane.mark = pane.mark.filter(|mark| *mark == Mark::Waits);
         }
     }
 }
@@ -84,16 +277,25 @@ pub enum Closed {
 pub struct Tabs {
     open: Vec<Tab>,
     focused: usize,
-    next: u64,
 }
 
 impl Tabs {
     pub fn with_one(title: String) -> Self {
+        Self::with(Tab::of(Pane::new(title)))
+    }
+
+    pub fn with(tab: Tab) -> Self {
         Self {
-            open: vec![Tab::new(TabId(0), title)],
+            open: vec![tab],
             focused: 0,
-            next: 1,
         }
+    }
+
+    pub fn insert(&mut self, tab: Tab, place: usize) {
+        let focused = self.focused().id;
+
+        self.open.insert(place.min(self.open.len()), tab);
+        self.focused = self.place_of(focused).unwrap_or(0);
     }
 
     pub fn open(&self) -> &[Tab] {
@@ -104,18 +306,40 @@ impl Tabs {
         &self.open[self.focused]
     }
 
-    pub fn open_beside_the_focused(&mut self, title: String) -> TabId {
-        let id = TabId(self.next);
+    pub fn focused_mut(&mut self) -> &mut Tab {
+        &mut self.open[self.focused]
+    }
 
-        self.next += 1;
+    pub fn open_beside_the_focused(&mut self, tab: Tab) -> TabId {
+        let id = tab.id;
+
         self.focused += 1;
-        self.open.insert(self.focused, Tab::new(id, title));
+        self.open.insert(self.focused, tab);
 
         id
     }
 
     pub fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
         self.open.iter_mut().find(|tab| tab.id == id)
+    }
+
+    pub fn tab(&self, id: TabId) -> Option<&Tab> {
+        self.open.iter().find(|tab| tab.id == id)
+    }
+
+    pub fn tab_of(&self, pane: PaneId) -> Option<TabId> {
+        self.open
+            .iter()
+            .find(|tab| tab.pane(pane).is_some())
+            .map(|tab| tab.id)
+    }
+
+    pub fn pane(&self, id: PaneId) -> Option<&Pane> {
+        self.open.iter().find_map(|tab| tab.pane(id))
+    }
+
+    pub fn pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
+        self.open.iter_mut().find_map(|tab| tab.pane_mut(id))
     }
 
     pub fn focus(&mut self, id: TabId) -> bool {
@@ -127,7 +351,7 @@ impl Tabs {
             return false;
         };
 
-        tab.mark = tab.mark.filter(|mark| *mark == Mark::Waits);
+        tab.is_looked_at();
         self.focused = place;
         true
     }
@@ -162,6 +386,17 @@ impl Tabs {
             .take(self.open.len() - 1)
             .find(|tab| tab.state() == State::Waiting)
             .map(|tab| tab.id)
+    }
+
+    pub fn the_pane_that_waits(&self) -> Option<PaneId> {
+        let waiting = |tab: &Tab| {
+            tab.panes
+                .iter()
+                .find(|pane| pane.state() == State::Waiting && pane.id != self.focused().focused)
+                .map(|pane| pane.id)
+        };
+
+        waiting(self.focused()).or_else(|| waiting(self.tab(self.the_one_that_waits()?)?))
     }
 
     pub fn waiting(&self) -> usize {
@@ -200,14 +435,25 @@ impl Tabs {
 
 #[cfg(test)]
 mod tests {
-    use super::{Closed, Mark, TabId, Tabs, Working};
+    use super::{Closed, Mark, Pane, PaneId, State, Tab, TabId, Tabs, Working};
+    use crate::Side;
+
+    fn tab(title: &str) -> Tab {
+        Tab::of(Pane::new(title.to_owned()))
+    }
+
+    fn pane_of(tabs: &mut Tabs, id: TabId) -> &mut Pane {
+        let tab = tabs.tab_mut(id).unwrap();
+
+        tab.pane_mut(tab.focused()).unwrap()
+    }
 
     fn three() -> (Tabs, [TabId; 3]) {
         let mut tabs = Tabs::with_one("first".to_owned());
 
         let first = tabs.focused().id;
-        let second = tabs.open_beside_the_focused("second".to_owned());
-        let third = tabs.open_beside_the_focused("third".to_owned());
+        let second = tabs.open_beside_the_focused(tab("second"));
+        let third = tabs.open_beside_the_focused(tab("third"));
 
         (tabs, [first, second, third])
     }
@@ -218,7 +464,7 @@ mod tests {
 
         assert!(tabs.focus(first));
 
-        let beside = tabs.open_beside_the_focused("beside".to_owned());
+        let beside = tabs.open_beside_the_focused(tab("beside"));
         let order: Vec<TabId> = tabs.open().iter().map(|tab| tab.id).collect();
 
         assert_eq!(order, [first, beside, second, third]);
@@ -284,13 +530,28 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_from_another_window_leaves_the_focus_where_it_was() {
+        let (mut tabs, [first, second, third]) = three();
+        let (others, [guest, ..]) = three();
+
+        assert!(tabs.focus(second));
+
+        tabs.insert(others.open()[0].clone(), 0);
+
+        let order: Vec<TabId> = tabs.open().iter().map(|tab| tab.id).collect();
+
+        assert_eq!(order, [guest, first, second, third]);
+        assert_eq!(tabs.focused().id, second);
+    }
+
+    #[test]
     fn the_tab_that_waits_is_found_going_round_and_never_the_one_looked_at() {
         let (mut tabs, [first, second, third]) = three();
 
         assert_eq!(tabs.the_one_that_waits(), None);
 
-        tabs.tab_mut(second).unwrap().working = Working::Waiting;
-        tabs.tab_mut(first).unwrap().mark = Some(Mark::Waits);
+        pane_of(&mut tabs, second).working = Working::Waiting;
+        pane_of(&mut tabs, first).mark = Some(Mark::Waits);
 
         assert_eq!(tabs.focused().id, third);
         assert_eq!(tabs.the_one_that_waits(), Some(first));
@@ -303,9 +564,81 @@ mod tests {
     fn a_mark_goes_when_its_tab_is_looked_at() {
         let (mut tabs, [first, ..]) = three();
 
-        tabs.tab_mut(first).unwrap().mark = Some(Mark::Called);
+        pane_of(&mut tabs, first).mark = Some(Mark::Called);
 
         assert!(tabs.focus(first));
-        assert_eq!(tabs.focused().mark, None);
+        assert!(!tabs.focused().is_marked());
+    }
+
+    fn split() -> (Tab, [PaneId; 2]) {
+        let mut tab = tab("left");
+
+        let left = tab.focused();
+        let other = self::tab("right");
+        let right = other.focused();
+
+        tab.join(other, left, Side::Right);
+        (tab, [left, right])
+    }
+
+    #[test]
+    fn a_split_tab_is_named_by_its_focused_pane_and_told_of_by_the_one_that_needs_most() {
+        let (mut tab, [left, right]) = split();
+
+        assert_eq!(tab.title(), "right");
+
+        tab.pane_mut(left).unwrap().working = Working::Waiting;
+        tab.pane_mut(left).unwrap().says = "Asks".to_owned();
+        tab.pane_mut(right).unwrap().working = Working::Going;
+
+        assert_eq!((tab.state(), tab.says()), (State::Waiting, "Asks"));
+        assert_eq!(tab.title(), "right");
+    }
+
+    #[test]
+    fn a_pane_taken_out_is_a_tab_and_goes_back_where_it_was() {
+        let (mut tab, [left, right]) = split();
+        let before = tab.split().clone();
+
+        let out = tab.take_out(right).unwrap();
+
+        assert_eq!((tab.focused(), tab.is_split()), (left, false));
+        assert!(tab.take_out(left).is_none());
+
+        tab.put_back(out, before.clone());
+
+        assert_eq!((tab.focused(), tab.split()), (right, &before));
+    }
+
+    #[test]
+    fn the_pane_that_waits_is_sought_beside_first_and_then_in_other_tabs() {
+        let (mut tabs, [first, ..]) = three();
+        let (tab, [left, right]) = split();
+
+        tabs.open_beside_the_focused(tab);
+        pane_of(&mut tabs, first).working = Working::Waiting;
+
+        let elsewhere = tabs.tab(first).unwrap().focused();
+
+        assert_eq!(tabs.the_pane_that_waits(), Some(elsewhere));
+
+        tabs.pane_mut(right).unwrap().working = Working::Waiting;
+
+        assert_eq!(tabs.the_pane_that_waits(), Some(elsewhere));
+
+        tabs.pane_mut(left).unwrap().working = Working::Waiting;
+
+        assert_eq!(tabs.the_pane_that_waits(), Some(left));
+    }
+
+    #[test]
+    fn a_pane_that_fills_its_tab_hides_the_others() {
+        let (mut tab, [left, right]) = split();
+
+        assert!(tab.is_shown(left) && tab.is_shown(right));
+
+        tab.is_filled_by_one = true;
+
+        assert!(!tab.is_shown(left) && tab.is_shown(right));
     }
 }

@@ -32,6 +32,29 @@ reached. `cat` of 60 MB of text took 0.45 s.
 - *The render thread* (`Artist`) takes the lock, copies the damaged rows into its `View`, lets go, and then
   builds and presents.
 - What the others tell the window thread is `News`, sent through a `Herald`, which wakes it.
+- **Every window is in one process** (`House`), so that a tab can go from one to another, and has its own window
+  and render threads: a busy or stuck window never slows a key in another. The settings are watched and the
+  desktop is heard once, for all.
+- **What was closed runs on ten seconds** (`Shut`), so that it can be brought back whole. What it says meanwhile is
+  kept and heard then.
+- **A session outlives its window.** `Shell::move_together` changes who hears of a tab's sessions while nothing can be said, and what
+  the old window had not read yet goes along, in order. Each `View` has a number of its own, so the first
+  look of another window copies everything and no damage is lost between two.
+- **A launch joins the process already running** (`joining`), of the same build, display and settings, through a
+  socket in the runtime folder, handing over its folder, its environment and what to run. Without an answer
+  in two seconds it runs by itself, as it does with `--alone`. With `-e` it waits for its program, and one
+  that found no process to join takes in no others.
+
+## How a window comes up
+
+What a first frame needs is begun at once and side by side: the Vulkan instance (`instance_in_the_making`), the
+fonts and the connection to the compositor.
+
+- **What the font files say is remembered** (`Remembered`) in the cache folder, each by its size and its time, so
+  only a file that is new or changed is read. Without the cache every file is read, which on a machine with 2900
+  faces was more than half of the wait.
+- **Only the plain face is read at first**; the others and what each font covers are read once the first frame has
+  been seen (`learn_the_fonts`), or when a letter needs them sooner.
 
 ## When a frame is drawn
 
@@ -42,6 +65,8 @@ reached. `cat` of 60 MB of text took 0.45 s.
 - **Once a refresh** by the compositor's frame callback, which a hidden window never gets.
 - **At once after a key**: `Stage::struck` owes the next change a frame that waits for no callback. So does
   a change of size.
+- **A pane beside never slows the one that has the keys.** What it says waits for the refresh and never spends the
+  frame a key is owed (`has_changed_beside`), and an update it is in the middle of is passed over, not waited for.
 - **Motion comes after keys.** What glides in the interface (`Mover`), a gliding scroll, a cursor on its way
   and the sweeping progress bar ask for the next frame only while they move, and only by the callback.
   `takes_its_turn` never spends on them the frame a key is owed. A frame of motion already handed over can

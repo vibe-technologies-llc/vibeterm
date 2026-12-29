@@ -4,6 +4,7 @@ use wayland_client::{
 };
 use wayland_protocols::{
     wp::{
+        alpha_modifier::v1::client::wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1,
         presentation_time::client::wp_presentation::WpPresentation,
         viewporter::client::wp_viewport::WpViewport,
     },
@@ -53,6 +54,7 @@ pub struct Canvas {
     pub(crate) window: XdgSurface,
     pub(crate) viewport: Option<WpViewport>,
     pub(crate) presentation: Option<WpPresentation>,
+    pub(crate) veil: Option<WpAlphaModifierSurfaceV1>,
     pub(crate) compositor: wayland_client::protocol::wl_compositor::WlCompositor,
     pub(crate) queue: QueueHandle<State>,
 }
@@ -121,6 +123,12 @@ impl Canvas {
         }
 
         self.ask_when_seen(wants_the_time);
+    }
+
+    pub fn show_through(&self, presence: f32) {
+        if let Some(veil) = &self.veil {
+            veil.set_multiplier((f64::from(presence.clamp(0.0, 1.0)) * f64::from(u32::MAX)) as u32);
+        }
     }
 
     pub fn ask_when_seen(&self, wants_the_time: bool) {

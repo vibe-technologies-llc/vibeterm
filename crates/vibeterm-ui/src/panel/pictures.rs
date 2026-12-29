@@ -6,7 +6,7 @@ use super::{
     controls::{Style, options_in},
     fields::{Control, Field},
 };
-use crate::{Icon, Ink, Moving, Rect, Size, Sketch, Tint, mixed};
+use crate::{Glider, Icon, Ink, Moving, Rect, Size, Sketch, Tint, mixed, sketch::named};
 
 type Word = (&'static str, usize);
 
@@ -174,6 +174,8 @@ pub fn draw_options(
         _ => return,
     };
 
+    let parts_of_the_choice = parts.clone();
+
     for (place, (name, part)) in names.into_iter().zip(parts).enumerate() {
         let is_chosen = place == chosen;
         let is_pointed = matches!(hover, Some(Hit::Option(_, option)) if option == place);
@@ -210,10 +212,6 @@ pub fn draw_options(
 
         on.fill(part, style.inset, radius);
 
-        if is_chosen {
-            on.border(part, wear.accent, radius, on.of(2.0).max(1.0));
-        }
-
         draw_choice(&field.key, name, picture, style.inset, on);
         on.middle(
             Rect {
@@ -224,6 +222,20 @@ pub fn draw_options(
             name,
             Ink::of(colour, style.inset).small(),
         );
+    }
+
+    let ringed = parts_of_the_choice
+        .get(chosen)
+        .filter(|_| !matches!(field.control, Control::Designs(_)));
+
+    if let Some(part) = ringed {
+        on.moving(Moving::Ring {
+            who: Glider::Of(named(("chosen", &field.key))),
+            rect: *part,
+            tint: Tint::solid(wear.accent),
+            radius: on.of(9.0),
+            width: on.of(2.0).max(1.0),
+        });
     }
 }
 
@@ -505,7 +517,8 @@ pub fn draw_opacity(opacity: f32, within: Rect, inset: Rgb, on: &mut Sketch<'_>)
     let radius = on.of(9.0);
     let stripe = on.of(12.0);
 
-    on.clip_to(Some(within));
+    let outer = on.clip_within(within);
+
     on.fill(within, inset, radius);
 
     let count = (within.width / (2.0 * stripe)) as usize + 1;
@@ -535,7 +548,7 @@ pub fn draw_opacity(opacity: f32, within: Rect, inset: Rgb, on: &mut Sketch<'_>)
 
     on.faded(window, wear.ground, opacity, on.of(7.0));
     on.border(window, wear.line, on.of(7.0), on.thin());
-    on.clip_to(None);
+    on.clip_to(outer);
 }
 
 pub fn draw_day_and_night(within: Rect, told: &Told<'_>, on: &mut Sketch<'_>) {

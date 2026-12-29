@@ -92,6 +92,7 @@ impl Search {
 
         match room.design {
             Design::Ledger => {
+                on.enter(Entrance::Search, (0.0, 6.0));
                 on.fill(laid.card, wear.raised, 0.0);
                 on.left(laid.icon, "/", Ink::of(wear.accent_ink, wear.raised).bold());
             }
@@ -151,9 +152,7 @@ impl Search {
             }
         }
 
-        if room.design != Design::Ledger {
-            on.entered();
-        }
+        on.entered();
 
         if room.design == Design::Island {
             leave_island(on);

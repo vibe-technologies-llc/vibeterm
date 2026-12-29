@@ -1,10 +1,10 @@
 use vibeterm_config::Design;
 
 use super::{
-    Chrome, ChromeLook, Cover, Part, Placed, Seen, parts_from_the_right, scrolled_to_show,
+    Chrome, ChromeLook, Cover, Part, Placed, Seen, lens, parts_from_the_right, scrolled_to_show,
     window_parts,
 };
-use crate::{Ink, Measure, Moving, Rect, Size, Sketch, State, Tab, Tabs, Tint};
+use crate::{Along, Ink, Measure, Moving, Rect, Size, Sketch, State, Tab, Tabs, Tint};
 
 const HEIGHT: f32 = 24.0;
 const BUTTON: f32 = 27.0;
@@ -38,6 +38,7 @@ pub fn laid_out(tabs: &Tabs, window: Rect, measure: &Measure, look: ChromeLook) 
         whole,
         body,
         gap: None,
+        held: None,
         strip: Rect::default(),
         tabs: Vec::new(),
         parts: Vec::new(),
@@ -144,7 +145,7 @@ fn wanted(place: usize, tab: &Tab, measure: &Measure) -> f32 {
     });
     let around = 2.0 * measure.of(ASIDE) + measure.of(BETWEEN);
 
-    (around + number + measure.width_of(&tab.title) + sign)
+    (around + number + measure.width_of(&tab.name().whole) + sign)
         .min(measure.of(WIDEST))
         .ceil()
 }
@@ -184,10 +185,18 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     if !chrome.tabs.is_empty() {
         on.clip_to(Some(chrome.strip));
 
-        for (place, (tab, placed)) in chrome.placed(seen.tabs).enumerate() {
-            draw_tab(place, tab, placed.rect, is_in_settings, seen, on);
-        }
+        chrome.draw_tabs(
+            seen,
+            on,
+            |placed, on| {
+                if !is_in_settings {
+                    let is_held = chrome.is_held(placed);
 
+                    lens(placed.rect, 0.0, Along::Across, wear.accent, is_held, on);
+                }
+            },
+            |place, tab, placed, on| draw_tab(place, tab, placed.rect, is_in_settings, seen, on),
+        );
         on.clip_to(None);
     }
 
@@ -219,7 +228,7 @@ fn draw_tab(
         (wear.warning, wear.ground)
     } else if seen.is_pointed(tab) {
         (wear.lifted, wear.text)
-    } else if tab.mark.is_some() {
+    } else if tab.is_marked() {
         (wear.raised, wear.text)
     } else {
         (wear.raised, wear.faint)
@@ -231,9 +240,13 @@ fn draw_tab(
         _ => wear.accent_ink,
     };
 
-    if behind != wear.raised {
-        on.fill(rect, behind, 0.0);
-    }
+    on.glow(
+        Part::Tab(tab.id),
+        rect,
+        behind,
+        0.0,
+        !is_focused && behind != wear.raised,
+    );
 
     let aside = on.of(ASIDE);
     let between = on.of(BETWEEN);
@@ -284,7 +297,9 @@ fn draw_tab(
     }
 
     let room = (right - left).max(0.0);
-    let title = on.measure.fitted_at_both_ends(&tab.title, room, false);
+    let title = on
+        .measure
+        .fitted_at_both_ends(&tab.name().whole, room, false);
 
     on.left(
         Rect {

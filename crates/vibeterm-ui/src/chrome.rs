@@ -9,14 +9,15 @@ use vibeterm_core::Rgb;
 
 pub use self::island::{draw_island, island_of, leave_island};
 use crate::{
-    Glider, Icon, Ink, Measure, Moving, Rect, Shape, Sketch, State, Tab, TabId, Tabs, Tint, Wear,
-    mixed,
+    Along, Coming, Entrance, Glider, Icon, Ink, Measure, Moving, Rect, Shape, Sketch, State, Tab,
+    TabId, Tabs, Tint, Wear, mixed,
 };
 
 const ICON: f32 = 14.0;
 const STATE: f32 = 16.0;
+const COMES_FROM: f32 = 10.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Part {
     Tab(TabId),
     CloseTab(TabId),
@@ -32,6 +33,7 @@ pub enum Part {
 pub enum Cover {
     Settings,
     Search,
+    Palette,
     Message,
     Question(Option<TabId>),
 }
@@ -63,6 +65,7 @@ pub struct Chrome {
     strip: Rect,
     tabs: Vec<Placed>,
     parts: Vec<(Part, Rect)>,
+    held: Option<TabId>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -72,11 +75,12 @@ struct Seen<'a> {
     look: ChromeLook,
     window: Rect,
     chord: &'a str,
+    held: Option<TabId>,
 }
 
 impl Seen<'_> {
     fn is_focused(&self, tab: &Tab) -> bool {
-        self.tabs.focused().id == tab.id
+        self.held.unwrap_or(self.tabs.focused().id) == tab.id
     }
 
     fn is_pointed(&self, tab: &Tab) -> bool {
@@ -136,9 +140,10 @@ impl Chrome {
         })
     }
 
-    pub fn place_at(&self, x: f32, y: f32) -> usize {
-        self.tabs
-            .iter()
+    pub fn place_for(&self, tab: TabId, x: f32, y: f32) -> usize {
+        let others = || self.tabs.iter().filter(|placed| placed.id != tab);
+
+        others()
             .position(|Placed { rect, .. }| {
                 if self.design == Design::Rail {
                     y < rect.y + rect.height / 2.0
@@ -146,7 +151,84 @@ impl Chrome {
                     x < rect.x + rect.width / 2.0
                 }
             })
-            .unwrap_or(self.tabs.len())
+            .unwrap_or_else(|| others().count())
+    }
+
+    pub fn hold(&mut self, tab: TabId, at: (f32, f32)) {
+        let strip = self.strip;
+        let is_down = self.design == Design::Rail;
+
+        let Some(placed) = self.tabs.iter_mut().find(|placed| placed.id == tab) else {
+            return;
+        };
+        let rect = placed.rect;
+
+        let (x, y) = if is_down {
+            let lowest = (strip.bottom() - rect.height).max(strip.y);
+
+            (rect.x, at.1.clamp(strip.y, lowest).round())
+        } else {
+            let farthest = (strip.right() - rect.width).max(strip.x);
+
+            (at.0.clamp(strip.x, farthest).round(), rect.y)
+        };
+
+        placed.rect = Rect { x, y, ..rect };
+        placed.closing = placed
+            .closing
+            .map(|closing| closing.moved(x - rect.x, y - rect.y));
+        self.held = Some(tab);
+    }
+
+    fn is_held(&self, placed: &Placed) -> bool {
+        self.held == Some(placed.id)
+    }
+
+    fn draw_tabs(
+        &self,
+        seen: &Seen<'_>,
+        on: &mut Sketch<'_>,
+        lens: impl Fn(&Placed, &mut Sketch<'_>),
+        draw: impl Fn(usize, &Tab, &Placed, &mut Sketch<'_>),
+    ) {
+        let focused = self
+            .placed(seen.tabs)
+            .find(|(tab, _)| seen.is_focused(tab))
+            .map(|(_, placed)| placed);
+        let draw_all = |is_held: bool, on: &mut Sketch<'_>| {
+            for (place, (tab, placed)) in self.placed(seen.tabs).enumerate() {
+                if self.is_held(placed) == is_held {
+                    self.carry(placed, on);
+                    draw(place, tab, placed, on);
+                    on.entered();
+                }
+            }
+        };
+
+        if self.held.is_some() {
+            draw_all(false, on);
+        }
+
+        if let Some(placed) = focused {
+            lens(placed, on);
+        }
+
+        draw_all(self.held.is_some(), on);
+    }
+
+    fn carry(&self, placed: &Placed, on: &mut Sketch<'_>) {
+        let from = if self.design == Design::Rail {
+            (0.0, -on.of(COMES_FROM))
+        } else {
+            (-on.of(COMES_FROM), 0.0)
+        };
+        let is_held = self.is_held(placed);
+        let at = (placed.rect.x, placed.rect.y);
+
+        on.come(Coming {
+            is_held,
+            ..Coming::from(Entrance::Tab(placed.id), from).at(at)
+        });
     }
 
     pub fn tab_rect(&self, id: TabId) -> Option<Rect> {
@@ -178,6 +260,7 @@ impl Chrome {
             look,
             window,
             chord,
+            held: self.held,
         };
 
         match self.design {
@@ -196,6 +279,15 @@ impl Chrome {
                 .find(|tab| tab.id == placed.id)
                 .map(|tab| (tab, placed))
         })
+    }
+
+    fn held_last<'a>(&'a self, tabs: &'a Tabs) -> impl Iterator<Item = (&'a Tab, &'a Placed)> {
+        let of = move |is_held: bool| {
+            self.placed(tabs)
+                .filter(move |(_, placed)| self.is_held(placed) == is_held)
+        };
+
+        of(false).chain(of(true))
     }
 
     fn draw_buttons(&self, radius: f32, ground: Rgb, seen: &Seen<'_>, on: &mut Sketch<'_>) {
@@ -265,14 +357,11 @@ fn draw_button(
         _ => Icon::Close,
     };
 
-    if behind != ground {
-        on.fill(rect, behind, radius);
-    }
-
+    on.glow(part, rect, behind, radius, behind != ground);
     on.icon_within(rect, ICON, icon, colour, behind);
 }
 
-fn draw_state(state: State, at: Rect, behind: Rgb, on: &mut Sketch<'_>) {
+pub(crate) fn draw_state(state: State, at: Rect, behind: Rgb, on: &mut Sketch<'_>) {
     let wear = *on.wear;
     let rect = at.centered(on.of(STATE), on.of(STATE));
 
@@ -302,15 +391,26 @@ fn draw_closing(tab: &Tab, closing: Rect, behind: Rgb, seen: &Seen<'_>, on: &mut
     let is_pointed = seen.pointed == Some(Part::CloseTab(tab.id));
     let behind = if is_pointed { on.wear.off } else { behind };
 
-    if is_pointed {
-        on.fill(closing, behind, on.of(5.0));
-    }
-
+    on.glow(
+        Part::CloseTab(tab.id),
+        closing,
+        behind,
+        on.of(5.0),
+        is_pointed,
+    );
     on.icon_within(closing, 11.0, Icon::Close, on.wear.text, behind);
 }
 
-fn lens(rect: Rect, radius: f32, along: crate::Along, colour: Rgb, on: &mut Sketch<'_>) {
-    on.gliding(Glider::Lens, along, rect, colour, radius);
+fn lens(rect: Rect, radius: f32, along: Along, colour: Rgb, is_held: bool, on: &mut Sketch<'_>) {
+    on.moving(Moving::Gliding {
+        who: Glider::Lens,
+        along,
+        rect,
+        tint: Tint::solid(colour),
+        radius,
+        lifted: None,
+        is_held,
+    });
 }
 
 fn colour_of(state: State, wear: &Wear) -> Rgb {
@@ -347,7 +447,7 @@ mod tests {
     use vibeterm_theme::Catalog;
 
     use super::{Chrome, ChromeLook, Cover, Part};
-    use crate::{Measure, Rect, Shape, Sketch, Tabs, Wear, Working};
+    use crate::{Measure, Pane, Rect, Shape, Sketch, Tab, TabId, Tabs, Wear, Working};
 
     const WINDOW: Rect = Rect::new(0.0, 0.0, 1140.0, 680.0);
     const LOOK: ChromeLook = ChromeLook {
@@ -364,11 +464,21 @@ mod tests {
         Measure::like(1.0, 8.0, 17.0)
     }
 
+    fn tab(title: &str) -> Tab {
+        Tab::of(Pane::new(title.to_owned()))
+    }
+
+    fn pane_of(tabs: &mut Tabs, id: TabId) -> &mut Pane {
+        let tab = tabs.tab_mut(id).unwrap();
+
+        tab.pane_mut(tab.focused()).unwrap()
+    }
+
     fn many(count: usize) -> Tabs {
         let mut tabs = Tabs::with_one("one".to_owned());
 
         for number in 1..count {
-            tabs.open_beside_the_focused(format!("another tab, number {number}"));
+            tabs.open_beside_the_focused(tab(&format!("another tab, number {number}")));
         }
 
         tabs
@@ -471,6 +581,37 @@ mod tests {
     }
 
     #[test]
+    fn in_every_design_a_tab_held_stays_in_the_strip_and_takes_the_place_it_is_over() {
+        for design in Design::ALL {
+            let mut tabs = many(3);
+
+            let ids: Vec<_> = tabs.open().iter().map(|tab| tab.id).collect();
+            let look = ChromeLook {
+                is_named: true,
+                ..LOOK
+            };
+
+            tabs.focus(ids[0]);
+
+            let mut chrome = chrome(design, &tabs, WINDOW, look);
+
+            let (first_x, first_y) = middle_of(chrome.tab_rect(ids[0]).unwrap());
+            let last = chrome.tab_rect(ids[2]).unwrap();
+            let (last_x, last_y) = (last.right() - 1.0, last.bottom() - 1.0);
+
+            assert_eq!(chrome.place_for(ids[0], first_x, first_y), 0, "{design:?}");
+            assert_eq!(chrome.place_for(ids[0], last_x, last_y), 2, "{design:?}");
+
+            chrome.hold(ids[0], (9000.0, 9000.0));
+
+            let held = chrome.tabs[0].rect;
+
+            assert!(held.right() <= chrome.strip.right() + 1.0, "{design:?}");
+            assert!(held.bottom() <= chrome.strip.bottom() + 1.0, "{design:?}");
+        }
+    }
+
+    #[test]
     fn a_compositor_that_cannot_minimize_is_not_asked_to() {
         let look = ChromeLook {
             can_minimize: false,
@@ -514,12 +655,12 @@ mod tests {
         let measure = crate::geometry::tests::uneven();
         let mut tabs = Tabs::with_one("claude · api".to_owned());
 
-        let building = tabs.open_beside_the_focused("npm run build".to_owned());
-        let focused = tabs.open_beside_the_focused("will it fit".to_owned());
+        let building = tabs.open_beside_the_focused(tab("npm run build"));
+        let focused = tabs.open_beside_the_focused(tab("will it fit"));
         let waiting = tabs.open()[0].id;
 
-        tabs.tab_mut(building).unwrap().working = Working::Somewhat(62);
-        tabs.tab_mut(waiting).unwrap().working = Working::Waiting;
+        pane_of(&mut tabs, building).working = Working::Somewhat(62);
+        pane_of(&mut tabs, waiting).working = Working::Waiting;
         tabs.focus(focused);
 
         for design in Design::ALL {
@@ -565,7 +706,7 @@ mod tests {
         ];
 
         for (id, working) in ids.iter().zip(states) {
-            let tab = tabs.tab_mut(*id).unwrap();
+            let tab = pane_of(&mut tabs, *id);
 
             tab.working = working;
             tab.says = "Asks to run something with a rather long name".to_owned();
@@ -580,6 +721,7 @@ mod tests {
                     None,
                     Some(Cover::Settings),
                     Some(Cover::Search),
+                    Some(Cover::Palette),
                     Some(Cover::Message),
                     Some(Cover::Question(Some(ids[2]))),
                     Some(Cover::Question(None)),

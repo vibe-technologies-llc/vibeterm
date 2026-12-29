@@ -1,7 +1,7 @@
 use vibeterm_config::CursorMotion;
 use vibeterm_core::Rgb;
 
-use crate::{Rect, Size, TabId};
+use crate::{PaneId, Rect, Size, TabId};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tint {
@@ -63,25 +63,66 @@ pub enum Glider {
     Lens,
     Section,
     Island,
-    Thumb(u64),
+    Scrollbar(PaneId),
+    Landing,
+    LandingEdge,
+    Picked,
+    Ring,
+    Answer,
+    Of(u64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Along {
     Across,
     Down,
+    Both,
     Size,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Entrance {
     Settings,
+    Nav,
+    Page(u64),
     Question,
     Search,
+    Palette,
     Message,
     Bar,
     Tabs,
+    Tab(TabId),
+    Watched(TabId),
     Tag(TabId),
+    Tip(TabId),
+    List,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Coming {
+    pub who: Entrance,
+    pub from: (f32, f32),
+    pub at: (f32, f32),
+    pub reach: f32,
+    pub fades: bool,
+    pub is_held: bool,
+}
+
+impl Coming {
+    pub const fn from(who: Entrance, from: (f32, f32)) -> Self {
+        Self {
+            who,
+            from,
+            at: (0.0, 0.0),
+            reach: f32::MAX,
+            fades: true,
+            is_held: false,
+        }
+    }
+
+    pub const fn at(self, at: (f32, f32)) -> Self {
+        Self { at, ..self }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -100,6 +141,29 @@ pub enum Moving {
         tint: Tint,
         radius: f32,
         lifted: Option<Lifted>,
+        is_held: bool,
+    },
+    Joined {
+        who: Glider,
+        rect: Rect,
+        tint: Tint,
+        behind: Rgb,
+        radius: f32,
+        is_held: bool,
+    },
+    Ring {
+        who: Glider,
+        rect: Rect,
+        tint: Tint,
+        radius: f32,
+        width: f32,
+    },
+    Glow {
+        who: u64,
+        rect: Rect,
+        tint: Tint,
+        radius: f32,
+        is_on: bool,
     },
     ClipTo(Glider),
     Unclip,
@@ -123,10 +187,7 @@ pub enum Moving {
         tint: Tint,
         motion: CursorMotion,
     },
-    Enter {
-        who: Entrance,
-        from: (f32, f32),
-    },
+    Enter(Coming),
     Entered,
 }
 

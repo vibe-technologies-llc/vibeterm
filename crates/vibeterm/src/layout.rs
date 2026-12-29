@@ -1,5 +1,7 @@
 use vibeterm_core::{CellSize, GridSize, PixelSize};
-use vibeterm_ui::{Chrome, ChromeLook, Design, Measure, Panel, Rect, Room, Tabs};
+use vibeterm_ui::{
+    Chrome, ChromeLook, Design, Measure, PaneBar, PaneId, Panel, Parted, Rect, Room, Tabs,
+};
 use vibeterm_wayland::{Can, Margins, SCALE_ONE, Sides, States};
 
 const SHADOW: u32 = 24;
@@ -174,15 +176,24 @@ impl Arranged {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    pub pane: PaneId,
+    pub body: Rect,
+    pub cells: Rect,
+    pub grid: GridSize,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
     pub chrome: Option<Chrome>,
     pub room: Room,
     pub window: Rect,
     pub body: Rect,
-    pub cells: Rect,
+    pub parted: Parted,
+    pub bars: Vec<PaneBar>,
+    pub places: Vec<Place>,
     pub margin: f32,
-    pub grid: GridSize,
     pub cell: CellSize,
 }
 
@@ -219,33 +230,78 @@ impl Layout {
             window
         };
 
+        let tab = tabs.focused();
+        let parted = if tab.is_filled_by_one {
+            Parted {
+                panes: vec![(tab.focused(), body)],
+                dividers: Vec::new(),
+            }
+        } else {
+            tab.split().laid_out(body, measure.of(1.0).max(1.0))
+        };
+
+        let bars: Vec<PaneBar> = parted
+            .panes
+            .iter()
+            .filter(|_| tab.is_split())
+            .map(|(pane, rect)| PaneBar::over(*pane, *rect, design, measure))
+            .collect();
+        let above = bars.first().map_or(0.0, |bar| bar.rect.height);
+
         let padding = measure.of(f32::from(arranged.padding));
         let margin = arranged.margin(cell, measure);
 
-        let grid = GridSize::fitting(
-            PixelSize {
-                width: (body.width - margin - padding).max(0.0) as u32,
-                height: (body.height - 2.0 * padding).max(0.0) as u32,
-            },
-            cell,
-        );
-        let PixelSize { width, height } = grid.in_pixels(cell);
+        let place = |(pane, rect): &(PaneId, Rect)| {
+            let body = Rect {
+                y: rect.y + above,
+                height: (rect.height - above).max(1.0),
+                ..*rect
+            };
+            let grid = GridSize::fitting(
+                PixelSize {
+                    width: (body.width - margin - padding).max(0.0) as u32,
+                    height: (body.height - 2.0 * padding).max(0.0) as u32,
+                },
+                cell,
+            );
+            let PixelSize { width, height } = grid.in_pixels(cell);
+
+            Place {
+                pane: *pane,
+                body,
+                cells: Rect::new(
+                    body.x + margin,
+                    body.y + padding,
+                    width as f32,
+                    height as f32,
+                ),
+                grid,
+            }
+        };
 
         Self {
+            places: parted.panes.iter().map(place).collect(),
             room: Room::within(chrome.as_ref(), design, window, around),
             chrome,
             window,
             body,
-            cells: Rect::new(
-                body.x + margin,
-                body.y + padding,
-                width as f32,
-                height as f32,
-            ),
+            parted,
+            bars,
             margin,
-            grid,
             cell,
         }
+    }
+
+    pub fn place_of(&self, pane: PaneId) -> Option<&Place> {
+        self.places.iter().find(|place| place.pane == pane)
+    }
+
+    pub fn pane_at(&self, x: f32, y: f32) -> Option<PaneId> {
+        self.parted
+            .panes
+            .iter()
+            .find(|(_, rect)| rect.holds(x, y))
+            .map(|(pane, _)| *pane)
     }
 
     pub fn size_for(
@@ -273,7 +329,7 @@ mod tests {
     use std::num::{NonZeroU16, NonZeroU32};
 
     use vibeterm_core::{CellSize, GridSize};
-    use vibeterm_ui::{Design, Measure, Tabs};
+    use vibeterm_ui::{Design, Measure, Pane, Side, Tab, Tabs};
     use vibeterm_wayland::{Can, Sides, States};
 
     use super::{Arranged, Extent, Layout, SHADOW};
@@ -331,7 +387,7 @@ mod tests {
                     extent.chrome_look(),
                 );
 
-                assert_eq!(layout.grid, wide, "{design:?} at {scale}");
+                assert_eq!(layout.places[0].grid, wide, "{design:?} at {scale}");
             }
         }
     }
@@ -370,7 +426,7 @@ mod tests {
                 )
             });
 
-            assert_eq!(with.grid, without.grid, "{design:?}");
+            assert_eq!(with.places, without.places, "{design:?}");
             assert!(with.chrome.is_some() && without.chrome.is_none());
         }
     }
@@ -402,9 +458,10 @@ mod tests {
                     &arranged,
                     extent.chrome_look(),
                 )
-                .grid
-                .columns
-                .get()
+                .places[0]
+                    .grid
+                    .columns
+                    .get()
             };
 
             if design == Design::Beside {
@@ -412,6 +469,57 @@ mod tests {
             } else {
                 assert_eq!(columns(true), columns(false), "{design:?}");
             }
+        }
+    }
+
+    #[test]
+    fn panes_side_by_side_share_the_body_and_one_that_fills_the_tab_has_it_all() {
+        let measure = measure(1.0);
+        let extent = floating(120);
+        let mut tabs = Tabs::with_one("left".to_owned());
+
+        let left = tabs.focused().focused();
+        let other = Tab::of(Pane::new("right".to_owned()));
+        let right = other.focused();
+
+        tabs.focused_mut().join(other, left, Side::Right);
+
+        for design in Design::ALL {
+            let arranged = Arranged {
+                design,
+                padding: 8,
+                has_marks: true,
+                has_the_panel: false,
+            };
+            let mut laid_out = |is_filled: bool| {
+                tabs.focused_mut().is_filled_by_one = is_filled;
+
+                Layout::of(
+                    &extent,
+                    &tabs,
+                    &measure,
+                    CELL,
+                    &arranged,
+                    extent.chrome_look(),
+                )
+            };
+
+            let both = laid_out(false);
+            let one = laid_out(true);
+
+            let [a, b] = both.places[..] else {
+                panic!("two panes have two places");
+            };
+
+            assert_eq!((a.pane, b.pane), (left, right));
+            assert!(a.body.right() < b.body.x && b.body.right() == both.body.right());
+            assert!(a.body.y > both.body.y && a.cells.bottom() <= a.body.bottom());
+            assert_eq!(both.pane_at(b.cells.x, b.cells.y), Some(right));
+
+            assert_eq!(one.places.len(), 1);
+            assert_eq!(one.places[0].pane, right);
+            assert!(one.places[0].grid.columns > b.grid.columns);
+            assert_eq!(one.place_of(left), None);
         }
     }
 

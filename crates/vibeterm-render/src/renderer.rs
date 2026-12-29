@@ -59,6 +59,7 @@ pub struct Hand {
 pub struct Screen<'a> {
     pub view: &'a View,
     pub on: Rect,
+    pub within: Rect,
     pub cursor: CursorLook,
     pub cursor_path: Option<CursorPath>,
     pub marks: Option<Marks>,
@@ -74,7 +75,7 @@ pub struct Scene<'a> {
     pub opacity: f32,
     pub wear: &'a Wear,
     pub selection: Rgb,
-    pub screen: Option<Screen<'a>>,
+    pub screens: &'a [Screen<'a>],
     pub shapes: &'a [Shape],
 }
 
@@ -148,12 +149,26 @@ struct Written {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Laid {
+    first: usize,
     rows: usize,
     columns: usize,
     at: (f32, f32),
 }
 
 impl Laid {
+    fn of(screen: &Screen<'_>, first: usize) -> Self {
+        Self {
+            first,
+            rows: screen.view.rows.len(),
+            columns: usize::from(screen.view.size.columns.get()),
+            at: (screen.on.x, screen.on.y - screen.view.shift as f32),
+        }
+    }
+
+    fn after(&self) -> usize {
+        self.first + LAYERS * self.cells()
+    }
+
     fn cells(&self) -> usize {
         self.rows * self.columns
     }
@@ -167,7 +182,7 @@ pub struct Renderer {
     prose: Arc<Prose>,
     parts: f32,
     scale: f32,
-    laid: Laid,
+    laid: Vec<Laid>,
     is_all_stale: bool,
     row: RowQuads,
     loose: Vec<Quad>,
@@ -188,7 +203,7 @@ impl Renderer {
             prose: Arc::clone(&hand.interface),
             parts: hand.parts_of_a_pixel(),
             scale: hand.scale,
-            laid: Laid::default(),
+            laid: Vec::new(),
             is_all_stale: true,
             row: RowQuads::default(),
             loose: Vec::new(),
@@ -269,39 +284,61 @@ impl Renderer {
         self.loose.clear();
         self.batches.clear();
 
-        let laid = scene
-            .screen
-            .as_ref()
-            .map_or(Laid::default(), |screen| Laid {
-                rows: screen.view.rows.len(),
-                columns: usize::from(screen.view.size.columns.get()),
-                at: (screen.on.x, screen.on.y - screen.view.shift as f32),
-            });
-
-        if laid != self.laid {
-            self.laid = laid;
-            self.is_all_stale = true;
-        }
-
+        self.lay_out(scene.screens);
         self.draw_ground(scene);
+        self.set_all_rows(scene)?;
 
-        if let Some(screen) = &scene.screen {
-            self.set_rows(screen, scene)?;
-            self.draw_screen(screen, scene)?;
+        for (place, screen) in scene.screens.iter().enumerate() {
+            self.draw_screen(self.laid[place], screen, scene)?;
         }
 
         self.draw_shapes(scene.shapes, (scene.window.x, scene.window.y));
 
-        let first = LAYERS * self.laid.cells();
+        let first = self.first_loose();
         let count = first + self.loose.len();
         let had_room = self.painter.room_for_quads() >= count;
         let quads = self.painter.quads(count)?;
 
         quads[first..count].copy_from_slice(&self.loose);
 
-        if !had_room && let Some(screen) = &scene.screen {
+        if !had_room {
             self.is_all_stale = true;
-            self.set_rows(screen, scene)?;
+            self.set_all_rows(scene)?;
+        }
+
+        Ok(())
+    }
+
+    fn lay_out(&mut self, screens: &[Screen<'_>]) {
+        let mut first = 0;
+
+        let is_as_before = self.laid.len() == screens.len()
+            && screens.iter().zip(&self.laid).all(|(screen, before)| {
+                let laid = Laid::of(screen, first);
+
+                first = laid.after();
+                laid == *before
+            });
+
+        if is_as_before {
+            return;
+        }
+
+        self.is_all_stale = true;
+        self.laid.clear();
+
+        for screen in screens {
+            self.laid.push(Laid::of(screen, self.first_loose()));
+        }
+    }
+
+    fn first_loose(&self) -> usize {
+        self.laid.last().map_or(0, Laid::after)
+    }
+
+    fn set_all_rows(&mut self, scene: &Scene<'_>) -> Result<()> {
+        for (place, screen) in scene.screens.iter().enumerate() {
+            self.set_rows(self.laid[place], screen, scene)?;
         }
 
         Ok(())
@@ -324,27 +361,35 @@ impl Renderer {
             });
         }
 
-        let behind = scene
-            .screen
-            .as_ref()
-            .map_or(scene.wear.ground, |screen| screen_ground(screen.view));
+        let whole = match scene.screens {
+            [screen] => screen_ground(screen.view),
+            _ => scene.wear.ground,
+        };
+        let others = scene
+            .screens
+            .iter()
+            .map(|screen| (screen.within, screen_ground(screen.view)))
+            .filter(|(_, ground)| *ground != whole);
 
-        self.loose.push(Quad {
-            at: [scene.window.x, scene.window.y],
-            size: [scene.window.width, scene.window.height],
-            colour: packed(behind, (scene.opacity * 255.0).round() as u8),
-            ..Quad::default()
-        });
+        for (rect, ground) in [(scene.window, whole)].into_iter().chain(others) {
+            self.loose.push(Quad {
+                at: [rect.x, rect.y],
+                size: [rect.width, rect.height],
+                colour: packed(ground, (scene.opacity * 255.0).round() as u8),
+                ..Quad::default()
+            });
+        }
+
         self.batch(start, None, None);
     }
 
-    fn set_rows(&mut self, screen: &Screen<'_>, scene: &Scene<'_>) -> Result<()> {
+    fn set_rows(&mut self, laid: Laid, screen: &Screen<'_>, scene: &Scene<'_>) -> Result<()> {
         let metrics = self.metrics();
         let height = metrics.cell.height.get() as f32;
-        let columns = self.laid.columns;
-        let cells = self.laid.cells();
+        let columns = laid.columns;
+        let cells = laid.cells();
         let is_all = self.is_all_stale;
-        let count = LAYERS * cells;
+        let count = self.first_loose();
 
         self.painter.quads(count)?;
 
@@ -355,7 +400,7 @@ impl Renderer {
 
             let at = Placing {
                 x: screen.on.x,
-                y: self.laid.at.1 + row as f32 * height,
+                y: laid.at.1 + row as f32 * height,
                 metrics,
                 wear: scene.wear,
                 selection: scene.selection,
@@ -374,7 +419,7 @@ impl Renderer {
                 .into_iter()
                 .enumerate()
             {
-                let start = layer * cells + row * columns;
+                let start = laid.first + layer * cells + row * columns;
                 let place = &mut quads[start..start + columns];
                 let taken = set.len().min(columns);
 
@@ -386,18 +431,24 @@ impl Renderer {
         Ok(())
     }
 
-    fn draw_screen(&mut self, screen: &Screen<'_>, scene: &Scene<'_>) -> Result<()> {
-        let cells = self.laid.cells() as u32;
+    fn draw_screen(&mut self, laid: Laid, screen: &Screen<'_>, scene: &Scene<'_>) -> Result<()> {
+        let cells = laid.cells() as u32;
         let cell = self.metrics().cell;
-        let clip = clip_of(Rect {
-            width: self.laid.columns as f32 * cell.width.get() as f32,
-            height: f32::from(screen.view.size.rows.get()) * cell.height.get() as f32,
-            ..screen.on
-        });
-        let between_lines = (screen.view.shift > 0).then_some(clip);
+        let clip = clip_of(
+            Rect {
+                width: laid.columns as f32 * cell.width.get() as f32,
+                height: f32::from(screen.view.size.rows.get()) * cell.height.get() as f32,
+                ..screen.on
+            }
+            .shared_with(&screen.within),
+        );
+        let is_clipped = screen.view.shift > 0 || scene.screens.len() > 1;
+
+        let between_lines = is_clipped.then_some(clip);
+        let first = laid.first as u32;
 
         let layer = |from: u32, to: u32| Batch {
-            quads: from * cells..to * cells,
+            quads: first + from * cells..first + to * cells,
             picture: None,
             clip: between_lines,
         };
@@ -409,26 +460,26 @@ impl Renderer {
         self.batches.push(layer(0, 1));
 
         for shown in &screen.view.pictures[..above] {
-            self.draw_picture(shown, screen.on, clip)?;
+            self.draw_picture(laid, shown, screen.on, clip)?;
         }
 
         self.batches.push(layer(1, 3));
 
         for shown in &screen.view.pictures[above..] {
-            self.draw_picture(shown, screen.on, clip)?;
+            self.draw_picture(laid, shown, screen.on, clip)?;
         }
 
         if let Some(marks) = &screen.marks {
-            self.draw_marks(marks, screen, scene);
+            self.draw_marks(laid, marks, screen, scene);
         }
 
         let start = self.loose.len();
 
         if let Some(cursor) = &screen.view.cursor {
             if screen.composing.is_empty() {
-                self.draw_cursor(cursor, screen, scene);
+                self.draw_cursor(laid, cursor, screen, scene);
             } else {
-                self.draw_composing(cursor, screen, scene);
+                self.draw_composing(laid, cursor, screen, scene);
             }
         }
 
@@ -436,16 +487,16 @@ impl Renderer {
         Ok(())
     }
 
-    fn draw_marks(&mut self, marks: &Marks, screen: &Screen<'_>, scene: &Scene<'_>) {
+    fn draw_marks(&mut self, laid: Laid, marks: &Marks, screen: &Screen<'_>, scene: &Scene<'_>) {
         let start = self.loose.len();
         let cell = self.metrics().cell;
         let height = cell.height.get() as f32;
         let width = cell.width.get() as f32;
-        let right = screen.on.x + self.laid.columns as f32 * width;
+        let right = screen.on.x + laid.columns as f32 * width;
         let behind = screen_ground(screen.view);
 
         for (row, seen) in screen.view.rows.iter().enumerate() {
-            let y = self.laid.at.1 + row as f32 * height;
+            let y = laid.at.1 + row as f32 * height;
             let beside = Rect::new(screen.on.x - marks.margin, y, marks.margin, height);
 
             match marks.sign_of(seen, beside, width, self.scale, scene.wear) {
@@ -493,17 +544,20 @@ impl Renderer {
         }
 
         let rows = f32::from(screen.view.size.rows.get());
-        let clip = clip_of(Rect::new(
-            screen.on.x - marks.margin,
-            screen.on.y,
-            right - screen.on.x + marks.margin,
-            rows * height,
-        ));
+        let clip = clip_of(
+            Rect::new(
+                screen.on.x - marks.margin,
+                screen.on.y,
+                right - screen.on.x + marks.margin,
+                rows * height,
+            )
+            .shared_with(&screen.within),
+        );
 
         self.batch(start, None, Some(clip));
     }
 
-    fn draw_picture(&mut self, shown: &Shown, on: Rect, clip: Clip) -> Result<()> {
+    fn draw_picture(&mut self, laid: Laid, shown: &Shown, on: Rect, clip: Clip) -> Result<()> {
         let size = shown.picture.size();
         let frame = self.frame;
 
@@ -538,7 +592,7 @@ impl Renderer {
         let height = size.height as f32;
 
         self.loose.push(Quad {
-            at: [on.x + shown.on.x, self.laid.at.1 + shown.on.y],
+            at: [on.x + shown.on.x, laid.at.1 + shown.on.y],
             size: [shown.on.width, shown.on.height],
             from: [
                 shown.source.x / width,
@@ -576,13 +630,19 @@ impl Renderer {
         Ok(())
     }
 
-    fn draw_cursor(&mut self, cursor: &CursorSeen, screen: &Screen<'_>, scene: &Scene<'_>) {
+    fn draw_cursor(
+        &mut self,
+        laid: Laid,
+        cursor: &CursorSeen,
+        screen: &Screen<'_>,
+        scene: &Scene<'_>,
+    ) {
         let metrics = self.metrics();
         let view = screen.view;
         let width = metrics.cell.width.get() as f32;
         let height = metrics.cell.height.get() as f32;
         let x = screen.on.x + f32::from(cursor.at.column) * width;
-        let y = self.laid.at.1 + f32::from(cursor.at.row) * height;
+        let y = laid.at.1 + f32::from(cursor.at.row) * height;
         let cells = if cursor.is_wide { 2 } else { 1 };
 
         let wide = width * f32::from(cells as u8);
@@ -679,16 +739,22 @@ impl Renderer {
         }
     }
 
-    fn draw_composing(&mut self, cursor: &CursorSeen, screen: &Screen<'_>, scene: &Scene<'_>) {
+    fn draw_composing(
+        &mut self,
+        laid: Laid,
+        cursor: &CursorSeen,
+        screen: &Screen<'_>,
+        scene: &Scene<'_>,
+    ) {
         let metrics = self.metrics();
         let width = metrics.cell.width.get() as f32;
         let height = metrics.cell.height.get() as f32;
         let taken: usize = screen.composing.chars().map(columns).sum();
-        let last = self.laid.columns.saturating_sub(taken);
+        let last = laid.columns.saturating_sub(taken);
         let first = usize::from(cursor.at.column).min(last);
 
         let mut x = screen.on.x + first as f32 * width;
-        let y = self.laid.at.1 + f32::from(cursor.at.row) * height;
+        let y = laid.at.1 + f32::from(cursor.at.row) * height;
         let behind = scene.wear.raised;
 
         self.loose.push(Quad {
@@ -973,7 +1039,7 @@ impl Renderer {
     }
 
     fn batch(&mut self, start: usize, picture: Option<PictureId>, clip: Option<Clip>) {
-        let first = LAYERS * self.laid.cells();
+        let first = self.first_loose();
         let quads = (first + start) as u32..(first + self.loose.len()) as u32;
 
         if !quads.is_empty() {

@@ -1,6 +1,10 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use vibeterm_core::Rgb;
 
-use crate::{Along, Entrance, Glider, Icon, Measure, Moving, Rect, Shape, Size, Tint, Wear};
+use crate::{
+    Along, Coming, Entrance, Glider, Icon, Measure, Moving, Rect, Shape, Size, Tint, Wear,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ink {
@@ -15,6 +19,7 @@ pub struct Sketch<'a> {
     pub wear: &'a Wear,
     pub measure: &'a Measure,
     pub shapes: Vec<Shape>,
+    pub clip: Option<Rect>,
 }
 
 impl Ink {
@@ -50,6 +55,7 @@ impl<'a> Sketch<'a> {
             wear,
             measure,
             shapes: Vec::new(),
+            clip: None,
         }
     }
 
@@ -82,15 +88,26 @@ impl<'a> Sketch<'a> {
         });
     }
 
-    pub fn ring(&mut self, rect: Rect, radius: f32) {
+    pub fn ring(&mut self, who: Glider, rect: Rect, radius: f32) {
         let away = self.of(3.0);
 
-        self.border(
-            rect.inset(-away),
-            self.wear.accent_ink,
-            if radius > 0.0 { radius + away } else { 0.0 },
-            self.of(2.0).max(1.0),
-        );
+        self.moving(Moving::Ring {
+            who,
+            rect: rect.inset(-away),
+            tint: Tint::solid(self.wear.accent_ink),
+            radius: if radius > 0.0 { radius + away } else { 0.0 },
+            width: self.of(2.0).max(1.0),
+        });
+    }
+
+    pub fn glow(&mut self, who: impl Hash, rect: Rect, colour: Rgb, radius: f32, is_on: bool) {
+        self.moving(Moving::Glow {
+            who: named(who),
+            rect,
+            tint: Tint::solid(colour),
+            radius,
+            is_on,
+        });
     }
 
     pub fn shade(&mut self, rect: Rect, reach: f32, opacity: f32) {
@@ -177,7 +194,15 @@ impl<'a> Sketch<'a> {
         self.fill(within.centered(side, side), colour, side / 2.0);
     }
 
+    pub fn clip_within(&mut self, rect: Rect) -> Option<Rect> {
+        let outer = self.clip;
+
+        self.clip_to(Some(outer.map_or(rect, |outer| rect.shared_with(&outer))));
+        outer
+    }
+
     pub fn clip_to(&mut self, rect: Option<Rect>) {
+        self.clip = rect;
         self.shapes.push(Shape::ClipTo(rect));
     }
 
@@ -193,13 +218,18 @@ impl<'a> Sketch<'a> {
             tint: Tint::solid(colour),
             radius,
             lifted: None,
+            is_held: false,
         });
     }
 
     pub fn enter(&mut self, who: Entrance, from: (f32, f32)) {
         let from = (self.of(from.0), self.of(from.1));
 
-        self.moving(Moving::Enter { who, from });
+        self.come(Coming::from(who, from));
+    }
+
+    pub fn come(&mut self, coming: Coming) {
+        self.moving(Moving::Enter(coming));
     }
 
     pub fn entered(&mut self) {
@@ -221,4 +251,11 @@ impl<'a> Sketch<'a> {
             is_bold: ink.is_bold,
         });
     }
+}
+
+pub fn named(who: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+
+    who.hash(&mut hasher);
+    hasher.finish()
 }

@@ -13,16 +13,20 @@ use rustix::{
     io::Errno,
 };
 use wayland_client::{
-    Connection, EventQueue, Proxy,
+    Connection, EventQueue,
     backend::WaylandError,
     globals::{GlobalList, registry_queue_init},
     protocol::{
-        wl_compositor::WlCompositor, wl_data_device::WlDataDevice,
-        wl_data_device_manager::WlDataDeviceManager, wl_seat::WlSeat, wl_surface::WlSurface,
+        wl_compositor::WlCompositor,
+        wl_data_device::WlDataDevice,
+        wl_data_device_manager::{DndAction, WlDataDeviceManager},
+        wl_seat::WlSeat,
+        wl_surface::WlSurface,
     },
 };
 use wayland_protocols::{
     wp::{
+        alpha_modifier::v1::client::wp_alpha_modifier_v1::WpAlphaModifierV1,
         cursor_shape::v1::client::{
             wp_cursor_shape_device_v1::Shape, wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
         },
@@ -44,11 +48,13 @@ use wayland_protocols::{
             xdg_toplevel::{ResizeEdge, XdgToplevel},
             xdg_wm_base::XdgWmBase,
         },
+        toplevel_drag::v1::client::xdg_toplevel_drag_manager_v1::XdgToplevelDragManagerV1,
     },
 };
 
 use crate::{
-    Arrived, Canvas, Clipboard, Error, Event, Result, Sides, Waker,
+    Arrived, Canvas, Carrier, Clipboard, Error, Event, Hung, Result, Sides, Waker,
+    carrying::{OfATab, kind_of_a_tab},
     state::State,
     transfer::{self, FILES, Source, TEXT},
 };
@@ -130,6 +136,25 @@ impl PointerShape {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct Wire(Connection);
+
+#[derive(Debug, Default)]
+pub struct Opening<'a> {
+    pub app_id: &'a str,
+    pub title: &'a str,
+    pub token: Option<String>,
+    pub hung: Option<Hung>,
+}
+
+impl Wire {
+    pub fn reached() -> Result<Self> {
+        Connection::connect_to_env()
+            .map(Self)
+            .map_err(|source| Error::NoCompositor { source })
+    }
+}
+
 pub struct Window {
     queue: EventQueue<State>,
     state: State,
@@ -146,12 +171,21 @@ pub struct Window {
     pointer_shape: Option<(PointerShape, u32)>,
     arriving: Receiver<Arrived>,
     connection: Connection,
+    carriers: Option<XdgToplevelDragManagerV1>,
+    farewell: Vec<Box<dyn FnOnce()>>,
 }
 
 impl Window {
-    pub fn open(app_id: &str, title: &str, token: Option<String>) -> Result<Self> {
-        let connection =
-            Connection::connect_to_env().map_err(|source| Error::NoCompositor { source })?;
+    pub fn open(wire: &Wire, opening: Opening<'_>) -> Result<Self> {
+        let Opening {
+            app_id,
+            title,
+            token,
+            hung,
+        } = opening;
+        let connection = wire.0.clone();
+        let mut farewell: Vec<Box<dyn FnOnce()>> = Vec::new();
+
         let (globals, mut queue) = registry_queue_init::<State>(&connection)
             .map_err(|source| Error::NoRegistry { source })?;
         let handle = queue.handle();
@@ -183,6 +217,10 @@ impl Window {
         top.set_app_id(app_id.to_owned());
         top.set_title(title.to_owned());
 
+        if let Some(hung) = hung {
+            hung.from.hang(&top, hung.at);
+        }
+
         let viewport = globals
             .bind::<WpViewporter, _, _>(&handle, 1..=1, ())
             .ok()
@@ -191,13 +229,33 @@ impl Window {
         if viewport.is_some()
             && let Ok(scales) = globals.bind::<WpFractionalScaleManagerV1, _, _>(&handle, 1..=1, ())
         {
-            scales.get_fractional_scale(&surface, &handle, ());
+            let scale = scales.get_fractional_scale(&surface, &handle, ());
+
+            farewell.push(Box::new(move || {
+                scale.destroy();
+                scales.destroy();
+            }));
             state.has_fractional_scale = true;
         }
 
         if let Ok(buffers) = globals.bind::<ZwpLinuxDmabufV1, _, _>(&handle, 4..=4, ()) {
-            buffers.get_default_feedback(&handle, ());
+            let feedback = buffers.get_default_feedback(&handle, ());
+
+            farewell.push(Box::new(move || {
+                feedback.destroy();
+                buffers.destroy();
+            }));
         }
+
+        let veil = globals
+            .bind::<WpAlphaModifierV1, _, _>(&handle, 1..=1, ())
+            .ok()
+            .map(|modifier| {
+                let veil = modifier.get_surface(&surface, &handle, ());
+
+                farewell.push(Box::new(move || modifier.destroy()));
+                veil
+            });
 
         let data = data_manager.get_data_device(&seat, &handle, ());
         let primary = globals
@@ -213,6 +271,11 @@ impl Window {
             .ok()
             .map(|manager| manager.get_text_input(&seat, &handle, ()));
 
+        let carriers = globals
+            .bind::<XdgToplevelDragManagerV1, _, _>(&handle, 1..=1, ())
+            .ok();
+
+        farewell.push(Box::new(move || base.destroy()));
         state.activation = bound_activation(&globals, &queue);
 
         if let (Some(activation), Some(token)) = (&state.activation, token) {
@@ -227,6 +290,7 @@ impl Window {
             presentation: globals
                 .bind::<WpPresentation, _, _>(&handle, 1..=1, ())
                 .ok(),
+            veil,
             compositor,
             queue: handle,
         };
@@ -255,11 +319,17 @@ impl Window {
             pointer_shape: None,
             arriving,
             connection,
+            carriers,
+            farewell,
         })
     }
 
     pub fn canvas(&self) -> Canvas {
         self.canvas.clone()
+    }
+
+    pub fn wire(&self) -> Wire {
+        Wire(self.connection.clone())
     }
 
     pub fn waker(&self) -> Waker {
@@ -372,6 +442,44 @@ impl Window {
             .unwrap_or(0);
 
         self.top.set_title(title[..end].to_owned());
+    }
+
+    pub fn can_carry_windows(&self) -> bool {
+        self.carriers.is_some()
+    }
+
+    pub fn carry_a_tab(&mut self, hangs_itself_at: Option<(i32, i32)>) -> Carrier {
+        let handle = self.queue.handle();
+        let source = self.data_manager.create_data_source(&handle, OfATab);
+
+        source.offer(kind_of_a_tab());
+        source.set_actions(DndAction::Move);
+
+        let carrier = Carrier {
+            window: self
+                .carriers
+                .as_ref()
+                .map(|carriers| carriers.get_xdg_toplevel_drag(&source, &handle, ())),
+            source,
+        };
+
+        if let Some(at) = hangs_itself_at {
+            carrier.hang(&self.top, at);
+        }
+
+        self.data.start_drag(
+            Some(&carrier.source),
+            self.surface(),
+            None,
+            self.state.pressed,
+        );
+        self.state.has_dropped = false;
+        self.state.carrier = Some(carrier.clone());
+        carrier
+    }
+
+    pub fn accept_the_drag(&mut self, accepts: bool) {
+        self.state.accept_the_drag(accepts);
     }
 
     pub fn set_least_size(&self, width: u32, height: u32) {
@@ -520,9 +628,42 @@ impl Window {
 
 impl Drop for Window {
     fn drop(&mut self) {
-        if self.surface().is_alive() {
-            self.top.destroy();
-            self.canvas.window.destroy();
+        if let Some(carrier) = self.state.carrier.take()
+            && self.state.has_dropped
+        {
+            carrier.let_go();
+        }
+
+        if let Some(viewport) = &self.canvas.viewport {
+            viewport.destroy();
+        }
+
+        if let Some(veil) = &self.canvas.veil {
+            veil.destroy();
+        }
+
+        if let Some(input) = &self.input {
+            input.destroy();
+        }
+
+        if let Some((manager, device)) = &self.primary {
+            device.destroy();
+            manager.destroy();
+        }
+
+        if let Some(carriers) = &self.carriers {
+            carriers.destroy();
+        }
+
+        self.top.destroy();
+        self.canvas.window.destroy();
+        self.surface().destroy();
+        self.state.release();
+        self.data.release();
+        self.seat.release();
+
+        for last in self.farewell.drain(..) {
+            last();
         }
 
         let _ = self.connection.flush();

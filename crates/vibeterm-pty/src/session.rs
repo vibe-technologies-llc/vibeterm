@@ -40,10 +40,17 @@ pub struct Program {
 }
 
 impl Program {
-    pub fn shell_of_this_person() -> Self {
+    pub fn shell_of_this_person(environment: Option<&[(OsString, OsString)]>) -> Self {
+        let said = match environment {
+            Some(environment) => environment
+                .iter()
+                .find(|(name, _)| name == SHELL_VARIABLE)
+                .map(|(_, shell)| shell.clone()),
+            None => env::var_os(SHELL_VARIABLE),
+        };
+
         Self::shell(
-            env::var_os(SHELL_VARIABLE)
-                .filter(|shell| !shell.is_empty())
+            said.filter(|shell| !shell.is_empty())
                 .map_or_else(|| PathBuf::from(SHELL_UNLESS_SAID), PathBuf::from),
         )
     }
@@ -70,6 +77,7 @@ impl Session {
     pub fn start(
         program: &Program,
         folder: Option<&Path>,
+        environment: Option<&[(OsString, OsString)]>,
         grid: GridSize,
         cell: CellSize,
     ) -> Result<Self> {
@@ -79,8 +87,15 @@ impl Session {
         pty.resize(told(grid, cell))
             .map_err(|source| Error::Resize { source })?;
 
-        let mut command = Command::new(&program.path)
-            .args(&program.args)
+        let mut command = Command::new(&program.path).args(&program.args);
+
+        if let Some(environment) = environment {
+            command = command
+                .env_clear()
+                .envs(environment.iter().map(|(name, value)| (name, value)));
+        }
+
+        command = command
             .envs(SPOKEN)
             .env_remove("XDG_ACTIVATION_TOKEN")
             .env_remove("DESKTOP_STARTUP_ID");
@@ -314,7 +329,7 @@ mod tests {
             args: vec!["-c".into(), script.into()],
         };
 
-        Session::start(&program, None, GridSize::CLASSIC, CELL).unwrap()
+        Session::start(&program, None, None, GridSize::CLASSIC, CELL).unwrap()
     }
 
     fn all_it_wrote(session: &Session) -> String {
@@ -363,7 +378,7 @@ mod tests {
         };
 
         assert!(matches!(
-            Session::start(&nowhere, None, GridSize::CLASSIC, CELL).map(|_| ()),
+            Session::start(&nowhere, None, None, GridSize::CLASSIC, CELL).map(|_| ()),
             Err(Error::Start { program, .. }) if program == nowhere.path
         ));
     }

@@ -5,16 +5,18 @@ use super::{
     Around, Hit, Panel, Section,
     controls::{Style, draw_control, draw_theme, draw_undo, ledger_columns},
     fields::{Control, Field, Kind},
+    has_every_section_in_one,
     page::{INSPECTOR_PADDING, Item, Page, TILE_HEAD, is_flat},
     pictures::{
         draw_day_and_night, draw_opacity, draw_spacing, draw_specimen, draw_window, icon_of,
     },
 };
 use crate::{
-    Along, Entrance, Glider, Icon, Ink, Rect, Size, Sketch,
+    Along, Coming, Entrance, Glider, Icon, Ink, Moving, Rect, Size, Sketch, Tint,
     chrome::{draw_island, leave_island},
     mixed,
     overlay::draw_field,
+    sketch::named,
 };
 
 const HINTS: [(&str, &str); 5] = [
@@ -57,7 +59,27 @@ impl Face<'_> {
     }
 
     fn is_seen(&self, rect: Rect) -> bool {
-        rect.bottom() > self.page.view.y && rect.y < self.page.view.bottom()
+        let view = self.page.view;
+        let beyond = self.reach();
+
+        rect.bottom() > view.y - beyond && rect.y < view.bottom() + beyond
+    }
+
+    fn reach(&self) -> f32 {
+        self.page.view.height / 2.0
+    }
+
+    fn come_to_the_page(&self, on: &mut Sketch<'_>) {
+        let shown = (!has_every_section_in_one(self.style.design) && !self.panel.is_seeking())
+            .then_some(self.panel.section);
+
+        on.come(Coming {
+            reach: self.reach(),
+            fades: false,
+            is_held: self.panel.is_scrolled_by_hand,
+            ..Coming::from(Entrance::Page(named(shown)), (0.0, on.of(8.0)))
+                .at((0.0, -self.page.scrolled))
+        });
     }
 
     fn seen(&self) -> impl Iterator<Item = (usize, &Field, &Item)> {
@@ -67,10 +89,12 @@ impl Face<'_> {
             .enumerate()
             .map(|(place, (field, item))| (place, field, item))
             .filter(|(.., item)| {
-                self.is_seen(item.row)
-                    || item.cards.count > 0
-                        && item.cards.at.y < self.page.view.bottom()
-                        && item.cards.at.y + item.cards.tall() > self.page.view.y
+                let cards = Rect {
+                    height: item.cards.tall(),
+                    ..item.cards.at
+                };
+
+                self.is_seen(item.row) || item.cards.count > 0 && self.is_seen(cards)
             })
     }
 
@@ -150,6 +174,7 @@ impl Face<'_> {
 
         if field.is_said && item.undo.width > 0.0 {
             draw_undo(
+                &field.key,
                 item.undo,
                 self.style.ground,
                 self.is_over(Hit::Undo(place)),
@@ -177,7 +202,7 @@ impl Face<'_> {
             item.control
         };
 
-        on.ring(around, radius);
+        on.ring(Glider::Ring, around, radius);
     }
 
     fn draw_cards(&self, place: usize, names: &[usize], item: &Item, on: &mut Sketch<'_>) {
@@ -259,17 +284,20 @@ impl Face<'_> {
             width / 2.0
         };
 
-        on.faded(
-            Rect::new(
+        on.moving(Moving::Gliding {
+            who: Glider::Of(named("scrolled")),
+            along: Along::Down,
+            rect: Rect::new(
                 view.right() - width - on.of(3.0),
                 top.round(),
                 width,
                 height.round(),
             ),
-            on.wear.faint,
-            0.5,
+            tint: Tint::solid(on.wear.faint).faded(0.5),
             radius,
-        );
+            lifted: None,
+            is_held: self.panel.is_scrolled_by_hand,
+        });
     }
 
     fn two_lines(&self, within: Rect, field: &Field, ground: Rgb, on: &mut Sketch<'_>) {
@@ -315,10 +343,11 @@ impl Face<'_> {
         let wear = *on.wear;
         let page = self.page;
 
+        on.enter(Entrance::Settings, (0.0, 0.0));
         self.draw_the_nav_of_the_rail(on);
         on.fill(page.whole, wear.ground, 0.0);
         on.clip_to(Some(page.view));
-        on.enter(Entrance::Settings, (10.0, 0.0));
+        self.come_to_the_page(on);
 
         if let Some(specimen) = page.specimen.filter(|rect| self.is_seen(*rect)) {
             let radius = on.of(10.0);
@@ -373,9 +402,10 @@ impl Face<'_> {
             self.draw_ring(place, field, item, on);
         }
 
-        self.draw_scrolled(on);
         on.entered();
+        self.draw_scrolled(on);
         on.clip_to(None);
+        on.entered();
     }
 
     fn draw_the_nav_of_the_rail(&self, on: &mut Sketch<'_>) {
@@ -414,6 +444,14 @@ impl Face<'_> {
             let is_pointed = self.is_over(Hit::Nav(Some(*section)));
             let radius = on.of(9.0);
 
+            on.glow(
+                ("nav", section),
+                *rect,
+                mixed(wear.bar, wear.text, 0.06),
+                radius,
+                is_pointed && !is_shown,
+            );
+
             let behind = if is_shown {
                 let joined = Rect {
                     x: rect.x - radius,
@@ -424,10 +462,7 @@ impl Face<'_> {
                 on.gliding(Glider::Section, Along::Down, joined, wear.ground, radius);
                 wear.ground
             } else if is_pointed {
-                let behind = mixed(wear.bar, wear.text, 0.06);
-
-                on.fill(*rect, behind, radius);
-                behind
+                mixed(wear.bar, wear.text, 0.06)
             } else {
                 wear.bar
             };
@@ -536,6 +571,7 @@ impl Face<'_> {
         }
 
         on.clip_to(Some(page.view));
+        self.come_to_the_page(on);
         self.draw_nothing_found(on);
 
         let over = self
@@ -548,20 +584,24 @@ impl Face<'_> {
             let is_hot = over == Some(place);
             let mut style = self.style;
 
-            if is_hot && !matches!(field.control, Control::Themes(_)) {
-                let aside = on.of(8.0);
+            let is_lit = is_hot && !matches!(field.control, Control::Themes(_));
+            let aside = on.of(8.0);
 
+            if is_lit {
                 style.ground = mixed(wear.bar, wear.text, 0.05);
-                on.fill(
-                    Rect {
-                        x: item.row.x - aside,
-                        width: item.row.width + 2.0 * aside,
-                        ..item.row
-                    },
-                    style.ground,
-                    0.0,
-                );
             }
+
+            on.glow(
+                ("row", &field.key),
+                Rect {
+                    x: item.row.x - aside,
+                    width: item.row.width + 2.0 * aside,
+                    ..item.row
+                },
+                style.ground,
+                0.0,
+                is_lit,
+            );
 
             let line = Rect {
                 height: item.row.height.min(on.of(38.0)),
@@ -592,6 +632,7 @@ impl Face<'_> {
         }
 
         self.draw_headings(Ink::of(wear.text, wear.bar).bold(), on);
+        on.entered();
         self.draw_scrolled(on);
         on.clip_to(None);
         self.draw_about(over, on);
@@ -690,7 +731,9 @@ impl Face<'_> {
         }
 
         on.clip_to(Some(page.view));
+        self.come_to_the_page(on);
         self.draw_nothing_found(on);
+        self.draw_the_chosen_row(on.of(7.0), on);
 
         for (text, rect) in &page.headings {
             if self.is_seen(*rect) {
@@ -730,9 +773,13 @@ impl Face<'_> {
 
             style.ground = behind;
 
-            if behind != wear.bar {
-                on.fill(item.row, behind, on.of(7.0));
-            }
+            on.glow(
+                ("row", &field.key),
+                item.row,
+                behind,
+                on.of(7.0),
+                is_over && !is_chosen,
+            );
 
             if is_chosen {
                 let text = Rect {
@@ -777,6 +824,7 @@ impl Face<'_> {
             }
         }
 
+        on.entered();
         self.draw_scrolled(on);
         on.clip_to(None);
 
@@ -813,6 +861,45 @@ impl Face<'_> {
         on.entered();
     }
 
+    fn draw_the_chosen_row(&self, radius: f32, on: &mut Sketch<'_>) {
+        let wear = *on.wear;
+        let at = self.panel.at();
+        let is_of_cards = |field: &Field| matches!(field.control, Control::Themes(_));
+
+        let Some((field, item)) = self.fields.get(at).zip(self.page.items.get(at)) else {
+            return;
+        };
+
+        if self.style.design == Design::Hairline && is_of_cards(field) {
+            return;
+        }
+
+        let row = item.row;
+
+        on.gliding(
+            Glider::Of(named("chosen row")),
+            Along::Down,
+            row,
+            wear.lifted,
+            radius,
+        );
+
+        if self.style.design == Design::Ledger {
+            let bar = Rect {
+                width: on.of(3.0),
+                ..row
+            };
+
+            on.gliding(
+                Glider::Of(named("chosen bar")),
+                Along::Down,
+                bar,
+                wear.accent,
+                0.0,
+            );
+        }
+    }
+
     fn draw_leave(&self, ground: Rgb, on: &mut Sketch<'_>) {
         let wear = *on.wear;
         let rect = self.page.leave;
@@ -820,10 +907,7 @@ impl Face<'_> {
 
         let behind = if is_over { wear.lifted } else { ground };
 
-        if is_over {
-            on.fill(rect, behind, on.of(8.0));
-        }
-
+        on.glow("leave", rect, behind, on.of(8.0), is_over);
         on.icon_within(rect, 14.0, Icon::Close, wear.text, behind);
     }
 
@@ -833,6 +917,7 @@ impl Face<'_> {
         let at = self.panel.at();
         let shown = self.fields.get(at).map(|field| field.section);
 
+        on.enter(Entrance::Settings, (0.0, 0.0));
         on.fill(page.whole, wear.ground, 0.0);
 
         for (section, rect) in &page.nav {
@@ -872,7 +957,16 @@ impl Face<'_> {
         }
 
         on.clip_to(Some(page.view));
+        self.come_to_the_page(on);
         self.draw_nothing_found(on);
+
+        if !self
+            .fields
+            .get(at)
+            .is_some_and(|field| self.is_on_a_card(field))
+        {
+            self.draw_the_chosen_row(0.0, on);
+        }
 
         for (text, rect) in &page.headings {
             if self.is_seen(*rect) {
@@ -901,6 +995,7 @@ impl Face<'_> {
             );
         }
 
+        on.entered();
         self.draw_scrolled(on);
         on.clip_to(None);
 
@@ -965,6 +1060,8 @@ impl Face<'_> {
                 on,
             );
         }
+
+        on.entered();
     }
 
     fn is_on_a_card(&self, field: &Field) -> bool {
@@ -989,20 +1086,7 @@ impl Face<'_> {
             wear.ground
         };
 
-        if behind != wear.ground {
-            on.fill(row, behind, 0.0);
-        }
-
-        if is_chosen {
-            on.fill(
-                Rect {
-                    width: on.of(3.0),
-                    ..row
-                },
-                wear.accent,
-                0.0,
-            );
-        }
+        on.glow(("row", &field.key), row, behind, 0.0, is_over && !is_chosen);
 
         if field.is_said {
             on.dot(
@@ -1173,7 +1257,6 @@ impl Face<'_> {
         let page = self.page;
         let told = &self.around.told;
 
-        on.faded(self.around.room.window, wear.ground, 0.62, 0.0);
         draw_island(page.whole, on);
         on.enter(Entrance::Settings, (0.0, 0.0));
 
@@ -1206,6 +1289,7 @@ impl Face<'_> {
         self.draw_seek("Find", wear.ground, page.seek.height / 2.0, on);
         self.draw_leave(wear.raised, on);
         on.clip_to(Some(page.view));
+        self.come_to_the_page(on);
 
         for tile in page.tiles.iter().filter(|tile| self.is_seen(**tile)) {
             on.fill(*tile, wear.ground, on.of(12.0));
@@ -1216,14 +1300,15 @@ impl Face<'_> {
         }
 
         if let Some(specimen) = page.specimen {
-            on.clip_to(Some(specimen.shared_with(&page.view)));
+            let outer = on.clip_within(specimen);
+
             draw_specimen(
                 specimen,
                 self.panel.section == Some(Section::Cursor),
                 told,
                 on,
             );
-            on.clip_to(Some(page.view));
+            on.clip_to(outer);
         }
 
         if let Some(picture) = page.window_picture {
@@ -1266,6 +1351,7 @@ impl Face<'_> {
             self.draw_ring(place, field, item, on);
         }
 
+        on.entered();
         self.draw_scrolled(on);
         on.clip_to(None);
         on.entered();
@@ -1305,19 +1391,19 @@ impl Face<'_> {
 
         style.ground = behind;
 
-        if behind != wear.ground {
-            let aside = on.of(14.0);
+        let aside = on.of(14.0);
 
-            on.fill(
-                Rect {
-                    x: item.row.x - aside,
-                    width: item.row.width + aside,
-                    ..item.row
-                },
-                behind,
-                on.of(7.0),
-            );
-        }
+        on.glow(
+            ("row", &field.key),
+            Rect {
+                x: item.row.x - aside,
+                width: item.row.width + aside,
+                ..item.row
+            },
+            behind,
+            on.of(7.0),
+            behind != wear.ground,
+        );
 
         on.left(
             Rect {
@@ -1370,7 +1456,6 @@ impl Face<'_> {
 
             ("window.opacity", Control::Number { value, .. }) => {
                 draw_opacity(*value as f32, above, self.style.inset, on);
-                on.clip_to(Some(self.page.view));
             }
 
             (

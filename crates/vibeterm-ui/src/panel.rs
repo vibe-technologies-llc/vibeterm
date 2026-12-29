@@ -13,7 +13,10 @@ use vibeterm_config::{Change, Chord, Config, Design, Said, Themes};
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
 use vibeterm_theme::Theme;
 
-use crate::{Ink, Measure, Rect, Room, Sketch, TextField, overlay::draw_field};
+use crate::{
+    Along, Entrance, Glider, Ink, Measure, Rect, Room, Sketch, TextField, overlay::draw_field,
+    sketch::named,
+};
 
 const LISTED: usize = 9;
 const A_PAGE: usize = 9;
@@ -160,6 +163,7 @@ pub struct Panel {
     doing: Option<Doing>,
     hover: Option<Hit>,
     sliding: Option<String>,
+    is_scrolled_by_hand: bool,
     has_the_keys: bool,
 }
 
@@ -177,6 +181,7 @@ impl Default for Panel {
             doing: None,
             hover: None,
             sliding: None,
+            is_scrolled_by_hand: false,
             has_the_keys: true,
         }
     }
@@ -323,10 +328,11 @@ impl Panel {
         )
     }
 
-    pub fn scroll(&mut self, by: f32, around: &Around<'_>) {
+    pub fn scroll(&mut self, by: f32, is_by_hand: bool, around: &Around<'_>) {
         let page = self.page(&self.fields(around), around);
 
         self.scrolled = (page.scrolled + by).clamp(0.0, page.most);
+        self.is_scrolled_by_hand = is_by_hand;
     }
 
     pub fn typed(&mut self, event: &KeyEvent, around: &Around<'_>) -> Vec<Asked> {
@@ -335,6 +341,7 @@ impl Panel {
         }
 
         self.hover = None;
+        self.is_scrolled_by_hand = false;
 
         if let Some(doing) = self.doing.take() {
             return self.go_on(doing, event, around);
@@ -934,6 +941,8 @@ impl Panel {
         let fields = self.fields(around);
         let page = self.page(&fields, around);
 
+        self.is_scrolled_by_hand = false;
+
         if let Some((list, row)) = self.list_rect(&fields, &page, around)
             && let Some(Doing::List { key, typed, at }) = self.doing.take()
         {
@@ -1079,7 +1088,10 @@ impl Panel {
     pub fn draw(&self, around: &Around<'_>, on: &mut Sketch<'_>) {
         let fields = self.fields(around);
         let page = self.page(&fields, around);
-        let style = Style::of(around.design(), on.wear, on.measure);
+        let style = Style {
+            is_slid: self.is_sliding(),
+            ..Style::of(around.design(), on.wear, on.measure)
+        };
 
         Face {
             panel: self,
@@ -1269,6 +1281,44 @@ fn by_day_and_by_night(field: Field, told: &Told<'_>) -> Vec<Field> {
         .collect()
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Knob {
+    pub label: &'static str,
+    pub section: &'static str,
+    pub shown: String,
+    pub turned: Option<Change>,
+}
+
+pub fn knobs(told: &Told<'_>) -> Vec<Knob> {
+    Section::ALL
+        .into_iter()
+        .filter(|section| *section != Section::Keys)
+        .flat_map(|section| fields::of(section, told))
+        .map(|field| Knob {
+            label: field.label,
+            section: field.section.name(),
+            shown: match &field.control {
+                Control::Themes(_) => told.config.theme.named(told.is_dark).to_owned(),
+                Control::Switch { is_on, .. } => if *is_on { "on" } else { "off" }.to_owned(),
+                control => control.shown(),
+            },
+            turned: match field.control {
+                Control::Switch { turned, .. } => Some(Change::of(&field.key, turned)),
+                _ => None,
+            },
+        })
+        .collect()
+}
+
+pub fn wearing(name: &str, told: &Told<'_>) -> Option<Change> {
+    let place = told.themes.iter().position(|(known, _)| known == name)?;
+
+    match worn(place, told)? {
+        Asked::Change(change) => Some(change),
+        Asked::CopyTheme(_) | Asked::Leave => None,
+    }
+}
+
 fn worn(place: usize, told: &Told<'_>) -> Option<Asked> {
     let (name, theme) = told.themes.get(place)?;
 
@@ -1333,6 +1383,7 @@ fn draw_list(
     };
     let first = first_listed(at);
 
+    on.enter(Entrance::List, (0.0, -6.0));
     on.card(
         list,
         wear.raised,
@@ -1356,7 +1407,9 @@ fn draw_list(
         let rect = line(place - first + 1);
 
         let ink = if place == at {
-            on.fill(
+            on.gliding(
+                Glider::Of(named("listed")),
+                Along::Down,
                 rect.inset(on.of(2.0)),
                 wear.accent,
                 (radius - on.of(1.0)).max(0.0),
@@ -1368,6 +1421,8 @@ fn draw_list(
 
         on.left(inner(rect), family, ink);
     }
+
+    on.entered();
 }
 
 #[cfg(test)]

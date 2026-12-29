@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use vibeterm_config::Design;
-use vibeterm_ui::{Mark, PULSES, State, TabId, Working};
+use vibeterm_ui::{Mark, PULSES, PaneId, State, Tab, Working};
 use vibeterm_vt::{Doing, Need, Progress, Status, Urgency};
 
 use super::{App, Open};
@@ -26,6 +26,7 @@ pub(super) struct Watched {
     pulse: [u8; PULSES],
     read: u64,
     called: Option<Instant>,
+    is_told_of: bool,
 }
 
 impl Watched {
@@ -48,14 +49,23 @@ impl Watched {
 }
 
 impl App {
-    pub(super) fn noticed(&mut self, tab: TabId) {
-        if let Some(open) = self.open.get_mut(&tab) {
+    pub(super) fn noticed(&mut self, pane: PaneId) {
+        if let Some(open) = self.open.get_mut(&pane) {
             open.watched.noticed = Some(Instant::now());
         }
     }
 
-    pub(super) fn take_progress(&mut self, tab: TabId, progress: Progress) {
-        if let Some(Open { watched, .. }) = self.open.get_mut(&tab) {
+    pub(super) fn forget_the_notice(&mut self, pane: PaneId) {
+        if let Some(open) = self.open.get_mut(&pane)
+            && open.watched.is_told_of
+        {
+            open.watched.is_told_of = false;
+            self.house.desktop.close(pane, OF_ITS_STATE.to_owned());
+        }
+    }
+
+    pub(super) fn take_progress(&mut self, pane: PaneId, progress: Progress) {
+        if let Some(Open { watched, .. }) = self.open.get_mut(&pane) {
             watched.progress = progress;
 
             if watched.doing.is_none() {
@@ -66,12 +76,12 @@ impl App {
             }
         }
 
-        self.show_the_work(tab);
+        self.show_the_work(pane);
     }
 
-    pub(super) fn take_status(&mut self, tab: TabId, status: Option<&Status>) {
-        let is_looked_at = self.is_looked_at(tab);
-        let Some(Open { watched, .. }) = self.open.get_mut(&tab) else {
+    pub(super) fn take_status(&mut self, pane: PaneId, status: Option<&Status>) {
+        let is_looked_at = self.is_looked_at(pane);
+        let Some(Open { watched, .. }) = self.open.get_mut(&pane) else {
             return;
         };
 
@@ -100,12 +110,16 @@ impl App {
         };
 
         if doing != before
-            && let Some(tab) = self.tabs.tab_mut(tab)
+            && let Some(told) = self.tabs.pane_mut(pane)
         {
-            tab.mark = mark.filter(|mark| !is_looked_at || *mark == Mark::Waits);
+            told.mark = mark.filter(|mark| !is_looked_at || *mark == Mark::Waits);
         }
 
-        self.show_the_work(tab);
+        self.show_the_work(pane);
+
+        if before == Some(Doing::Blocked) && doing != before {
+            self.forget_the_notice(pane);
+        }
 
         let Some(status) = status.filter(|_| doing != before && !is_looked_at) else {
             return;
@@ -120,7 +134,7 @@ impl App {
         };
 
         if is_worth_a_notice && !was_just_noticed {
-            self.tell_of_a_status(tab, status);
+            self.tell_of_a_status(pane, status);
         }
 
         if !self.is_focused && mark.is_some() {
@@ -128,8 +142,8 @@ impl App {
         }
     }
 
-    fn tell_of_a_status(&self, tab: TabId, status: &Status) {
-        let app = status.app.clone().unwrap_or_else(|| self.title_of(tab));
+    fn tell_of_a_status(&mut self, pane: PaneId, status: &Status) {
+        let app = status.app.clone().unwrap_or_else(|| self.title_of(pane));
 
         let title = match (status.doing, status.needs) {
             (Doing::Blocked, Some(Need::Permission)) => format!("{app} asks for permission"),
@@ -140,8 +154,12 @@ impl App {
             _ => format!("{app} is done"),
         };
 
-        self.desktop.show(Notice {
-            tab,
+        if let Some(open) = self.open.get_mut(&pane) {
+            open.watched.is_told_of = true;
+        }
+
+        self.house.desktop.show(Notice {
+            pane,
             id: Some(OF_ITS_STATE.to_owned()),
             title,
             body: status
@@ -151,19 +169,20 @@ impl App {
                 .unwrap_or_default(),
             urgency: Urgency::Normal,
             is_reported: false,
+            is_waited_for: status.doing == Doing::Blocked,
         });
     }
 
     pub(super) fn take_a_commands_end(
         &mut self,
-        tab: TabId,
+        pane: PaneId,
         line: Option<String>,
         took: Duration,
         code: Option<i32>,
     ) {
         let least = Duration::from_secs(self.dress.config.terminal.notify_after.into());
 
-        if least.is_zero() || took < least || self.is_looked_at(tab) {
+        if least.is_zero() || took < least || self.is_looked_at(pane) {
             return;
         }
 
@@ -173,19 +192,24 @@ impl App {
             _ => format!("Done after {}", spoken(took)),
         };
 
-        self.desktop.show(Notice {
-            tab,
+        if let Some(open) = self.open.get_mut(&pane) {
+            open.watched.is_told_of = true;
+        }
+
+        self.house.desktop.show(Notice {
+            pane,
             id: Some(OF_ITS_STATE.to_owned()),
             title,
-            body: line.unwrap_or_else(|| self.title_of(tab)),
+            body: line.unwrap_or_else(|| self.title_of(pane)),
             urgency: Urgency::Normal,
             is_reported: false,
+            is_waited_for: false,
         });
-        self.mark(tab, if has_failed { Mark::Failed } else { Mark::Done });
+        self.mark(pane, if has_failed { Mark::Failed } else { Mark::Done });
     }
 
-    fn show_the_work(&mut self, tab: TabId) {
-        let Some(Open { shell, watched, .. }) = self.open.get_mut(&tab) else {
+    fn show_the_work(&mut self, pane: PaneId) {
+        let Some(Open { shell, watched, .. }) = self.open.get_mut(&pane) else {
             return;
         };
 
@@ -193,11 +217,11 @@ impl App {
 
         watched.had_a_program = working != Working::Not && shell.running().is_some();
 
-        if let Some(tab) = self.tabs.tab_mut(tab) {
-            tab.working = working;
+        if let Some(told) = self.tabs.pane_mut(pane) {
+            told.working = working;
         }
 
-        self.tell_the_tab(tab);
+        self.tell_the_tab(pane);
         self.is_stale = true;
         self.looks_after_at = self
             .open
@@ -212,12 +236,17 @@ impl App {
             Working::Somewhat(percent) | Working::Paused(percent) => Some(percent),
             _ => None,
         };
-        let shown = share(self.tabs.focused().working)
-            .or_else(|| self.tabs.open().iter().find_map(|tab| share(tab.working)));
+        let focused = self.tabs.pane(self.tabs.focused().focused());
+        let every = self.tabs.open().iter().flat_map(Tab::panes);
+
+        let shown = focused
+            .into_iter()
+            .chain(every)
+            .find_map(|pane| share(pane.working));
 
         if shown != self.on_the_taskbar {
             self.on_the_taskbar = shown;
-            self.desktop.show_progress(shown);
+            self.house.desktop.show_progress(shown);
         }
     }
 
@@ -230,21 +259,21 @@ impl App {
 
         for Open { shell, watched, .. } in self.open.values() {
             if watched.had_a_program && shell.running().is_none() {
-                shell.end_what_was_under_way(&self.herald);
+                shell.end_what_was_under_way();
             }
         }
     }
 
-    pub(super) fn tell_the_tab(&mut self, tab: TabId) {
-        let (Some(Open { shell, watched, .. }), Some(tab)) =
-            (self.open.get_mut(&tab), self.tabs.tab_mut(tab))
+    pub(super) fn tell_the_tab(&mut self, pane: PaneId) {
+        let (Some(Open { shell, watched, .. }), Some(told)) =
+            (self.open.get_mut(&pane), self.tabs.pane_mut(pane))
         else {
             return;
         };
-        let state = tab.state();
+        let state = told.state();
         let is_at_work = matches!(state, State::Working | State::Running(_) | State::Waiting);
 
-        tab.says = match (state, &watched.says) {
+        told.says = match (state, &watched.says) {
             (State::Idle, _) => shell
                 .running()
                 .unwrap_or_else(|| "At the prompt".to_owned()),
@@ -256,12 +285,12 @@ impl App {
             (State::Done, _) => "Done".to_owned(),
             (State::Failed, _) => "Failed".to_owned(),
         };
-        tab.time = match (is_at_work, watched.since, watched.took) {
+        told.time = match (is_at_work, watched.since, watched.took) {
             (true, Some(since), _) => brief(since.elapsed()),
             (false, _, Some(took)) if matches!(state, State::Done | State::Failed) => brief(took),
             _ => String::new(),
         };
-        tab.pulse = (state == State::Working).then_some(watched.pulse);
+        told.pulse = (state == State::Working).then_some(watched.pulse);
 
         let now = Instant::now();
 
@@ -277,15 +306,15 @@ impl App {
             _ => None,
         };
 
-        tab.has_just_called = told_until.is_some();
+        told.has_just_called = told_until.is_some();
         self.ticks_at = self.ticks_at.into_iter().chain(due).min();
     }
 
     pub(super) fn tell_the_tabs(&mut self) {
-        let tabs: Vec<TabId> = self.tabs.open().iter().map(|tab| tab.id).collect();
+        let panes: Vec<PaneId> = self.open.keys().copied().collect();
 
-        for tab in tabs {
-            self.tell_the_tab(tab);
+        for pane in panes {
+            self.tell_the_tab(pane);
         }
     }
 

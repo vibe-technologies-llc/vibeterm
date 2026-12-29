@@ -4,7 +4,10 @@ use super::{
     Chrome, ChromeLook, Part, Placed, STATE, Seen, colour_of, draw_state, parts_from_the_right,
     sweep, window_parts,
 };
-use crate::{Entrance, Ink, Measure, Rect, Size, Sketch, State, Tab, Tabs, mixed};
+use crate::{
+    Along, Coming, Entrance, Glider, Ink, Measure, Rect, Size, Sketch, State, Tab, Tabs, mixed,
+    sketch::named,
+};
 
 pub const HEIGHT: f32 = 10.0;
 
@@ -90,6 +93,7 @@ pub fn laid_out(tabs: &Tabs, window: Rect, measure: &Measure, look: ChromeLook) 
             ..window
         },
         gap: None,
+        held: None,
         strip: Rect::new(aside, 0.0, room + 1.0, open),
         tabs: placed,
         parts,
@@ -97,13 +101,13 @@ pub fn laid_out(tabs: &Tabs, window: Rect, measure: &Measure, look: ChromeLook) 
 }
 
 fn told_of(tab: &Tab) -> String {
-    let mut says = tab.says.chars();
+    let mut says = tab.says().chars();
 
     let first = says.next().map(|first| first.to_lowercase().to_string());
 
     format!(
         "{} {}{}",
-        tab.title,
+        tab.name().whole,
         first.unwrap_or_default(),
         says.as_str()
     )
@@ -115,7 +119,7 @@ fn tags(tabs: &Tabs, placed: &[Placed], window: Rect, measure: &Measure) -> Vec<
     let mut tags = Vec::new();
 
     for (tab, placed) in tabs.open().iter().zip(placed) {
-        let is_told = tab.has_just_called && tab.state() == State::Waiting;
+        let is_told = tab.has_just_called() && tab.state() == State::Waiting;
 
         if tab.id == tabs.focused().id || !is_told {
             continue;
@@ -160,12 +164,19 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
         );
     }
 
-    for (tab, placed) in chrome.placed(seen.tabs) {
+    for (tab, placed) in chrome.held_last(seen.tabs) {
         if is_reached {
+            chrome.carry(placed, on);
             draw_opened(tab, placed.rect, seen, on);
         } else {
+            on.come(Coming {
+                fades: false,
+                ..Coming::from(Entrance::Watched(tab.id), (0.0, 0.0)).at((placed.rect.x, 0.0))
+            });
             draw_stroke(tab, placed.rect, seen.is_focused(tab), on);
         }
+
+        on.entered();
     }
 
     if is_reached {
@@ -232,9 +243,17 @@ fn draw_stroke(tab: &Tab, rect: Rect, is_focused: bool, on: &mut Sketch<'_>) {
     let state = tab.state();
     let colour = colour_of(state, &wear);
     let faint = mixed(wear.ground, colour, 0.35);
+    let grows = Glider::Of(named(("stroke", tab.id)));
+    let share = Glider::Of(named(("share", tab.id)));
 
     match state {
-        State::Idle => on.fill(stroke, if is_focused { wear.text } else { colour }, radius),
+        State::Idle => on.gliding(
+            grows,
+            Along::Down,
+            stroke,
+            if is_focused { wear.text } else { colour },
+            radius,
+        ),
 
         State::Working => {
             on.fill(stroke, faint, radius);
@@ -243,7 +262,9 @@ fn draw_stroke(tab: &Tab, rect: Rect, is_focused: bool, on: &mut Sketch<'_>) {
 
         State::Running(percent) => {
             on.fill(stroke, faint, radius);
-            on.fill(
+            on.gliding(
+                share,
+                Along::Across,
                 Rect {
                     width: (stroke.width * f32::from(percent.min(100)) / 100.0).round(),
                     ..stroke
@@ -253,7 +274,7 @@ fn draw_stroke(tab: &Tab, rect: Rect, is_focused: bool, on: &mut Sketch<'_>) {
             );
         }
 
-        _ => on.fill(stroke, colour, radius),
+        _ => on.gliding(grows, Along::Down, stroke, colour, radius),
     }
 }
 
@@ -272,7 +293,14 @@ fn draw_opened(tab: &Tab, rect: Rect, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     let room = rect.right() - on.of(8.0) - left;
     let radius = on.of(7.0).min(rect.width / 2.0);
 
-    on.fill(rect, behind, radius);
+    on.fill(rect, wear.raised, radius);
+    on.glow(
+        Part::Tab(tab.id),
+        rect,
+        wear.lifted,
+        radius,
+        behind == wear.lifted,
+    );
 
     if glyph.right() > rect.right() {
         return;
@@ -281,7 +309,9 @@ fn draw_opened(tab: &Tab, rect: Rect, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     draw_state(state, glyph, behind, on);
 
     if room > 0.0 {
-        let title = on.measure.fitted_at_both_ends(&tab.title, room, is_focused);
+        let title = on
+            .measure
+            .fitted_at_both_ends(&tab.name().whole, room, is_focused);
 
         on.left(
             Rect::new(left, rect.y, room, rect.height),

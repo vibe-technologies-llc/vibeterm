@@ -1,6 +1,6 @@
 use vibeterm_config::Design;
 
-use crate::{Measure, Rect, Sketch};
+use crate::{Along, Glider, Measure, Moving, PaneId, Rect, Sketch, Tint};
 
 const REACH: f32 = 10.0;
 const LEAST: f32 = 24.0;
@@ -18,12 +18,13 @@ pub struct Position<'a> {
 pub struct Scrollbar {
     pub within: Rect,
     pub is_pointed: bool,
+    pane: PaneId,
     design: Design,
     is_beside_the_text: bool,
 }
 
 impl Scrollbar {
-    pub fn of(design: Design, body: Rect, margin: f32, measure: &Measure) -> Self {
+    pub fn of(pane: PaneId, design: Design, body: Rect, margin: f32, measure: &Measure) -> Self {
         let width = measure.of(REACH);
 
         Self {
@@ -33,6 +34,7 @@ impl Scrollbar {
                 ..body
             },
             is_pointed: false,
+            pane,
             design,
             is_beside_the_text: margin >= measure.of(NARROWEST_MARGIN),
         }
@@ -78,12 +80,15 @@ impl Scrollbar {
         let share = 1.0 - at.lines_above / at.lines_kept as f32;
         let top = self.within.y + (self.within.height - height) * share;
 
-        on.faded(
-            Rect::new(right - width, top.round(), width, height.round()),
-            on.wear.text,
-            if self.is_pointed { 0.55 } else { opacity },
-            if is_round { width / 2.0 } else { 0.0 },
-        );
+        on.moving(Moving::Gliding {
+            who: Glider::Scrollbar(self.pane),
+            along: Along::Across,
+            rect: Rect::new(right - width, top.round(), width, height.round()),
+            tint: Tint::solid(on.wear.text).faded(if self.is_pointed { 0.55 } else { opacity }),
+            radius: if is_round { width / 2.0 } else { 0.0 },
+            lifted: None,
+            is_held: false,
+        });
 
         let tick = on.of(tick);
         let tall = on.of(2.0).max(1.0);
@@ -105,20 +110,21 @@ mod tests {
     use vibeterm_config::Design;
 
     use super::Scrollbar;
-    use crate::{Measure, Rect};
+    use crate::{Measure, PaneId, Rect};
 
     #[test]
     fn a_press_on_the_bar_goes_to_that_part_of_the_scrollback() {
         let body = Rect::new(0.0, 36.0, 800.0, 400.0);
         let measure = Measure::like(1.0, 8.0, 18.0);
 
-        let bar = Scrollbar::of(Design::Beside, body, 8.0, &measure);
+        let pane = PaneId::another();
+        let bar = Scrollbar::of(pane, Design::Beside, body, 8.0, &measure);
 
         assert!(bar.is_at(795.0, 100.0));
         assert!(!bar.is_at(700.0, 100.0));
         assert_eq!(bar.lines_above_at(36.0, 1000, 20), 1000);
         assert_eq!(bar.lines_above_at(436.0, 1000, 20), 0);
         assert!((480..=520).contains(&bar.lines_above_at(236.0, 1000, 20)));
-        assert!(!Scrollbar::of(Design::Beside, body, 0.0, &measure).is_at(795.0, 100.0));
+        assert!(!Scrollbar::of(pane, Design::Beside, body, 0.0, &measure).is_at(795.0, 100.0));
     }
 }

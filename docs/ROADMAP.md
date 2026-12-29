@@ -21,7 +21,8 @@ What only use on real desktops shows. Done when nothing here is a guess any more
 - [M] The window tested in a compositor hosted without a screen, by the gate. It was driven by hand in
   KWin's virtual output: keys, pointer, resizing, scale, the clipboard, notifications. Nothing in the tree
   repeats it.
-- [S] Other compositors: Mutter, Sway, Hyprland, niri. Only KWin was tried.
+- [S] Other compositors: Mutter, Sway, Hyprland, niri. Only KWin was tried, and so were tabs dragged between
+  windows, which go another way where `xdg_toplevel_drag_manager_v1` is missing.
 - [S] Input methods with a real one (Fcitx, IBus), composing and all. The protocol is spoken and was tried
   with none.
 - [S] Dragging files in from a file manager, tried by hand.
@@ -44,7 +45,7 @@ built and installed in a container by hand; the workflows that do it have not ru
 
 ## Later
 
-- [M] Splits within a tab.
+- [S] A tab closed last brought back too; now the window goes with it.
 - [S] OSC 133 for bash and zsh with nothing to set up; fish does it by itself.
 - [S] A scroll that goes on after the finger leaves the touchpad.
 - [S] Less memory: the fonts are read whole, and the scrollback could be packed tighter.

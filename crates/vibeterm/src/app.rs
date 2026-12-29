@@ -1,5 +1,9 @@
+mod carrying;
+mod closing;
 mod keyboard;
 mod measuring;
+mod palette;
+mod panes;
 mod pointer;
 mod settings;
 mod tabs;
@@ -7,18 +11,20 @@ mod watched;
 
 use std::{
     collections::HashMap,
-    env,
+    mem,
+    net::Shutdown,
+    os::unix::net::UnixStream,
     path::PathBuf,
     process,
-    sync::{
-        Arc,
-        mpsc::{Receiver, channel},
-    },
-    thread,
+    sync::{Arc, mpsc::Receiver},
     time::{Duration, Instant},
 };
 
+use carrying::Carrying;
+pub use carrying::Moved;
+use closing::Shut;
 use measuring::Measuring;
+use palette::Choice;
 use pointer::Pointer;
 use vibeterm_config::{Action, Chord, Config, Design};
 use vibeterm_core::{CellSize, GridSize, Key, Modifiers};
@@ -27,10 +33,10 @@ use vibeterm_pty::Program;
 use vibeterm_render::{Hand, Marks, interface_measure, metrics_at};
 use vibeterm_theme::Theme;
 use vibeterm_ui::{
-    ChromeLook, Cover, Mark, Measure, Message, Panel, Question, Room, Scrollbar, Search, Sketch,
-    TabId, Tabs, Track, Wear, Working,
+    ChromeLook, Cover, Landing, Mark, Measure, Message, Palette, PaneId, Panel, Question, Room,
+    Scrollbar, Search, Sketch, TabId, Tabs, Track, Wear, Working, draw_what_is_pulled,
 };
-use vibeterm_vk::{Instance, Wanted};
+use vibeterm_vk::Wanted;
 use vibeterm_vt::{Colours, Event as Said};
 use vibeterm_wayland::{
     Arrived, Can, Clipboard, Configured, Event, PointerShape, SCALE_ONE, Shown, Source, States,
@@ -40,19 +46,17 @@ use watched::Watched;
 
 use crate::{
     APP_ID,
-    cli::Arguments,
-    desktop::{Desktop, Notice},
+    desktop::Notice,
     doctor::PIXELS_A_POINT,
-    drawing::{Artist, draw},
+    drawing::{Artist, draw, instance_in_the_making},
     error::Result,
-    layout::{Arranged, Extent, Layout},
+    house::{Address, Dragging, Environment, House, Opening, WindowId},
+    layout::{Arranged, Extent, Layout, Place},
     loaded::{Loaded, in_a_line},
     motion::Motions,
     news::{Herald, News, Pressed},
-    places::Places,
     shell::Shell,
     stage::{Frame, OnScreen, Stage, Writing},
-    watching,
 };
 
 const NAME: &str = "vibeterm";
@@ -72,12 +76,14 @@ struct Open {
     shell: Arc<Shell>,
     pointer: Option<PointerShape>,
     watched: Watched,
+    waited_for_by: Option<UnixStream>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Asking {
-    CloseTab(TabId),
-    CloseWindow,
+enum Closing {
+    Tab(TabId),
+    Pane(PaneId),
+    Window,
 }
 
 struct Dress {
@@ -96,19 +102,21 @@ struct Dress {
 }
 
 struct App {
+    house: Arc<House>,
+    id: WindowId,
     window: Window,
     stage: Arc<Stage>,
     herald: Herald,
     news: Receiver<News>,
-    desktop: Desktop,
-    places: Places,
     host: String,
-    fonts: Arc<Fonts>,
     families: Vec<String>,
     interface_families: Vec<String>,
     dress: Dress,
     program: Option<Program>,
     first_folder: Option<PathBuf>,
+    environment: Option<Environment>,
+    waited_for_by: Option<UnixStream>,
+    has_started: bool,
 
     extent: Extent,
     floating: (u32, u32),
@@ -119,21 +127,31 @@ struct App {
     layout: Layout,
 
     tabs: Tabs,
-    open: HashMap<TabId, Open>,
+    open: HashMap<PaneId, Open>,
+    shut: Vec<Shut>,
     title: String,
+    told_the_focus: Option<PaneId>,
+
+    carrying: Option<Carrying>,
+    guest: Option<Dragging>,
+    guest_at: Option<(f32, f32)>,
+    landing: Option<Landing>,
+    landed: Option<Landing>,
 
     pointer: Pointer,
     held: Modifiers,
     swallowed: Vec<Key>,
     composing: String,
-    question: Option<Question<Asking>>,
+    question: Option<Question<Closing>>,
     search: Option<Search>,
+    palette: Option<Palette<Choice>>,
     panel: Option<Box<Panel>>,
     message: Option<Message>,
     size_told: Option<Message>,
     size_known: Option<Measured>,
     on_the_taskbar: Option<u8>,
 
+    is_hidden: bool,
     is_focused: bool,
     is_stale: bool,
     is_urgent: bool,
@@ -146,24 +164,26 @@ struct App {
     is_over: bool,
 }
 
-pub fn run(arguments: Arguments, places: Places, is_measuring: bool) -> Result<()> {
-    let (opened, instance) = channel();
-    let finding = thread::spawn(Fonts::installed);
-
-    thread::spawn(move || {
-        let _ = opened.send(Instance::open());
-    });
-
-    let loaded = Loaded::from(&places);
-    let window = Window::open(APP_ID, NAME, env::var("XDG_ACTIVATION_TOKEN").ok())?;
-    let fonts = Arc::new(finding.join().unwrap_or_default());
+pub fn run(house: &Arc<House>, id: WindowId, mut opening: Opening) -> Result<()> {
+    let instance = opening
+        .instance
+        .take()
+        .unwrap_or_else(instance_in_the_making);
+    let is_measuring = opening.is_measuring;
+    let is_carried = opening.hung.is_some();
+    let loaded = Loaded::from(&house.places);
+    let window = Window::open(
+        &house.wire,
+        vibeterm_wayland::Opening {
+            app_id: APP_ID,
+            title: NAME,
+            token: opening.token.take(),
+            hung: opening.hung.take(),
+        },
+    )?;
     let (herald, news) = Herald::to(window.waker());
 
-    let warmed = Arc::clone(&fonts);
-
-    thread::spawn(move || warmed.learn_what_each_covers());
-
-    let mut app = App::new(arguments, places, loaded, window, fonts, herald, news)?;
+    let mut app = App::new(Arc::clone(house), id, opening, loaded, window, herald, news)?;
 
     if is_measuring {
         if !app.window.can_tell_the_time() {
@@ -174,9 +194,23 @@ pub fn run(arguments: Arguments, places: Places, is_measuring: bool) -> Result<(
         app.measuring = Some(Measuring::new());
     }
 
+    app.pointer.is_at_the_chrome = is_carried;
+    house.move_in(id, app.address());
+
+    let moved: Vec<Arc<Shell>> = app
+        .open
+        .values()
+        .map(|open| Arc::clone(&open.shell))
+        .collect();
+
+    Shell::move_together(&moved, &app.address(), || {});
+    moved
+        .iter()
+        .for_each(|shell| shell.wear(app.dress.colours()));
+
     let artist = Artist {
         canvas: app.window.canvas(),
-        fonts: Arc::clone(&app.fonts),
+        fonts: Arc::clone(&house.fonts),
         wanted: Wanted {
             named: app.dress.config.window.gpu.clone(),
             compositors: app.window.main_device(),
@@ -186,19 +220,34 @@ pub fn run(arguments: Arguments, places: Places, is_measuring: bool) -> Result<(
         wants_the_time: is_measuring,
     };
 
-    watching::tell_of_changes(app.places.clone(), app.herald.clone());
-
     let is_drawn = draw(artist, instance);
     let ended = app.go_on();
 
+    app.send_the_guest_away();
+    house.move_out(id);
+    app.leave_what_came_late();
     app.stage.end();
-    app.open.values().for_each(|open| open.shell.hang_up());
+    app.hang_everything_up();
 
     if is_drawn.recv_timeout(LONGEST_FAREWELL).is_err() {
-        process::exit(0);
+        if house.is_the_last(id) {
+            process::exit(0);
+        }
+
+        mem::forget(app);
     }
 
     ended
+}
+
+impl Open {
+    fn hang_up(&self) {
+        self.shell.hang_up();
+
+        if let Some(stream) = &self.waited_for_by {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
 }
 
 impl Dress {
@@ -271,17 +320,30 @@ impl Dress {
 
 impl App {
     fn new(
-        arguments: Arguments,
-        places: Places,
+        house: Arc<House>,
+        id: WindowId,
+        opening: Opening,
         loaded: Loaded,
         window: Window,
-        fonts: Arc<Fonts>,
         herald: Herald,
         news: Receiver<News>,
     ) -> Result<Self> {
         let mut faults = loaded.faults.clone();
 
-        let dress = Dress::of(loaded, &fonts, &mut faults)?;
+        let Opening {
+            program,
+            folder,
+            environment,
+            moved,
+            size,
+            waited_for_by,
+            ..
+        } = opening;
+        let mut dress = Dress::of(loaded, &house.fonts, &mut faults)?;
+
+        if let Some(moved) = &moved {
+            dress.zoom = moved.zoom;
+        }
 
         let extent = Extent {
             width: LEAST_WIDTH,
@@ -296,20 +358,23 @@ impl App {
         let cell = metrics_at(&hand.typeface, hand.lettering).cell;
         let arranged = dress.arranged(false);
 
-        let floating = Layout::size_for(dress.first_size(), cell, &arranged, &measure);
-        let tabs = Tabs::with_one(NAME.to_owned());
+        let floating =
+            size.unwrap_or_else(|| Layout::size_for(dress.first_size(), cell, &arranged, &measure));
+        let has_started = moved.is_some();
+        let mut open = HashMap::new();
+
+        let tabs = match moved {
+            Some(moved) => {
+                open.extend(moved.open);
+                Tabs::with(moved.tab)
+            }
+
+            None => Tabs::with_one(NAME.to_owned()),
+        };
 
         window.set_least_size(LEAST_WIDTH, LEAST_HEIGHT);
 
-        let mut arguments = arguments;
-
-        let program = (!arguments.execute.is_empty()).then(|| Program {
-            path: PathBuf::from(arguments.execute.remove(0)),
-            args: arguments.execute,
-        });
-
         Ok(Self {
-            desktop: Desktop::reached(&herald),
             layout: Layout::of(
                 &extent,
                 &tabs,
@@ -318,8 +383,8 @@ impl App {
                 &arranged,
                 extent.chrome_look(),
             ),
-            families: owned(fonts.monospace_families()),
-            interface_families: owned(fonts.families()),
+            families: owned(house.fonts.monospace_families()),
+            interface_families: owned(house.fonts.families()),
             host: rustix::system::uname()
                 .nodename()
                 .to_string_lossy()
@@ -332,13 +397,23 @@ impl App {
             panel: None,
             message: (!faults.is_empty()).then(|| Message::new(&faults.join("\n"), Instant::now())),
             program,
-            first_folder: arguments.working_directory,
+            first_folder: folder,
+            environment,
+            waited_for_by,
+            has_started,
+            carrying: None,
+            guest: None,
+            guest_at: None,
+            landing: None,
+            landed: None,
+            shut: Vec::new(),
+            told_the_focus: None,
+            house,
+            id,
             window,
             stage: Arc::default(),
             herald,
             news,
-            places,
-            fonts,
             dress,
             extent,
             floating,
@@ -347,7 +422,7 @@ impl App {
             measure,
             cell,
             tabs,
-            open: HashMap::new(),
+            open,
             title: NAME.to_owned(),
             pointer: Pointer::default(),
             held: Modifiers::NONE,
@@ -355,6 +430,8 @@ impl App {
             composing: String::new(),
             question: None,
             search: None,
+            palette: None,
+            is_hidden: false,
             is_focused: false,
             is_stale: true,
             is_urgent: true,
@@ -380,7 +457,8 @@ impl App {
 
             self.pass_the_time(Instant::now());
 
-            if self.serial.is_some() && self.open.is_empty() {
+            if self.serial.is_some() && !self.has_started {
+                self.has_started = true;
                 self.lay_out();
                 self.start_the_first()?;
             }
@@ -393,6 +471,26 @@ impl App {
         self.failure.take().map_or(Ok(()), Err)
     }
 
+    fn leave_what_came_late(&self) {
+        for news in self.news.try_iter() {
+            match news {
+                News::CameIn(moved) => {
+                    self.open_beside(moved, None);
+                }
+
+                News::HandOver { tab, to } => {
+                    self.house.tell(to, News::HasGone(tab));
+                }
+
+                news => {
+                    if let Some(pane) = news.pane() {
+                        self.house.pass_on(self.id, pane, news);
+                    }
+                }
+            }
+        }
+    }
+
     fn next_deadline(&self) -> Option<Instant> {
         [
             self.settles_at,
@@ -401,6 +499,7 @@ impl App {
             self.looks_after_at,
             self.ticks_at,
             self.pointer.scrolls_at,
+            self.first_to_go(),
             self.measuring.as_ref().map(Measuring::next_at),
         ]
         .into_iter()
@@ -411,7 +510,7 @@ impl App {
     fn pass_the_time(&mut self, now: Instant) {
         if self.settles_at.is_some_and(|settles| settles <= now) {
             self.settles_at = None;
-            self.fit_the_shell();
+            self.fit_the_shells();
         }
 
         for message in [&mut self.message, &mut self.size_told] {
@@ -421,6 +520,7 @@ impl App {
             }
         }
 
+        self.let_go_of_what_is_shut(now);
         self.look_after_the_programs(now);
         self.tick(now);
         self.scroll_while_selecting(now);
@@ -432,7 +532,12 @@ impl App {
             Event::Configured(configured) => self.take_size(configured),
             Event::Scaled(scale) => self.take_scale(scale),
             Event::CloseAsked => self.ask_to_close_the_window(),
-            Event::Seen => self.stage.seen(),
+
+            Event::Seen => {
+                self.stage.seen();
+                self.house.learn_the_fonts(&self.dress.typeface);
+            }
+
             Event::Presented { nanoseconds } => self.take_presented(nanoseconds),
             Event::Focused(is_focused) => self.take_focus(is_focused),
             Event::Key(event) => self.take_key(&event),
@@ -441,6 +546,8 @@ impl App {
             Event::Composing { text } => self.take_composing(text),
             Event::Committed { text } => self.take_text(&text),
             Event::Arrived(arrived) => self.take_arrived(arrived),
+            Event::Carried(carried) => self.take_carried(carried),
+            Event::Dragged(dragged) => self.take_dragged(dragged),
         }
     }
 
@@ -480,9 +587,7 @@ impl App {
             self.tabs.focus(focused);
         }
 
-        if let Some(shell) = self.shell() {
-            shell.tell_focus(is_focused);
-        }
+        self.tell_the_focus();
     }
 
     fn take_arrived(&mut self, arrived: Arrived) {
@@ -492,9 +597,36 @@ impl App {
     }
 
     fn hear(&mut self, news: News) {
+        if let Some(pane) = news.pane()
+            && !self.open.contains_key(&pane)
+        {
+            if self.is_shut(pane) {
+                self.hear_of_what_is_shut(pane, news);
+            } else {
+                self.house.pass_on(self.id, pane, news);
+            }
+
+            return;
+        }
+
         match news {
-            News::Said { tab, event } => self.hear_a_program(tab, event),
-            News::Ended(tab) => self.drop_tab(tab),
+            News::HandOver { tab, to } => self.is_asked_for(tab, to),
+            News::CameIn(moved) => self.welcome(*moved),
+
+            News::IsHidden(is_hidden) => {
+                self.is_hidden = is_hidden && self.is_carried_whole();
+                self.is_stale = true;
+            }
+
+            News::HasGone(tab) => {
+                if self.is_a_guest(tab) {
+                    self.landed = None;
+                    self.send_the_guest_away();
+                }
+            }
+
+            News::Said { pane, event } => self.hear_a_program(pane, event),
+            News::Ended(pane) => self.end_the_pane(pane),
             News::Saved(loaded) => self.take_settings(*loaded),
             News::Pressed(pressed) => self.go_to_a_notice(pressed),
 
@@ -521,55 +653,58 @@ impl App {
         }
     }
 
-    fn hear_a_program(&mut self, tab: TabId, event: Said) {
+    fn address(&self) -> Address {
+        Address {
+            herald: self.herald.clone(),
+            stage: Arc::clone(&self.stage),
+        }
+    }
+
+    fn hear_a_program(&mut self, pane: PaneId, event: Said) {
         match event {
             Said::Titled(title) => {
-                let title = self.title_or_name(tab, title);
+                self.name(pane, title);
 
-                if let Some(tab) = self.tabs.tab_mut(tab) {
-                    tab.title = title;
-                    self.is_stale = true;
-                }
-
-                self.tell_the_tab(tab);
+                self.tell_the_tab(pane);
             }
 
-            Said::Rang => self.call_for_a_look(tab),
-            Said::Progressed(progress) => self.take_progress(tab, progress),
-            Said::StatusChanged(status) => self.take_status(tab, status.as_ref()),
+            Said::Rang => self.call_for_a_look(pane),
+            Said::Progressed(progress) => self.take_progress(pane, progress),
+            Said::StatusChanged(status) => self.take_status(pane, status.as_ref()),
 
             Said::CommandEnded { line, took, code } => {
-                self.take_a_commands_end(tab, line, took, code);
+                self.take_a_commands_end(pane, line, took, code);
             }
 
             Said::Notified(notification) => {
                 use vibeterm_vt::Occasion;
 
-                let is_looked_at = self.is_looked_at(tab);
+                let is_looked_at = self.is_looked_at(pane);
 
                 if is_looked_at && notification.occasion != Occasion::Always {
                     return;
                 }
 
                 let title = if notification.title.is_empty() {
-                    self.title_of(tab)
+                    self.title_of(pane)
                 } else {
                     notification.title
                 };
 
-                self.desktop.show(Notice {
-                    tab,
+                self.house.desktop.show(Notice {
+                    pane,
                     id: notification.id,
                     title,
                     body: notification.body,
                     urgency: notification.urgency,
                     is_reported: notification.is_reported_when_pressed,
+                    is_waited_for: false,
                 });
-                self.noticed(tab);
-                self.call_for_a_look(tab);
+                self.noticed(pane);
+                self.call_for_a_look(pane);
             }
 
-            Said::NotificationClosed { id } => self.desktop.close(tab, id),
+            Said::NotificationClosed { id } => self.house.desktop.close(pane, id),
 
             Said::Copied { to, text } => {
                 let to = match to {
@@ -581,7 +716,7 @@ impl App {
             }
 
             Said::Pointed(named) => {
-                if let Some(open) = self.open.get_mut(&tab) {
+                if let Some(open) = self.open.get_mut(&pane) {
                     open.pointer = named.as_deref().and_then(PointerShape::named);
                     self.point();
                 }
@@ -589,25 +724,25 @@ impl App {
         }
     }
 
-    fn is_looked_at(&self, tab: TabId) -> bool {
-        self.is_focused && self.tabs.focused().id == tab
+    fn is_looked_at(&self, pane: PaneId) -> bool {
+        self.is_focused && self.tabs.focused().is_shown(pane)
     }
 
-    fn call_for_a_look(&mut self, tab: TabId) {
-        self.mark(tab, Mark::Called);
+    fn call_for_a_look(&mut self, pane: PaneId) {
+        self.mark(pane, Mark::Called);
     }
 
-    fn mark(&mut self, tab: TabId, mark: Mark) {
-        if self.is_looked_at(tab) {
+    fn mark(&mut self, pane: PaneId, mark: Mark) {
+        if self.is_looked_at(pane) {
             return;
         }
 
-        if let Some(tab) = self.tabs.tab_mut(tab) {
-            tab.mark = tab.mark.or(Some(mark));
+        if let Some(pane) = self.tabs.pane_mut(pane) {
+            pane.mark = pane.mark.or(Some(mark));
             self.is_stale = true;
         }
 
-        self.tell_the_tab(tab);
+        self.tell_the_tab(pane);
 
         if !self.is_focused {
             self.window.ask_for_attention();
@@ -615,14 +750,15 @@ impl App {
     }
 
     fn go_to_a_notice(&mut self, pressed: Pressed) {
-        self.focus(pressed.tab);
+        self.give_the_terminal_the_keys();
+        self.focus_pane(pressed.pane);
 
         if let Some(token) = pressed.token {
             self.window.come_forward(token);
         }
 
         if pressed.is_reported
-            && let Some(Open { shell, .. }) = self.open.get(&pressed.tab)
+            && let Some(Open { shell, .. }) = self.open.get(&pressed.pane)
         {
             let id = pressed.id.unwrap_or_else(|| "0".to_owned());
 
@@ -665,26 +801,27 @@ impl App {
             &self.dress.arranged(self.panel.is_some()),
             self.chrome_look(),
         );
+        self.hold_what_is_pulled();
     }
 
-    fn fit_the_shell(&mut self) {
-        let Layout { grid, cell, .. } = self.layout;
+    fn fit_the_shells(&mut self) {
+        let cell = self.layout.cell;
 
-        if let Some(shell) = self.shell() {
-            shell.resize(grid, cell);
+        for place in &self.layout.places {
+            if let Some(open) = self.open.get(&place.pane) {
+                open.shell.resize(place.grid, cell);
+            }
         }
     }
 
     fn fit_when_settled(&mut self) {
-        let Some(shell) = self.shell() else {
-            return;
-        };
+        let is_fit = self.layout.places.iter().all(|place| {
+            self.open.get(&place.pane).is_none_or(|open| {
+                let terminal = open.shell.terminal();
 
-        let is_fit = {
-            let terminal = shell.terminal();
-
-            terminal.size() == self.layout.grid && terminal.cell() == self.layout.cell
-        };
+                terminal.size() == place.grid && terminal.cell() == self.layout.cell
+            })
+        });
 
         if is_fit {
             self.settles_at = None;
@@ -699,7 +836,7 @@ impl App {
         self.resized_at = Some(now);
 
         if was_still {
-            self.fit_the_shell();
+            self.fit_the_shells();
         } else {
             self.settles_at = Some(now + SETTLES_IN);
         }
@@ -730,6 +867,8 @@ impl App {
                 is_opaque: is_opaque && extent.margins().is_empty(),
             },
             window: extent.window(),
+            design: self.design(),
+            is_hidden: self.is_hidden,
             radius,
             shadow: extent.shadow(),
             opacity: self.dress.config.window.opacity.of_one(),
@@ -740,15 +879,11 @@ impl App {
                 serial: self.written,
                 hand: self.dress.hand(extent.factor()),
             },
-            screen: self.on_screen(),
+            screens: self.on_screen(),
             is_focused: self.is_focused
                 && self.question.is_none()
+                && self.palette.is_none()
                 && !self.has_the_panel_the_keys(),
-            working: if self.dress.config.terminal.progress_bar {
-                self.tabs.focused().working
-            } else {
-                Working::Not
-            },
             motions: self.dress.motions(),
             shapes: self.shapes(),
         };
@@ -765,9 +900,11 @@ impl App {
     fn chrome_look(&self) -> ChromeLook {
         let cover = if let Some(question) = &self.question {
             Some(Cover::Question(match question.means {
-                Asking::CloseTab(tab) => Some(tab),
-                Asking::CloseWindow => None,
+                Closing::Tab(tab) => Some(tab),
+                Closing::Pane(_) | Closing::Window => None,
             }))
+        } else if self.palette.is_some() {
+            Some(Cover::Palette)
         } else if self.panel.is_some() {
             Some(Cover::Settings)
         } else if self.search.is_some() {
@@ -787,34 +924,69 @@ impl App {
         }
     }
 
-    fn scrollbar(&self) -> Scrollbar {
+    fn scrollbar(&self, place: &Place) -> Scrollbar {
         let padding = self.measure.of(f32::from(self.dress.config.window.padding));
 
-        let mut scrollbar = Scrollbar::of(self.design(), self.layout.body, padding, &self.measure);
+        let mut scrollbar = Scrollbar::of(
+            place.pane,
+            self.design(),
+            place.body,
+            padding,
+            &self.measure,
+        );
 
-        scrollbar.is_pointed = self.pointer.is_at_the_scrollbar;
+        scrollbar.is_pointed = self.pointer.is_at_the_scrollbar && self.aimed() == place.pane;
         scrollbar
     }
 
-    fn on_screen(&self) -> Option<OnScreen> {
-        let window = self.extent.window();
-        let design = self.design();
+    fn is_covered(&self) -> bool {
+        self.panel.is_some() && Panel::covers_the_terminal(self.design())
+    }
 
-        if self.panel.is_some() && Panel::covers_the_terminal(design) {
-            return None;
+    fn on_screen(&self) -> Vec<OnScreen> {
+        if self.is_covered() {
+            return Vec::new();
         }
 
-        self.shell().map(|shell| OnScreen {
-            on: self.layout.cells.moved(window.x, window.y),
-            track: Track::of(design, self.layout.body, &self.measure),
-            scrollbar: self.scrollbar(),
-            marks: self.dress.config.terminal.command_marks.then_some(Marks {
+        self.layout
+            .places
+            .iter()
+            .filter_map(|place| self.pane_on_screen(place))
+            .collect()
+    }
+
+    fn pane_on_screen(&self, place: &Place) -> Option<OnScreen> {
+        let window = self.extent.window();
+        let design = self.design();
+        let terminal = &self.dress.config.terminal;
+        let has_the_keys = place.pane == self.focused_pane();
+
+        Some(OnScreen {
+            shell: Arc::clone(&self.open.get(&place.pane)?.shell),
+            on: place.cells.moved(window.x, window.y),
+            within: place.body.moved(window.x, window.y),
+            has_the_keys,
+            working: self
+                .tabs
+                .pane(place.pane)
+                .filter(|_| terminal.progress_bar)
+                .map_or(Working::Not, |pane| pane.working),
+            track: Track::of(design, place.body, &self.measure),
+            scrollbar: self.scrollbar(place),
+            marks: terminal.command_marks.then_some(Marks {
                 design,
                 margin: self.layout.margin,
             }),
-            composing: self.composing.clone(),
-            pointed: self.pointer.link.clone(),
-            shell,
+            composing: if has_the_keys {
+                self.composing.clone()
+            } else {
+                String::new()
+            },
+            pointed: self
+                .pointer
+                .link
+                .clone()
+                .filter(|_| self.aimed() == place.pane),
         })
     }
 
@@ -822,6 +994,14 @@ impl App {
         let mut sketch = Sketch::new(&self.dress.wear, &self.measure);
         let chrome = self.layout.chrome.as_ref();
         let room = self.room_beside_the_panel();
+
+        if !self.is_covered() {
+            self.panes_drawn().draw(&mut sketch);
+
+            if let Some(landing) = self.landing {
+                landing.draw(self.design(), &self.layout.parted.panes, &mut sketch);
+            }
+        }
 
         if let Some(chrome) = chrome {
             let chord = self
@@ -852,7 +1032,10 @@ impl App {
         }
 
         if let Some(message) = self.message.as_ref().or(self.size_told.as_ref()) {
-            let is_alone = self.panel.is_none() && self.search.is_none() && self.question.is_none();
+            let is_alone = self.panel.is_none()
+                && self.search.is_none()
+                && self.palette.is_none()
+                && self.question.is_none();
             let mut room = room.opposite(chrome, self.tabs.the_one_that_waits());
 
             if !is_alone {
@@ -862,8 +1045,22 @@ impl App {
             message.draw(&room, &mut sketch);
         }
 
+        if let Some(palette) = &self.palette {
+            palette.draw(&self.room_of_the_palette(), &mut sketch);
+        }
+
         if let Some(question) = &self.question {
             question.draw(&self.room_to_ask_in(), &mut sketch);
+        }
+
+        if let Some(pull) = self.pointer.pulled_pane() {
+            draw_what_is_pulled(
+                &self.title_of(pull.pane),
+                (self.pointer.x, self.pointer.y),
+                self.design(),
+                self.layout.window,
+                &mut sketch,
+            );
         }
 
         sketch.shapes
@@ -878,7 +1075,7 @@ impl App {
 
     fn room_to_ask_in(&self) -> Room {
         let about = match self.question.as_ref().map(|question| question.means) {
-            Some(Asking::CloseTab(tab)) => Some(tab),
+            Some(Closing::Tab(tab)) => Some(tab),
             _ => None,
         };
 
@@ -888,7 +1085,9 @@ impl App {
     }
 
     fn tell_the_size(&mut self) {
-        let grid = self.layout.grid;
+        let Some(Place { grid, .. }) = self.layout.place_of(self.focused_pane()).copied() else {
+            return;
+        };
         let now = Measured {
             grid,
             cell: self.cell,
@@ -910,17 +1109,17 @@ impl App {
     }
 
     fn tell_the_title(&mut self) {
-        let title = &self.tabs.focused().title;
+        let title = self.tabs.focused().title();
 
-        if *title != self.title {
-            self.title.clone_from(title);
+        if title != self.title {
+            title.clone_into(&mut self.title);
             self.window.set_title(title);
         }
     }
 
     fn shell(&self) -> Option<Arc<Shell>> {
         self.open
-            .get(&self.tabs.focused().id)
+            .get(&self.focused_pane())
             .map(|open| Arc::clone(&open.shell))
     }
 }

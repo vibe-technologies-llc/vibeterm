@@ -44,7 +44,7 @@ paths:
   prefers is tried, in its order.
 - **`Atlas`** holds glyphs rasterized by `swash`, keyed by letter, manner and room. Coverage and colour (emoji)
   are pages apart. A full one drops the page least lately used.
-- **A letter the font lacks is found in another** by what each covers, read once in the background. A symbol
+- **A letter the font lacks is found in another** by what each covers, read once in the background after the first frame. A symbol
   is fitted by its ink, kept at its height, and may spill over a blank cell after it (`Room`): the
   bullets and spinners of harnesses are a cell wide and drawn for two.
 - **Box drawing, blocks, braille, sextants and Powerline separators are drawn by us**, never from the font,

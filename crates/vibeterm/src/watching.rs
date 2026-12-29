@@ -13,18 +13,14 @@ use rustix::{
     io::Errno,
 };
 
-use crate::{
-    loaded::Loaded,
-    news::{Herald, News},
-    places::Places,
-};
+use crate::{loaded::Loaded, places::Places};
 
 const SETTLES_IN: Duration = Duration::from_millis(40);
 const BUFFER: usize = 4096;
 
-pub fn tell_of_changes(places: Places, herald: Herald) {
+pub fn tell_of_changes(places: Places, tell: impl Fn(&Loaded) + Send + 'static) {
     thread::spawn(move || {
-        if let Err(error) = watch(&places, &herald) {
+        if let Err(error) = watch(&places, &tell) {
             tracing::warn!(
                 error = &error as &dyn std::error::Error,
                 "changes to the settings will not be seen"
@@ -33,7 +29,7 @@ pub fn tell_of_changes(places: Places, herald: Herald) {
     });
 }
 
-fn watch(places: &Places, herald: &Herald) -> io::Result<()> {
+fn watch(places: &Places, tell: &impl Fn(&Loaded)) -> io::Result<()> {
     let watching = inotify::init(inotify::CreateFlags::CLOEXEC | inotify::CreateFlags::NONBLOCK)?;
     let mut buffer = [MaybeUninit::uninit(); BUFFER];
     let mut before = Loaded::from(places);
@@ -67,7 +63,7 @@ fn watch(places: &Places, herald: &Herald) -> io::Result<()> {
 
         if loaded != before {
             before.clone_from(&loaded);
-            herald.tell(News::Saved(Box::new(loaded)));
+            tell(&loaded);
         }
     }
 }

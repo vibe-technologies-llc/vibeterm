@@ -8,7 +8,7 @@ use super::{App, bound, chosen, interface_of, typeface_of};
 use crate::loaded::{Loaded, in_a_line};
 
 impl App {
-    fn told(&self) -> Told<'_> {
+    pub(super) fn told(&self) -> Told<'_> {
         Told {
             config: &self.dress.config,
             themes: &self.dress.themes,
@@ -28,6 +28,8 @@ impl App {
     }
 
     pub(super) fn open_settings(&mut self) {
+        self.leave_the_palette();
+
         if self.has_the_panel_the_keys() {
             self.close_the_settings();
             return;
@@ -108,7 +110,7 @@ impl App {
         self.try_on(tried);
     }
 
-    fn try_on(&mut self, tried: Option<String>) {
+    pub(super) fn try_on(&mut self, tried: Option<String>) {
         if self.dress.tried != tried {
             self.dress.tried = tried;
             self.wear_the_theme();
@@ -134,7 +136,7 @@ impl App {
         let config = &self.dress.config;
 
         if before.font.family != config.font.family {
-            match typeface_of(config, &self.fonts, faults) {
+            match typeface_of(config, &self.house.fonts, faults) {
                 Ok(typeface) => self.dress.typeface = typeface,
                 Err(error) => faults.push(in_a_line(&error)),
             }
@@ -143,7 +145,8 @@ impl App {
         if (&before.font.family, &before.font.interface)
             != (&config.font.family, &config.font.interface)
         {
-            self.dress.interface = interface_of(config, &self.fonts, &self.dress.typeface, faults);
+            self.dress.interface =
+                interface_of(config, &self.house.fonts, &self.dress.typeface, faults);
         }
 
         if before.keys != config.keys {
@@ -239,10 +242,10 @@ impl App {
         self.wear_what_is_tried();
     }
 
-    fn make(&mut self, change: &Change) {
+    pub(super) fn make(&mut self, change: &Change) {
         let read = change
-            .written_to(&self.places.config)
-            .and_then(|()| Settings::read(&self.places.config));
+            .written_to(&self.house.places.config)
+            .and_then(|()| Settings::read(&self.house.places.config));
 
         match read {
             Ok(Settings { config, .. }) => {
@@ -277,12 +280,12 @@ impl App {
             })
             .find(|name| !is_taken(name))
             .unwrap_or_default();
-        let path = self.places.themes.join(format!("{copied}.toml"));
+        let path = self.house.places.themes.join(format!("{copied}.toml"));
 
         let written = toml::to_string_pretty(&theme)
             .map_err(crate::error::Error::from)
             .and_then(|text| {
-                fs::create_dir_all(&self.places.themes)
+                fs::create_dir_all(&self.house.places.themes)
                     .and_then(|()| fs::write(&path, text))
                     .map_err(|source| crate::error::Error::WritingATheme {
                         path: path.clone(),

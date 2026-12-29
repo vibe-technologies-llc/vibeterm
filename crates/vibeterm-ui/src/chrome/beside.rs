@@ -1,24 +1,30 @@
 use vibeterm_config::Design;
 
 use super::{
-    Chrome, ChromeLook, Part, Placed, STATE, Seen, draw_closing, draw_state, lens,
-    parts_from_the_right, scrolled_to_show, window_parts,
+    Chrome, ChromeLook, Part, Placed, STATE, Seen, draw_closing, draw_state, parts_from_the_right,
+    scrolled_to_show, window_parts,
 };
-use crate::{Along, Ink, Measure, Rect, Sketch, State, Tab, Tabs, mixed};
+use crate::{Glider, Ink, Measure, Moving, Name, Rect, Sketch, State, Tab, Tabs, Tint};
 
-const HEIGHT: f32 = 36.0;
-const TALL: f32 = 26.0;
+const HEIGHT: f32 = 38.0;
+const TALL: f32 = 32.0;
+const BUTTON_TALL: f32 = 26.0;
 const BUTTON: f32 = 28.0;
-const ASIDE: f32 = 6.0;
+const ASIDE: f32 = 9.0;
+const FOOT: f32 = 9.0;
 const GAP: f32 = 2.0;
 const LEAST_TO_MOVE_BY: f32 = 60.0;
 const WIDEST: f32 = 260.0;
 const NARROWEST: f32 = 34.0;
-const LEFT: f32 = 8.0;
+const LEFT: f32 = 10.0;
 const RIGHT: f32 = 10.0;
 const BETWEEN: f32 = 7.0;
 const PERCENT_ASIDE: f32 = 8.0;
 const CLOSING: f32 = 18.0;
+const BEFORE_A_FOLDER: f32 = 6.0;
+const LEAST_NAME: f32 = 70.0;
+const MAP_WIDE: f32 = 20.0;
+const MAP_TALL: f32 = 14.0;
 
 pub fn height(measure: &Measure) -> f32 {
     measure
@@ -28,17 +34,24 @@ pub fn height(measure: &Measure) -> f32 {
 
 pub fn laid_out(tabs: &Tabs, window: Rect, measure: &Measure, look: ChromeLook) -> Chrome {
     let height = height(measure);
-    let tall = measure.of(TALL).max(measure.plain.height + measure.of(2.0));
+    let tall = measure.of(TALL).max(measure.plain.height + measure.of(4.0));
 
-    let top = ((height - tall) / 2.0).round();
-    let button = (measure.of(BUTTON), tall);
+    let top = height - tall;
+
+    let button = (
+        measure.of(BUTTON),
+        measure
+            .of(BUTTON_TALL)
+            .max(measure.plain.height + measure.of(2.0)),
+    );
+    let button_top = ((height - button.1) / 2.0).round();
     let gap = measure.of(GAP);
     let left = measure.of(ASIDE);
 
     let (mut parts, right) = parts_from_the_right(
         window_parts(look).chain([Part::Settings]),
-        window.width - left,
-        top,
+        window.width - measure.of(6.0),
+        button_top,
         button,
         gap,
     );
@@ -84,7 +97,12 @@ pub fn laid_out(tabs: &Tabs, window: Rect, measure: &Measure, look: ChromeLook) 
 
     parts.push((
         Part::OpenTab,
-        Rect::new(left + shown + gap, top, button.0, tall),
+        Rect::new(
+            left + shown + measure.of(FOOT) / 2.0,
+            top + ((tall - button.1) / 2.0).round(),
+            button.0,
+            button.1,
+        ),
     ));
 
     Chrome {
@@ -96,6 +114,7 @@ pub fn laid_out(tabs: &Tabs, window: Rect, measure: &Measure, look: ChromeLook) 
             ..window
         },
         gap: None,
+        held: None,
         strip: Rect::new(left, 0.0, shown, height),
         tabs: placed,
         parts,
@@ -150,33 +169,69 @@ fn wanted(tab: &Tab, is_focused: bool, measure: &Measure) -> f32 {
     } else {
         0.0
     };
-    let around = measure.of(LEFT + STATE + BETWEEN + RIGHT);
+    let around = measure.of(LEFT + width_of_a_sign(tab) + BETWEEN + RIGHT);
+    let folder = tab.name().folder.as_ref().map_or(0.0, |folder| {
+        measure.width_of(folder) + measure.of(BEFORE_A_FOLDER)
+    });
 
-    (around + measure.width_of(&tab.title) + percent + closing)
+    (around + measure.width_of(&tab.name().what) + folder + percent + closing)
         .min(measure.of(WIDEST) + closing)
         .ceil()
 }
 
 pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     let wear = *on.wear;
-    let radius = on.of(7.0);
+    let foot = on.of(FOOT);
 
     on.fill(chrome.whole, wear.bar, 0.0);
-    on.clip_to(Some(chrome.strip));
+    on.clip_to(Some(Rect {
+        x: chrome.strip.x - foot,
+        width: chrome.strip.width + 2.0 * foot,
+        ..chrome.strip
+    }));
 
-    if let Some((_, placed)) = chrome
-        .placed(seen.tabs)
-        .find(|(tab, _)| seen.is_focused(tab))
-    {
-        lens(placed.rect, radius, Along::Across, wear.lifted, on);
-    }
+    chrome.draw_tabs(
+        seen,
+        on,
+        |placed, on| {
+            on.moving(Moving::Joined {
+                who: Glider::Lens,
+                rect: placed.rect,
+                tint: Tint::solid(wear.ground),
+                behind: wear.bar,
+                radius: foot,
+                is_held: chrome.is_held(placed),
+            });
+        },
+        |place, tab, placed, on| {
+            let is_parted = place > 0
+                && !seen.is_focused(tab)
+                && !seen.is_focused(&seen.tabs.open()[place - 1])
+                && chrome.held.is_none();
 
-    for (tab, placed) in chrome.placed(seen.tabs) {
-        draw_tab(tab, placed, seen, on);
-    }
+            if is_parted {
+                draw_what_parts(placed.rect, on);
+            }
 
+            draw_tab(tab, placed, seen, on);
+        },
+    );
     on.clip_to(None);
-    chrome.draw_buttons(radius, wear.bar, seen, on);
+    chrome.draw_buttons(on.of(7.0), wear.bar, seen, on);
+}
+
+fn draw_what_parts(tab: Rect, on: &mut Sketch<'_>) {
+    let thin = on.thin();
+    let line = tab.centered(thin, on.of(14.0));
+
+    on.fill(
+        Rect {
+            x: tab.x - (on.of(GAP) / 2.0).round(),
+            ..line
+        },
+        on.wear.line,
+        0.0,
+    );
 }
 
 fn draw_tab(tab: &Tab, placed: &Placed, seen: &Seen<'_>, on: &mut Sketch<'_>) {
@@ -186,27 +241,44 @@ fn draw_tab(tab: &Tab, placed: &Placed, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     let is_focused = seen.is_focused(tab);
     let is_pointed = seen.is_pointed(tab);
 
-    let behind = match state {
-        _ if is_focused => wear.lifted,
-        State::Waiting => mixed(wear.bar, wear.warning, 0.17),
-        _ if is_pointed => wear.raised,
+    let behind = match (is_focused, is_pointed) {
+        (true, _) => wear.ground,
+        (_, true) => wear.raised,
         _ => wear.bar,
     };
-    let is_bright = is_focused && seen.look.is_active || is_pointed || tab.mark.is_some();
-    let colour = if is_bright || state == State::Waiting {
-        wear.text
-    } else {
-        wear.faint
+    let is_bright = is_focused && seen.look.is_active || is_pointed || tab.is_marked();
+    let colour = match state {
+        State::Waiting if !is_focused => wear.warning,
+        _ if is_bright => wear.text,
+        _ => wear.faint,
     };
 
-    if !is_focused && behind != wear.bar {
-        on.fill(rect, behind, on.of(7.0));
-    }
+    let button = rect.inset(on.of(2.0));
 
-    let glyph = Rect::new(rect.x + on.of(LEFT), rect.y, on.of(STATE), rect.height);
+    on.glow(
+        Part::Tab(tab.id),
+        Rect {
+            height: button.height - on.of(1.0),
+            ..button
+        },
+        behind,
+        on.of(7.0),
+        is_pointed && !is_focused,
+    );
+
+    let glyph = Rect::new(
+        rect.x + on.of(LEFT),
+        rect.y,
+        on.of(width_of_a_sign(tab)),
+        rect.height,
+    );
     let left = glyph.right() + on.of(BETWEEN);
 
-    draw_state(state, glyph, behind, on);
+    if tab.is_split() {
+        draw_map(tab, glyph, on);
+    } else {
+        draw_state(state, glyph, behind, on);
+    }
 
     let mut right = rect.right() - on.of(RIGHT);
 
@@ -229,12 +301,61 @@ fn draw_tab(tab: &Tab, placed: &Placed, seen: &Seen<'_>, on: &mut Sketch<'_>) {
         }
     }
 
-    let room = (right - left).max(0.0);
-    let title = on.measure.fitted_at_both_ends(&tab.title, room, false);
+    let within = Rect::new(left, rect.y, (right - left).max(0.0), rect.height);
 
-    on.left(
-        Rect::new(left, rect.y, room, rect.height),
+    draw_name(tab.name(), within, Ink::of(colour, behind), on);
+}
+
+fn draw_name(name: &Name, within: Rect, ink: Ink, on: &mut Sketch<'_>) {
+    let what = on.measure.width_of(&name.what);
+    let before = on.of(BEFORE_A_FOLDER);
+
+    let folder = name.folder.as_deref().filter(|folder| {
+        let left = within.width - before - on.measure.width_of(folder);
+
+        left >= what.min(on.of(LEAST_NAME))
+    });
+    let room = folder.map_or(within.width, |folder| {
+        within.width - before - on.measure.width_of(folder)
+    });
+    let title = on.measure.fitted_at_both_ends(&name.what, room, false);
+
+    let taken = on.left(
+        Rect {
+            width: room,
+            ..within
+        },
         &title,
-        Ink::of(colour, behind),
+        ink,
     );
+
+    if let Some(folder) = folder {
+        let left = within.x + taken + before;
+
+        on.left(
+            Rect {
+                x: left,
+                width: within.right() - left,
+                ..within
+            },
+            folder,
+            Ink::of(on.wear.faint, ink.behind),
+        );
+    }
+}
+
+fn draw_map(tab: &Tab, within: Rect, on: &mut Sketch<'_>) {
+    let wear = *on.wear;
+    let map = within.centered(within.width, on.of(MAP_TALL));
+    let gap = on.of(1.5).max(1.0);
+
+    for (pane, rect) in tab.split().laid_out(map, gap).panes {
+        if let Some(pane) = tab.pane(pane) {
+            on.fill(rect, super::colour_of(pane.state(), &wear), on.of(2.0));
+        }
+    }
+}
+
+fn width_of_a_sign(tab: &Tab) -> f32 {
+    if tab.is_split() { MAP_WIDE } else { STATE }
 }
