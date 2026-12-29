@@ -202,7 +202,7 @@ impl App {
     }
 
     fn look_at_the_chrome(&mut self) {
-        let over = if self.question.is_some() || self.palette.is_some() {
+        let over = if self.question.is_some() || self.palette.is_some() || self.rename.is_some() {
             None
         } else {
             self.part_under()
@@ -371,6 +371,16 @@ impl App {
             }
         }
 
+        if let Some(rename) = &self.rename {
+            let room = self.room_to_rename_in(rename.tab);
+
+            if rename.field_holds(px, py, &room, &self.measure) {
+                return PointerShape::Text;
+            }
+
+            return PointerShape::Arrow;
+        }
+
         let is_over_the_search = self.search.as_ref().is_some_and(|search| {
             search
                 .part_at(px, py, &self.layout.room, &self.measure)
@@ -459,6 +469,16 @@ impl App {
             let answer = question.answer_at(px, py, &self.room_to_ask_in(), &self.measure);
 
             self.take_answer(answer);
+            return;
+        }
+
+        if let Some(rename) = &self.rename {
+            let room = self.room_to_rename_in(rename.tab);
+
+            if !rename.holds(px, py, &room, &self.measure) {
+                self.leave_the_naming();
+            }
+
             return;
         }
 
@@ -618,6 +638,13 @@ impl App {
 
     fn press_the_chrome(&mut self, part: Part, button: PointerButton, count: u32) {
         match (part, button) {
+            (Part::Tab(tab), PointerButton::Left) if count == 2 => {
+                self.leave_the_settings();
+                self.focus(tab);
+                self.pointer.holding = None;
+                self.open_naming(tab);
+            }
+
             (Part::Tab(tab), PointerButton::Left) => {
                 self.leave_the_settings();
                 self.focus(tab);

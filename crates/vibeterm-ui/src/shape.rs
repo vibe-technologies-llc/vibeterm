@@ -88,6 +88,7 @@ pub enum Entrance {
     SettingsTab,
     Page(u64),
     Question,
+    Rename,
     Search,
     Palette,
     Message,

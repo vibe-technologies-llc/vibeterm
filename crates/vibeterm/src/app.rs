@@ -39,8 +39,8 @@ use vibeterm_render::{Hand, Marks, interface_measure, metrics_at};
 use vibeterm_theme::Theme;
 use vibeterm_ui::{
     CARD_RADIUS, ChromeLook, Landing, Mark, Measure, Message, Palette, PaneId, Panel, Question,
-    Rect, Room, Scrollbar, Search, Secret, Seen, Sketch, TabId, Tabs, Tiled, Tiles, Track, Wear,
-    Working, draw_what_is_pulled,
+    Rect, Rename, Room, Scrollbar, Search, Secret, Seen, Sketch, TabId, Tabs, Tiled, Tiles, Track,
+    Wear, Working, draw_what_is_pulled,
 };
 use vibeterm_vk::Wanted;
 use vibeterm_vt::{Colours, Event as Said, SearchOptions};
@@ -188,6 +188,7 @@ struct App {
     composing: String,
     typed_at: Option<Rect>,
     question: Option<Question<Asking>>,
+    rename: Option<Rename>,
     search: Option<Search>,
     searching: Option<Searching>,
     search_options: SearchOptions,
@@ -535,6 +536,7 @@ impl App {
             composing: String::new(),
             typed_at: None,
             question: None,
+            rename: None,
             search: None,
             searching: None,
             search_options: SearchOptions::default(),
@@ -1044,6 +1046,7 @@ impl App {
             fade,
             is_focused: self.is_focused
                 && self.question.is_none()
+                && self.rename.is_none()
                 && self.palette.is_none()
                 && !self.panel.is_some(),
             motions: self.dress.motions(),
@@ -1246,6 +1249,10 @@ impl App {
             palette.draw(&self.room_of_the_palette(), &mut sketch);
         }
 
+        if let Some(rename) = &self.rename {
+            rename.draw(&self.room_to_rename_in(rename.tab), &mut sketch);
+        }
+
         if let Some(question) = &self.question {
             question.draw(&self.room_to_ask_in(), &mut sketch);
         }
@@ -1273,6 +1280,12 @@ impl App {
         self.layout
             .room
             .hung_from(self.layout.chrome.as_ref(), about)
+    }
+
+    fn room_to_rename_in(&self, tab: TabId) -> Room {
+        self.layout
+            .room
+            .hung_from(self.layout.chrome.as_ref(), Some(tab))
     }
 
     fn tell_the_size(&mut self) {

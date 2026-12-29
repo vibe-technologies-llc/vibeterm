@@ -2,7 +2,7 @@ use std::{env, os::unix::net::UnixStream, path::PathBuf, sync::Arc};
 
 use vibeterm_core::GridSize;
 use vibeterm_pty::{Program, environment_of_the_host};
-use vibeterm_ui::{Closed, Name, Pane, PaneId, Question, Tab, TabId};
+use vibeterm_ui::{Closed, Name, Pane, PaneId, Question, Rename, Renamed, Tab, TabId};
 use vibeterm_vt::{CursorShape, Settings};
 
 use super::{App, Asking, Closing, NAME, Open};
@@ -277,7 +277,47 @@ impl App {
 
     fn make_way_for_a_question(&mut self) {
         self.leave_the_palette();
+        self.leave_the_naming();
         self.leave_the_search();
+    }
+
+    pub(super) fn open_naming(&mut self, tab: TabId) {
+        let Some(current) = self.tabs.tab(tab).map(|tab| tab.name().whole.clone()) else {
+            return;
+        };
+
+        self.leave_the_palette();
+        self.leave_the_search();
+        self.leave_the_settings();
+        self.labels = None;
+        self.rename = Some(Rename::of(tab, &current));
+        self.is_stale = true;
+        self.is_urgent = true;
+    }
+
+    pub(super) fn leave_the_naming(&mut self) {
+        if self.rename.take().is_some() {
+            self.is_stale = true;
+            self.is_urgent = true;
+        }
+    }
+
+    pub(super) fn take_renamed(&mut self, renamed: Renamed) {
+        match renamed {
+            Renamed::Kept(name) => {
+                if let Some(rename) = self.rename.take()
+                    && let Some(tab) = self.tabs.tab_mut(rename.tab)
+                {
+                    tab.rename(&name);
+                }
+
+                self.is_stale = true;
+                self.is_urgent = true;
+            }
+
+            Renamed::Left => self.leave_the_naming(),
+            Renamed::Nothing => {}
+        }
     }
 
     pub(super) fn leave_the_search(&mut self) {
@@ -309,6 +349,7 @@ impl App {
     pub(super) fn after_a_change_of_tab(&mut self) {
         self.leave_the_settings();
         self.leave_the_palette();
+        self.leave_the_naming();
         self.leave_the_search();
         self.composing.clear();
         self.labels = None;
@@ -443,6 +484,10 @@ impl App {
             .is_some_and(|question| question.means == Asking::Close(Closing::Tab(tab)))
         {
             self.question = None;
+        }
+
+        if self.rename.as_ref().is_some_and(|rename| rename.tab == tab) {
+            self.rename = None;
         }
 
         self.is_over |= self.open.is_empty();

@@ -68,6 +68,8 @@ impl App {
 
         let over = if let Some(question) = &self.question {
             Some(question.aloud())
+        } else if let Some(rename) = &self.rename {
+            Some(rename.aloud())
         } else if let Some(palette) = &self.palette {
             Some(palette.aloud())
         } else if let Some(search) = &self.search {

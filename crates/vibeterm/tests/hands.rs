@@ -101,6 +101,7 @@ pub struct Frame {
 #[derive(Default)]
 struct Seen {
     frames: BTreeMap<u32, Frame>,
+    titles: BTreeMap<u32, String>,
     active: Option<u32>,
 }
 
@@ -172,8 +173,13 @@ impl Dispatch<OrgKdePlasmaWindow, u32> for Seen {
                 }
             }
 
+            org_kde_plasma_window::Event::TitleChanged { title } => {
+                seen.titles.insert(*id, title);
+            }
+
             org_kde_plasma_window::Event::Unmapped => {
                 seen.frames.remove(id);
+                seen.titles.remove(id);
                 window.destroy();
             }
 
@@ -212,6 +218,11 @@ impl Hands {
     pub fn frames(&mut self) -> Vec<Frame> {
         self.settle();
         self.seen.frames.values().copied().collect()
+    }
+
+    pub fn titles(&mut self) -> Vec<String> {
+        self.settle();
+        self.seen.titles.values().cloned().collect()
     }
 
     pub fn has_an_active_window(&mut self) -> bool {

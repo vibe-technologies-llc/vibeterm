@@ -2,6 +2,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{Name, Side, Split};
 
+const LONGEST_NAME: usize = 256;
+
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct TabId(u64);
 
@@ -109,6 +111,7 @@ pub struct Tab {
     panes: Vec<Pane>,
     split: Split,
     focused: PaneId,
+    given: Option<Box<Name>>,
 }
 
 impl Tab {
@@ -119,6 +122,7 @@ impl Tab {
             split: Split::One(pane.id),
             focused: pane.id,
             panes: vec![pane],
+            given: None,
         }
     }
 
@@ -218,11 +222,24 @@ impl Tab {
     }
 
     pub fn title(&self) -> &str {
-        &self.the_pane_that_has_the_keys().title
+        self.given.as_ref().map_or_else(
+            || self.the_pane_that_has_the_keys().title.as_str(),
+            |name| name.whole.as_str(),
+        )
     }
 
     pub fn name(&self) -> &Name {
-        &self.the_pane_that_has_the_keys().name
+        self.given
+            .as_deref()
+            .unwrap_or_else(|| &self.the_pane_that_has_the_keys().name)
+    }
+
+    pub fn rename(&mut self, name: &str) {
+        self.given = clean_name(name);
+    }
+
+    pub fn given_name(&self) -> Option<&str> {
+        self.given.as_ref().map(|name| name.whole.as_str())
     }
 
     pub fn state(&self) -> State {
@@ -238,6 +255,36 @@ impl Tab {
             pane.mark = pane.mark.filter(|mark| *mark == Mark::Waits);
         }
     }
+}
+
+fn clean_name(text: &str) -> Option<Box<Name>> {
+    let cleaned: String = text
+        .chars()
+        .map(|letter| if letter == '\n' { ' ' } else { letter })
+        .filter(|letter| !letter.is_control())
+        .collect();
+    let trimmed = cleaned.trim();
+
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let mut name = trimmed.to_owned();
+
+    if name.len() > LONGEST_NAME {
+        let end = name.floor_char_boundary(LONGEST_NAME);
+
+        name.truncate(end);
+        name = name.trim_end().to_owned();
+    }
+
+    (!name.is_empty()).then(|| {
+        Box::new(Name {
+            what: name.clone(),
+            folder: None,
+            whole: name,
+        })
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -613,5 +660,74 @@ mod tests {
         tab.is_filled_by_one = true;
 
         assert!(!tab.is_shown(left) && tab.is_shown(right));
+    }
+
+    #[test]
+    fn a_given_name_survives_pane_focus_title_and_split_changes_and_empty_restores_titles() {
+        let (mut tab, [left, right]) = split();
+
+        tab.rename("deploy");
+
+        assert_eq!(tab.given_name(), Some("deploy"));
+        assert_eq!(tab.title(), "deploy");
+        assert_eq!(tab.name().whole, "deploy");
+        assert_eq!(tab.name().folder, None);
+
+        tab.pane_mut(right).unwrap().title = "changed".to_owned();
+        tab.pane_mut(right).unwrap().name = crate::Name::of("changed", "", "");
+        tab.focus(left);
+
+        assert_eq!(tab.title(), "deploy");
+        assert_eq!(tab.name().whole, "deploy");
+
+        tab.pane_mut(left).unwrap().working = Working::Waiting;
+
+        assert_eq!(tab.state(), State::Waiting);
+        assert_eq!(tab.title(), "deploy");
+
+        tab.rename("   ");
+
+        assert_eq!(tab.given_name(), None);
+        assert_eq!(tab.title(), "left");
+    }
+
+    #[test]
+    fn a_given_name_is_bounded_and_stripped_of_control_characters() {
+        let mut tab = tab("shell");
+
+        tab.rename("  api\x1b[31m\nserver\x07  ");
+
+        assert_eq!(tab.title(), "api[31m server");
+
+        let long = "é".repeat(300);
+
+        tab.rename(&long);
+
+        assert!(tab.title().len() <= 256);
+        assert!(!tab.title().is_empty());
+
+        tab.rename("\x00\x1b\n\t");
+
+        assert_eq!(tab.given_name(), None);
+        assert_eq!(tab.title(), "shell");
+    }
+
+    #[test]
+    fn a_pane_given_its_own_tab_has_no_name_and_joining_keeps_the_staying_tabs_name() {
+        let (mut tab, [left, right]) = split();
+
+        tab.rename("main");
+
+        let mut other = tab.take_out(right).unwrap();
+
+        assert_eq!(tab.title(), "main");
+        assert_eq!(other.given_name(), None);
+        assert_eq!(other.title(), "right");
+
+        other.rename("guest");
+        tab.join(other, left, Side::Right);
+
+        assert_eq!(tab.given_name(), Some("main"));
+        assert_eq!(tab.title(), "main");
     }
 }

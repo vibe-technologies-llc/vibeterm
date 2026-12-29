@@ -1,9 +1,12 @@
+use std::ops::Range;
+
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextField {
     pub text: String,
     cursor: usize,
+    anchor: Option<usize>,
 }
 
 impl TextField {
@@ -11,6 +14,7 @@ impl TextField {
         Self {
             text: text.to_owned(),
             cursor: text.len(),
+            anchor: None,
         }
     }
 
@@ -18,9 +22,37 @@ impl TextField {
         &self.text[..self.cursor]
     }
 
+    pub fn select_all(&mut self) {
+        self.cursor = self.text.len();
+        self.anchor = (!self.text.is_empty()).then_some(0);
+    }
+
+    pub fn selected(&self) -> Option<Range<usize>> {
+        let anchor = self.anchor?;
+
+        (anchor != self.cursor).then(|| anchor.min(self.cursor)..anchor.max(self.cursor))
+    }
+
+    fn delete_selected(&mut self) -> bool {
+        let Some(range) = self.selected() else {
+            self.anchor = None;
+            return false;
+        };
+
+        self.text.replace_range(range.clone(), "");
+        self.cursor = range.start;
+        self.anchor = None;
+        true
+    }
+
     pub fn insert(&mut self, text: &str) {
         let shown: String = text.chars().filter(|letter| !letter.is_control()).collect();
 
+        if shown.is_empty() {
+            return;
+        }
+
+        self.delete_selected();
         self.text.insert_str(self.cursor, &shown);
         self.cursor += shown.len();
     }
@@ -34,23 +66,50 @@ impl TextField {
         let by_word = held == Modifiers::CONTROL;
 
         match event.key {
-            Key::Backspace => {
-                let start = self.left_of_the_cursor(by_word);
+            Key::Letter('a') if held == Modifiers::CONTROL => self.select_all(),
 
-                self.text.replace_range(start..self.cursor, "");
-                self.cursor = start;
+            Key::Backspace => {
+                if !self.delete_selected() {
+                    let start = self.left_of_the_cursor(by_word);
+
+                    self.text.replace_range(start..self.cursor, "");
+                    self.cursor = start;
+                }
             }
 
             Key::Delete => {
-                let end = self.right_of_the_cursor(by_word);
+                if !self.delete_selected() {
+                    let end = self.right_of_the_cursor(by_word);
 
-                self.text.replace_range(self.cursor..end, "");
+                    self.text.replace_range(self.cursor..end, "");
+                }
             }
 
-            Key::Left => self.cursor = self.left_of_the_cursor(by_word),
-            Key::Right => self.cursor = self.right_of_the_cursor(by_word),
-            Key::Home => self.cursor = 0,
-            Key::End => self.cursor = self.text.len(),
+            Key::Left => {
+                self.cursor = match self.selected() {
+                    Some(range) if !by_word => range.start,
+                    _ => self.left_of_the_cursor(by_word),
+                };
+                self.anchor = None;
+            }
+
+            Key::Right => {
+                self.cursor = match self.selected() {
+                    Some(range) if !by_word => range.end,
+                    _ => self.right_of_the_cursor(by_word),
+                };
+                self.anchor = None;
+            }
+
+            Key::Home => {
+                self.cursor = 0;
+                self.anchor = None;
+            }
+
+            Key::End => {
+                self.cursor = self.text.len();
+                self.anchor = None;
+            }
 
             _ if (held & !Modifiers::SHIFT).is_empty() && !event.text.is_empty() => {
                 self.insert(&event.text);
@@ -154,5 +213,28 @@ mod tests {
 
         assert!(!field.typed(&event));
         assert_eq!(field.text, "");
+    }
+
+    #[test]
+    fn selecting_all_replaces_or_clears_the_whole_field() {
+        let mut field = TextField::with("initial");
+
+        field.select_all();
+
+        assert_eq!(field.selected(), Some(0..7));
+
+        field.insert("new");
+
+        assert_eq!(field.text, "new");
+        assert_eq!(field.selected(), None);
+
+        press(&mut field, Key::Letter('a'), Modifiers::CONTROL);
+
+        assert_eq!(field.selected(), Some(0..3));
+
+        press(&mut field, Key::Backspace, Modifiers::NONE);
+
+        assert_eq!(field.text, "");
+        assert_eq!(field.selected(), None);
     }
 }

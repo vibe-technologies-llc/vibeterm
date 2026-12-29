@@ -46,6 +46,7 @@ actions! {
     CopyByLetters "copy-by-letters" "Copy what is on screen by its letters" ["ctrl+shift+y"],
     Search "search" "Search the scrollback" ["ctrl+shift+f"],
     OpenTab "open-tab" "Open a tab" ["ctrl+shift+t"],
+    NameTab "name-tab" "Name the tab" [],
     CloseTab "close-tab" "Close the pane, and the tab with its last one" ["ctrl+shift+w"],
     UndoClose "undo-close" "Bring back what was closed" ["ctrl+shift+z"],
     NextTab "next-tab" "Go to the next tab" ["ctrl+tab", "ctrl+page-down"],

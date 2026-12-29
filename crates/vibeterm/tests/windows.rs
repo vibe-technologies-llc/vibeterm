@@ -230,6 +230,43 @@ fn keys_that_go_to_a_tab_leave_the_settings_for_it() {
 }
 
 #[test]
+fn a_tab_named_by_hand_keeps_its_name_over_title_changes() {
+    const FIRST_TAB: (i32, i32) = (40, 22);
+
+    let Some(mut hosted) = Hosted::with_a_shell() else {
+        return;
+    };
+
+    hosted.hands.say("echo up > $OUT/ready\n");
+    hosted.wait_for("ready", |text| text == "up\n");
+
+    let frame = hosted.wait_for_windows(1)[0];
+
+    hosted
+        .hands
+        .point_at(frame.x + FIRST_TAB.0, frame.y + FIRST_TAB.1);
+    hosted.hands.click();
+    hosted.hands.click();
+    hosted.hands.say("deploy\n");
+
+    soon(|| {
+        hosted
+            .hands
+            .titles()
+            .iter()
+            .any(|title| title == "deploy")
+            .then_some(())
+    });
+
+    hosted
+        .hands
+        .say("printf '\\033]2;ignored\\007'; echo done > $OUT/done\n");
+    hosted.wait_for("done", |text| text == "done\n");
+
+    assert!(hosted.hands.titles().iter().any(|title| title == "deploy"));
+}
+
+#[test]
 fn the_settings_stay_a_tab_when_another_is_gone_to() {
     let Some(mut hosted) = Hosted::with_a_shell() else {
         return;

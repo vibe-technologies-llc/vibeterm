@@ -19,8 +19,9 @@ paths:
   focuses whichever takes its place. Closing the last says `Closed::TheLast` and changes nothing: whether
   the window goes with it is the binary's to decide.
 - **A tab is a `Split` of panes**, and each `Pane` is one session, known by its `PaneId` to every thread. A tab is
-  named by the pane that has the keys and told of by the one that needs the person most
-  (`the_pane_that_presses_most`). One pane may fill the tab (`is_filled_by_one`) without the others ending.
+  named by its own name where one was given (`Rename`), else by the pane that has the keys, and told of by the one
+  that needs the person most (`the_pane_that_presses_most`). One pane may fill the tab (`is_filled_by_one`) without
+  the others ending.
 - **Panes are cards on a floor** (`in_cards`), only where there are several, or one of several that fills the tab. A card is
   the terminal's own ground with round corners, and the floor (`Wear::floor`) is a shade away from it, as is the
   focused tab, which joins it. The card with the keys has its edge in the accent. A window one can see through has no

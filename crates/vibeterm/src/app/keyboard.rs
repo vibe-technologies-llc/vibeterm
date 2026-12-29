@@ -32,6 +32,15 @@ impl App {
             return;
         }
 
+        if let Some(rename) = &mut self.rename {
+            let renamed = rename.typed(event);
+
+            self.is_stale = true;
+            self.swallow(event);
+            self.take_renamed(renamed);
+            return;
+        }
+
         if self.palette.is_some() {
             self.swallow(event);
 
@@ -221,7 +230,10 @@ impl App {
     }
 
     pub(super) fn is_typing_in_the_interface(&self) -> bool {
-        self.search.is_some() || self.palette.is_some() || self.panel.is_some()
+        self.search.is_some()
+            || self.palette.is_some()
+            || self.panel.is_some()
+            || self.rename.is_some()
     }
 
     pub(super) fn place_composing(&mut self) {
@@ -352,6 +364,12 @@ impl App {
     }
 
     fn take_text_in_the_interface(&mut self, text: &str) -> bool {
+        if let Some(rename) = &mut self.rename {
+            rename.field.insert(text);
+            self.is_stale = true;
+            return true;
+        }
+
         if let Some(palette) = &mut self.palette {
             palette.insert(text);
             self.is_stale = true;
@@ -548,6 +566,7 @@ impl App {
             Action::ClearScrollback => self.clear_the_scrollback(),
             Action::Search => self.open_search(),
             Action::OpenTab => self.open_tab(),
+            Action::NameTab => self.open_naming(self.tabs.focused().id),
             Action::CloseTab => self.ask_to_close_the_pane(self.focused_pane()),
             Action::UndoClose => self.bring_back(),
             Action::SplitRight => self.split(Side::Right),
@@ -615,6 +634,7 @@ impl App {
         };
 
         self.leave_the_palette();
+        self.leave_the_naming();
         self.leave_the_settings();
 
         if let Some(text) = selected {

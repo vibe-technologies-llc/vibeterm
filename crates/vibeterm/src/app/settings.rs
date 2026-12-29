@@ -41,6 +41,7 @@ impl App {
             return;
         }
 
+        self.leave_the_naming();
         self.leave_the_search();
         self.panel = Some(self.panel_aside.take().unwrap_or_default());
         self.lay_out();

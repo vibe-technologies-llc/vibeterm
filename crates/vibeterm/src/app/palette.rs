@@ -22,6 +22,7 @@ impl App {
             return;
         }
 
+        self.leave_the_naming();
         self.leave_the_search();
         self.leave_the_settings();
         self.palette = Some(Palette::of(self.choices()));
@@ -49,13 +50,14 @@ impl App {
         };
         let here = self.focused_pane();
 
-        let go_to = |pane: &Pane| {
-            named(
-                Icon::Terminal,
-                &pane.name.whole,
-                "tab",
-                Choice::GoTo(pane.id),
-            )
+        let go_to = |(tab, pane): (&Tab, &Pane)| {
+            let text = match (tab.given_name(), tab.is_split()) {
+                (Some(given), false) => given.to_owned(),
+                (Some(given), true) => format!("{given} · {}", pane.name.whole),
+                (None, _) => pane.name.whole.clone(),
+            };
+
+            named(Icon::Terminal, &text, "tab", Choice::GoTo(pane.id))
         };
         let act = |action: &Action| Entry {
             chords: self
@@ -84,8 +86,8 @@ impl App {
         self.tabs
             .open()
             .iter()
-            .flat_map(Tab::panes)
-            .filter(|pane| pane.id != here)
+            .flat_map(|tab| tab.panes().iter().map(move |pane| (tab, pane)))
+            .filter(|(_, pane)| pane.id != here)
             .map(go_to)
             .chain(
                 Action::ALL

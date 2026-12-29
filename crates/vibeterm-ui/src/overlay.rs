@@ -2,6 +2,7 @@ mod labels;
 mod message;
 mod palette;
 mod question;
+mod rename;
 mod search;
 mod secret;
 
@@ -12,10 +13,11 @@ pub use self::{
     message::Message,
     palette::{Entry, Palette, Picked},
     question::{Answer, Question},
+    rename::{Rename, Renamed},
     search::{Search, Searched},
     secret::Secret,
 };
-use crate::{Chrome, Glider, Ink, Measure, Part, Rect, Sketch, TabId, TextField};
+use crate::{Chrome, Glider, Ink, Measure, Part, Rect, Sketch, TabId, TextField, mixed};
 
 const PALETTE_TOP: f32 = 56.0;
 
@@ -102,6 +104,24 @@ pub fn draw_field(
     let scrolled = (before + caret - rect.width).max(0.0);
 
     let outer = on.clip_within(rect);
+
+    if is_focused
+        && composing.is_empty()
+        && let Some(selected) = field.selected()
+    {
+        let above = on.of(3.0);
+        let top = y + letters.baseline - letters.capital - above;
+        let tall = letters.capital + 2.0 * above;
+        let start =
+            (rect.x + on.measure.width_of(&field.text[..selected.start]) - scrolled).round();
+        let end = (rect.x + on.measure.width_of(&field.text[..selected.end]) - scrolled).round();
+
+        on.fill(
+            Rect::new(start, top, (end - start).max(0.0), tall),
+            mixed(behind, wear.accent, 0.35),
+            on.of(3.0),
+        );
+    }
 
     on.write(rect.x - scrolled, y, &text, Ink::of(wear.text, behind));
 
