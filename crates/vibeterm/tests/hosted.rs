@@ -60,6 +60,28 @@ impl Hosted {
         Some(hosted)
     }
 
+    pub fn with_restore(restore: bool) -> Option<Self> {
+        let mut hosted = Self::empty()?;
+        let settings = SETTINGS.replace("lines = 16", &format!("lines = 16\nrestore = {restore}"));
+
+        fs::write(hosted.path("vibeterm/config.toml"), settings).unwrap();
+        hosted.open(&[]);
+        Some(hosted)
+    }
+
+    pub fn restart(&mut self, arguments: &[&str]) {
+        self.open(arguments);
+    }
+
+    pub fn state_files(&self) -> Vec<PathBuf> {
+        fs::read_dir(self.path("state/vibeterm"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect()
+    }
+
     pub fn with_the_shell(shell: &str) -> Option<Self> {
         let mut hosted = Self::empty()?;
         let settings = SETTINGS.replace("/bin/sh", shell);
@@ -257,13 +279,13 @@ fn within(folder: &Path, mut command: Command) -> Command {
         "XDG_CONFIG_HOME",
         "XDG_DATA_HOME",
         "XDG_RUNTIME_DIR",
-        "XDG_STATE_HOME",
     ] {
         command.env(kept_in, folder);
     }
 
     command
         .current_dir(folder)
+        .env("XDG_STATE_HOME", folder.join("state"))
         .env("HISTFILE", "/dev/null")
         .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
         .stdin(Stdio::null())

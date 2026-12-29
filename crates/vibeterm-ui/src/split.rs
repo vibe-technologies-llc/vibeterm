@@ -28,6 +28,16 @@ pub enum Split {
     },
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum SplitShape<T> {
+    One(T),
+    Two {
+        is_across: bool,
+        share: f32,
+        both: Box<[SplitShape<T>; 2]>,
+    },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Divider {
     pub place: usize,
@@ -111,6 +121,52 @@ impl Split {
         match self {
             Self::One(pane) => *pane,
             Self::Two { both, .. } => both[0].first(),
+        }
+    }
+
+    pub fn shape<T>(&self, pane: &mut impl FnMut(PaneId) -> T) -> SplitShape<T> {
+        match self {
+            Self::One(id) => SplitShape::One(pane(*id)),
+            Self::Two {
+                is_across,
+                share,
+                both,
+            } => SplitShape::Two {
+                is_across: *is_across,
+                share: *share,
+                both: Box::new([both[0].shape(pane), both[1].shape(pane)]),
+            },
+        }
+    }
+
+    pub fn from_shape<T>(
+        shape: SplitShape<T>,
+        pane: &mut impl FnMut(T) -> Option<PaneId>,
+    ) -> Option<Self> {
+        match shape {
+            SplitShape::One(leaf) => pane(leaf).map(Self::One),
+
+            SplitShape::Two {
+                is_across,
+                share,
+                both,
+            } => {
+                let [first, second] = *both;
+                let share = clean_share(share);
+
+                match (
+                    Self::from_shape(first, pane),
+                    Self::from_shape(second, pane),
+                ) {
+                    (Some(first), Some(second)) => Some(Self::Two {
+                        is_across,
+                        share,
+                        both: Box::new([first, second]),
+                    }),
+
+                    (left, right) => left.or(right),
+                }
+            }
         }
     }
 
@@ -369,9 +425,17 @@ impl Parted {
     }
 }
 
+fn clean_share(share: f32) -> f32 {
+    if share.is_finite() {
+        share.clamp(LEAST_SHARE, 1.0 - LEAST_SHARE)
+    } else {
+        0.5
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Side, Split};
+    use super::{Side, Split, SplitShape};
     use crate::{Measure, PaneId, Rect};
 
     const WHOLE: Rect = Rect::new(0.0, 40.0, 1001.0, 601.0);
@@ -498,6 +562,42 @@ mod tests {
         assert_eq!(
             Side::Right.half_of(WHOLE),
             Rect::new(500.0, 40.0, 501.0, 601.0)
+        );
+    }
+
+    #[test]
+    fn a_split_comes_back_from_its_shape_and_drops_missing_panes() {
+        let (mut split, [left, above, below]) = three();
+
+        split.set_share(0, 0.3);
+        split.set_share(1, 0.7);
+
+        let shape = split.shape(&mut |id| id);
+        let back = Split::from_shape(shape.clone(), &mut Some).unwrap();
+
+        assert_eq!(back, split);
+
+        let pruned = Split::from_shape(shape, &mut |id| (id != above).then_some(id)).unwrap();
+
+        assert_eq!(pruned.panes(), [left, below]);
+
+        let clamped = Split::from_shape(
+            SplitShape::Two {
+                is_across: true,
+                share: f32::NAN,
+                both: Box::new([SplitShape::One(left), SplitShape::One(below)]),
+            },
+            &mut Some,
+        )
+        .unwrap();
+
+        assert_eq!(
+            clamped,
+            Split::Two {
+                is_across: true,
+                share: 0.5,
+                both: Box::new([Split::One(left), Split::One(below)]),
+            }
         );
     }
 }

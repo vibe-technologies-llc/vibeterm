@@ -19,6 +19,7 @@ mod motion;
 mod news;
 mod opening;
 mod places;
+mod record;
 mod remote;
 mod scrollback;
 mod searching;
@@ -48,6 +49,7 @@ use crate::{
     house::{House, Opening},
     joining::Launch,
     places::Places,
+    record::Recorder,
 };
 
 fn main() -> ExitCode {
@@ -127,6 +129,8 @@ fn done(arguments: Arguments) -> Result<()> {
         Task::Latency => live(
             places,
             None,
+            false,
+            false,
             Opening {
                 is_measuring: true,
                 ..Opening::default()
@@ -136,6 +140,12 @@ fn done(arguments: Arguments) -> Result<()> {
 }
 
 fn open(arguments: Arguments, places: Places) -> Result<()> {
+    let is_plain = arguments.execute.is_empty()
+        && arguments.working_directory.is_none()
+        && arguments.app_id.is_none()
+        && arguments.title.is_none()
+        && arguments.size.is_none()
+        && !arguments.alone;
     let launch = Launch::here(
         arguments.working_directory,
         arguments.execute,
@@ -152,10 +162,22 @@ fn open(arguments: Arguments, places: Places) -> Result<()> {
         return Ok(());
     }
 
-    live(places, door.filter(|_| is_a_host), launch.opening())
+    live(
+        places,
+        door.filter(|_| is_a_host),
+        !arguments.alone && is_a_host,
+        is_plain,
+        launch.opening(),
+    )
 }
 
-fn live(places: Places, door: Option<PathBuf>, first: Opening) -> Result<()> {
+fn live(
+    places: Places,
+    door: Option<PathBuf>,
+    keeps_record: bool,
+    may_restore: bool,
+    first: Opening,
+) -> Result<()> {
     const NEEDED_BEFORE_THE_DRIVER_IS_LOADED: usize = 7;
 
     crew::gather(NEEDED_BEFORE_THE_DRIVER_IS_LOADED);
@@ -169,14 +191,66 @@ fn live(places: Places, door: Option<PathBuf>, first: Opening) -> Result<()> {
             .map_or_else(Fonts::installed, Fonts::installed_or_remembered),
     );
 
-    let house = House::built(wire, fonts, places);
+    let mut restored_windows = Vec::new();
+
+    let recorder = if keeps_record && let Some(record_path) = record::path(&places) {
+        let restore_on = Settings::read(&places.config)
+            .ok()
+            .is_some_and(|settings| settings.config.window.restore);
+
+        if may_restore && restore_on {
+            match record::read(&record_path) {
+                Ok(Some(record)) => restored_windows = record.windows,
+                Ok(None) => {}
+
+                Err(error) => {
+                    tracing::warn!(
+                        error = &error as &dyn std::error::Error,
+                        "saved windows were passed over"
+                    );
+                }
+            }
+        }
+
+        Some(Recorder::start(record_path, restore_on))
+    } else {
+        None
+    };
+
+    let house = House::built(wire, fonts, places, recorder);
 
     scrollback::remove_what_an_earlier_process_left();
 
-    house.open(Opening {
-        making: Some(making),
-        ..first
-    });
+    if restored_windows.is_empty() {
+        house.open(Opening {
+            making: Some(making),
+            ..first
+        });
+    } else {
+        let mut windows = restored_windows.into_iter();
+        let environment = first.environment;
+        let token = first.token;
+
+        if let Some(window) = windows.next() {
+            house.open(Opening {
+                cells: Some(window.cells()),
+                environment: environment.clone(),
+                token,
+                making: Some(making),
+                restored: Some(window),
+                ..Opening::default()
+            });
+        }
+
+        for window in windows {
+            house.open(Opening {
+                cells: Some(window.cells()),
+                environment: environment.clone(),
+                restored: Some(window),
+                ..Opening::default()
+            });
+        }
+    }
 
     let door = door.and_then(|door| joining::answer_at(door, Arc::clone(&house)));
 

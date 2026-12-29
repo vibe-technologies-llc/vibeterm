@@ -134,6 +134,7 @@ impl App {
         if let Some(chrome) = &self.layout.chrome {
             self.tabs.move_to(tab, chrome.place_for(tab, x));
             self.is_stale = true;
+            self.record_dirty = true;
         }
     }
 
@@ -266,6 +267,10 @@ impl App {
     }
 
     pub(super) fn take_out(&mut self, tab: TabId) -> Option<Moved> {
+        if self.tabs.open().len() == 1 {
+            self.record_window();
+        }
+
         let is_seen = self.tabs.focused().id == tab;
         let taken = self.tabs.tab(tab)?.clone();
         let panes: Vec<PaneId> = taken.panes().iter().map(|pane| pane.id).collect();
@@ -322,6 +327,7 @@ impl App {
 
         self.forget_the_question_about(pane);
         self.is_stale = true;
+        self.record_dirty = true;
 
         if is_seen && had_the_keys {
             self.after_a_change_of_tab();

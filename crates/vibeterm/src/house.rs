@@ -24,12 +24,20 @@ use crate::{
     loaded::in_a_line,
     news::{Herald, News},
     places::Places,
+    record::{Recorder, SavedWindow},
     stage::Stage,
     watching,
 };
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct WindowId(u64);
+
+#[cfg(test)]
+impl WindowId {
+    pub fn from_raw(id: u64) -> Self {
+        Self(id)
+    }
+}
 
 pub type Environment = Arc<[(OsString, OsString)]>;
 
@@ -48,6 +56,7 @@ pub struct Opening {
     pub waited_for_by: Option<UnixStream>,
     pub is_measuring: bool,
     pub making: Option<Making>,
+    pub restored: Option<SavedWindow>,
 }
 
 #[derive(Clone)]
@@ -86,13 +95,19 @@ pub struct House {
     pub fonts: Arc<Fonts>,
     pub places: Places,
     pub desktop: Desktop,
+    recorder: Option<Recorder>,
     kept: Mutex<Kept>,
     emptied: Condvar,
     has_learned: Once,
 }
 
 impl House {
-    pub fn built(wire: Wire, fonts: Arc<Fonts>, places: Places) -> Arc<Self> {
+    pub fn built(
+        wire: Wire,
+        fonts: Arc<Fonts>,
+        places: Places,
+        recorder: Option<Recorder>,
+    ) -> Arc<Self> {
         let house = Arc::new_cyclic(|house: &Weak<Self>| {
             let house = Weak::clone(house);
 
@@ -105,6 +120,7 @@ impl House {
                 wire,
                 fonts,
                 places,
+                recorder,
                 kept: Mutex::default(),
                 emptied: Condvar::new(),
                 has_learned: Once::new(),
@@ -113,9 +129,35 @@ impl House {
         let told = Arc::clone(&house);
 
         watching::tell_of_changes(house.places.clone(), move |loaded| {
+            if let Some(config) = &loaded.config {
+                told.set_restore(config.window.restore);
+            }
+
             told.tell_everyone(|| News::Saved(Box::new(loaded.clone())));
         });
         house
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.recorder.is_some()
+    }
+
+    pub fn set_restore(&self, enabled: bool) {
+        if let Some(recorder) = &self.recorder {
+            recorder.set_enabled(enabled);
+        }
+    }
+
+    pub fn record_window(&self, id: WindowId, window: SavedWindow) {
+        if let Some(recorder) = &self.recorder {
+            recorder.update(id, window);
+        }
+    }
+
+    pub fn close_recorded(&self, id: WindowId, final_window: Option<SavedWindow>) {
+        if let Some(recorder) = &self.recorder {
+            recorder.close(id, final_window);
+        }
     }
 
     pub fn open(self: &Arc<Self>, opening: Opening) -> Option<WindowId> {
@@ -183,7 +225,15 @@ impl House {
             self.emptied.wait(&mut kept);
         }
 
-        kept.failure.take().map_or(Ok(()), Err)
+        let failure = kept.failure.take();
+
+        drop(kept);
+
+        if let Some(recorder) = &self.recorder {
+            recorder.finish();
+        }
+
+        failure.map_or(Ok(()), Err)
     }
 
     pub fn is_the_last(&self, id: WindowId) -> bool {

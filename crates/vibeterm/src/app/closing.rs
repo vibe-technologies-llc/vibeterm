@@ -121,6 +121,7 @@ impl App {
         }
 
         self.is_stale = true;
+        self.record_dirty = true;
     }
 
     pub(super) fn is_shut(&self, pane: PaneId) -> bool {

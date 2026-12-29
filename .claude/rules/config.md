@@ -41,3 +41,12 @@ paths:
 - **The manual of the settings** is `packaging/vibeterm-config.5`, and tests hold it to name every key,
   action and the current version, and hold the chords in the manual and README examples to be free or
   their own action's.
+- **Saved windows** (`Record`, under `$XDG_STATE_HOME/vibeterm/`, folder `0700`, file `0600`, written
+  beside and renamed whole) are kept only while `restore` under `[window]` is on, per display and
+  settings file without the build. Kept: each window's size in cells and maximized or full-screen state,
+  its tabs in order with any name given by hand and which is focused, each tab's splits with shares,
+  focused pane and whether one fills the tab, and each pane's local folder (`Shell::folder_here`). Never
+  kept: what was on screen, commands, environments, program titles or ssh connections. A closed window
+  stays ten seconds (`KEPT_FOR`); the last window closed leaves the record as it was, and turning the
+  setting off removes the file. Only a plain launch that starts the host process reads it; `--alone`
+  neither reads nor writes it.

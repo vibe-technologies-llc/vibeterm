@@ -1,6 +1,6 @@
 use vibeterm_core::{CellSize, GridSize, PixelSize};
 use vibeterm_ui::{
-    Chrome, ChromeLook, Measure, PaneBar, PaneId, Parted, Rect, Room, Tabs, in_cards, one_card,
+    Chrome, ChromeLook, Measure, PaneBar, PaneId, Parted, Rect, Room, Tab, Tabs, in_cards, one_card,
 };
 use vibeterm_wayland::{Can, Margins, SCALE_ONE, Sides, States};
 
@@ -314,6 +314,81 @@ impl Layout {
             (down / measure.scale).ceil() as u32,
         )
     }
+
+    pub fn cells_for(
+        floating: (u32, u32),
+        extent: &Extent,
+        cell: CellSize,
+        arranged: &Arranged,
+        measure: &Measure,
+    ) -> GridSize {
+        let width = extent.pixels(floating.0) as f32;
+        let height = extent.pixels(floating.1) as f32;
+        let padding = measure.of(f32::from(arranged.padding));
+
+        let across = width - arranged.margin(measure) - padding;
+        let down = height - Chrome::height(measure) - 2.0 * padding;
+
+        GridSize::fitting(
+            PixelSize {
+                width: across.max(0.0) as u32,
+                height: down.max(0.0) as u32,
+            },
+            cell,
+        )
+    }
+
+    pub fn grids_of(
+        &self,
+        tab: &Tab,
+        measure: &Measure,
+        arranged: &Arranged,
+    ) -> Vec<(PaneId, GridSize)> {
+        let padding = measure.of(f32::from(arranged.padding));
+        let margin = arranged.margin(measure);
+
+        if !tab.is_split() {
+            let grid = GridSize::fitting(
+                PixelSize {
+                    width: (self.body.width - margin - padding).max(0.0) as u32,
+                    height: (self.body.height - 2.0 * padding).max(0.0) as u32,
+                },
+                self.cell,
+            );
+
+            return vec![(tab.focused(), grid)];
+        }
+
+        let parted = in_cards(tab.split(), self.body, measure);
+        let filled = tab
+            .is_filled_by_one
+            .then(|| (tab.focused(), one_card(self.body, measure)));
+        let top = padding.min(measure.of(UNDER_A_NAME));
+        let edge = measure.of(EDGE);
+
+        parted
+            .panes
+            .into_iter()
+            .map(|(pane, rect)| {
+                let rect = filled
+                    .filter(|(focused, _)| *focused == pane)
+                    .map_or(rect, |(_, filled)| filled);
+                let above = PaneBar::over(pane, rect, measure).rect.height;
+                let width = (rect.width - 2.0 * edge).max(1.0);
+
+                let height = (rect.height - above - edge).max(1.0);
+                let grid = GridSize::fitting(
+                    PixelSize {
+                        width: (width - margin - padding).max(0.0) as u32,
+                        height: (height - top - padding).max(0.0) as u32,
+                    },
+                    self.cell,
+                );
+
+                (pane, grid)
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -378,6 +453,11 @@ mod tests {
             );
 
             assert_eq!(layout.places[0].grid, wide, "at {scale}");
+            assert_eq!(
+                Layout::cells_for((width, height), &extent, CELL, &arranged, &measure),
+                wide,
+                "cells_for at {scale}"
+            );
         }
     }
 

@@ -128,12 +128,14 @@ impl App {
             .nudge(pane, side, A_NUDGE)
         {
             self.is_stale = true;
+            self.record_dirty = true;
         }
     }
 
     pub(super) fn even_the_panes_out(&mut self) {
         self.tabs.focused_mut().split_mut().even_out();
         self.is_stale = true;
+        self.record_dirty = true;
     }
 
     pub(super) fn fill_the_tab(&mut self) {
@@ -318,6 +320,7 @@ impl App {
 
         self.is_stale = true;
         self.is_urgent = true;
+        self.record_dirty = true;
     }
 
     pub(super) fn land(&mut self, moved: Tab, landing: Landing) -> Result<(), Tab> {

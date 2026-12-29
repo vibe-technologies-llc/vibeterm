@@ -330,6 +330,146 @@ fn a_tab_named_by_hand_keeps_its_name_over_title_changes() {
 }
 
 #[test]
+fn windows_tabs_splits_folders_and_names_come_back_when_restore_is_on() {
+    const FIRST_TAB: (i32, i32) = (40, 22);
+
+    let Some(mut hosted) = Hosted::with_restore(true) else {
+        return;
+    };
+
+    let dir_a = hosted.path("dir-a");
+    let dir_b = hosted.path("dir-b");
+    let dir_c = hosted.path("dir-c");
+
+    std::fs::create_dir(&dir_a).unwrap();
+    std::fs::create_dir(&dir_b).unwrap();
+    std::fs::create_dir(&dir_c).unwrap();
+
+    hosted.hands.say("cd $OUT/dir-a && echo up > $OUT/t1\n");
+    hosted.wait_for("t1", |text| text == "up\n");
+
+    let frame = hosted.wait_for_windows(1)[0];
+
+    hosted
+        .hands
+        .point_at(frame.x + FIRST_TAB.0, frame.y + FIRST_TAB.1);
+    hosted.hands.click();
+    hosted.hands.click();
+    hosted.hands.say("deploy\n");
+
+    soon(|| {
+        hosted
+            .hands
+            .titles()
+            .iter()
+            .any(|title| title == "deploy")
+            .then_some(())
+    });
+
+    hosted.hands.strike("ctrl+shift+t");
+    hosted.hands.say("cd $OUT/dir-b && echo up > $OUT/t2a\n");
+    hosted.wait_for("t2a", |text| text == "up\n");
+
+    hosted.hands.strike("ctrl+shift+d");
+    hosted.hands.say("cd $OUT/dir-c && echo up > $OUT/t2b\n");
+    hosted.wait_for("t2b", |text| text == "up\n");
+
+    let frame = hosted.wait_for_windows(1)[0];
+
+    hosted
+        .hands
+        .point_at(frame.x + frame.width - 18, frame.y + 22);
+    hosted.hands.click();
+
+    assert!(hosted.wait_for_the_end());
+    assert_eq!(hosted.state_files().len(), 1);
+
+    hosted.restart(&[]);
+
+    hosted.hands.say("pwd > $OUT/restored-t2b\n");
+    hosted.wait_for("restored-t2b", |text| {
+        text == format!("{}\n", dir_c.display())
+    });
+
+    hosted.hands.strike("ctrl+alt+left");
+    hosted.hands.say("pwd > $OUT/restored-t2a\n");
+    hosted.wait_for("restored-t2a", |text| {
+        text == format!("{}\n", dir_b.display())
+    });
+
+    hosted.hands.strike("alt+1");
+
+    soon(|| {
+        hosted
+            .hands
+            .titles()
+            .iter()
+            .any(|title| title == "deploy")
+            .then_some(())
+    });
+
+    hosted.hands.say("pwd > $OUT/restored-t1\n");
+    hosted.wait_for("restored-t1", |text| {
+        text == format!("{}\n", dir_a.display())
+    });
+}
+
+#[test]
+fn nothing_is_written_when_restore_is_off_and_execute_or_folder_restores_nothing() {
+    let Some(mut off) = Hosted::with_restore(false) else {
+        return;
+    };
+
+    off.hands.say("echo up > $OUT/off\n");
+    off.wait_for("off", |text| text == "up\n");
+    off.hands.say("exit\n");
+
+    assert!(off.wait_for_the_end());
+    assert!(off.state_files().is_empty());
+
+    drop(off);
+
+    let Some(mut hosted) = Hosted::with_restore(true) else {
+        return;
+    };
+
+    let other = hosted.path("other-dir");
+
+    std::fs::create_dir(&other).unwrap();
+
+    hosted.hands.say("echo up > $OUT/first\n");
+    hosted.wait_for("first", |text| text == "up\n");
+    hosted.hands.strike("ctrl+shift+t");
+    hosted.hands.say("echo up > $OUT/second\n");
+    hosted.wait_for("second", |text| text == "up\n");
+
+    let frame = hosted.wait_for_windows(1)[0];
+
+    hosted
+        .hands
+        .point_at(frame.x + frame.width - 18, frame.y + 22);
+    hosted.hands.click();
+
+    assert!(hosted.wait_for_the_end());
+    assert_eq!(hosted.state_files().len(), 1);
+
+    let ran = hosted.launched_beside(&["-e", "/bin/sh", "-c", "echo ran > $OUT/ran"]);
+
+    assert!(ran.status.success());
+
+    hosted.wait_for("ran", |text| text == "ran\n");
+
+    let other_arg = other.to_string_lossy().into_owned();
+
+    hosted.restart(&["--working-directory", &other_arg]);
+    hosted.hands.say("pwd > $OUT/folder\n");
+    hosted.wait_for("folder", |text| text == format!("{}\n", other.display()));
+    hosted.hands.say("exit\n");
+
+    assert!(hosted.wait_for_the_end());
+}
+
+#[test]
 fn opening_the_scrollback_runs_the_editor_and_removes_the_file_when_it_ends() {
     use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 

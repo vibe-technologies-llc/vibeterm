@@ -27,6 +27,7 @@ impl App {
         };
 
         self.keep(pane, shell, waited_for_by);
+        self.record_dirty = true;
         Ok(())
     }
 
@@ -280,6 +281,7 @@ impl App {
 
         self.tabs.move_to(tab, to);
         self.is_stale = true;
+        self.record_dirty = true;
     }
 
     fn make_way_for_a_question(&mut self) {
@@ -320,6 +322,7 @@ impl App {
 
                 self.is_stale = true;
                 self.is_urgent = true;
+                self.record_dirty = true;
             }
 
             Renamed::Left => self.leave_the_naming(),
@@ -364,6 +367,7 @@ impl App {
         self.resized_at = None;
         self.is_stale = true;
         self.is_urgent = true;
+        self.record_dirty = true;
         self.tell_the_focus();
     }
 
@@ -516,6 +520,7 @@ impl App {
 
             Closed::OneOfSeveral => {
                 self.is_stale = true;
+                self.record_dirty = true;
 
                 if was_focused {
                     self.after_a_change_of_tab();

@@ -1558,6 +1558,7 @@ dependencies = [
  "futures-core",
  "parking_lot",
  "rustix",
+ "serde",
  "thiserror",
  "toml",
  "tracing",

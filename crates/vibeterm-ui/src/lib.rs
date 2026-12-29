@@ -33,7 +33,7 @@ pub use crate::{
     scrollbar::{Position, Scrollbar},
     shape::{Along, Coming, Entrance, Gaps, Glider, Icon, Lettered, Moving, Shape, Tint, Word},
     sketch::{Ink, Sketch},
-    split::{Divider, Landing, Parted, Side, Split},
+    split::{Divider, Landing, Parted, Side, Split, SplitShape},
     tabs::{Closed, Hearing, Mark, Pane, PaneId, State, Tab, TabId, Tabs, Working, who_hears},
     wear::{Wear, contrast, mixed},
 };

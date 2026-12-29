@@ -668,6 +668,16 @@ fn window(config: &Config) -> Vec<Field> {
         ),
         field(
             section,
+            "window.restore",
+            "Restore windows",
+            "Bring back windows, tabs, splits and folders at the next start",
+            (
+                Control::switch(config.window.restore),
+                Control::switch(made.window.restore),
+            ),
+        ),
+        field(
+            section,
             "window.gpu",
             "GPU",
             "Part of its name; the next window uses it",

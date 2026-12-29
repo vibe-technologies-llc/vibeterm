@@ -492,6 +492,7 @@ impl App {
         if let Some(share) = share {
             self.tabs.focused_mut().split_mut().set_share(place, share);
             self.is_stale = true;
+            self.record_dirty = true;
         }
     }
 

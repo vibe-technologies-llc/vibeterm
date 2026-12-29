@@ -62,6 +62,7 @@ pub struct Shell {
     started: Instant,
     home: Mutex<Address>,
     asked: Mutex<Option<Asked>>,
+    folder_seen: Mutex<Option<PathBuf>>,
     front: Mutex<Front>,
     deletes_words_as: Option<Program>,
     has_ended: AtomicBool,
@@ -106,6 +107,7 @@ impl Shell {
             started: Instant::now(),
             home: Mutex::new(home),
             asked: Mutex::default(),
+            folder_seen: Mutex::default(),
             front: Mutex::default(),
             deletes_words_as: Some(program)
                 .filter(|program| program.knows_how_to_delete_words())
@@ -329,6 +331,7 @@ impl Shell {
 
                     if length < LONGEST_PROMPT || self.asked.lock().is_some() {
                         self.look_for_a_prompt();
+                        self.look_for_a_folder();
                     }
 
                     self.look_if_input_is_hidden();
@@ -447,6 +450,24 @@ impl Shell {
 
         if self.hides_input.swap(hides, Ordering::AcqRel) != hides {
             self.home.lock().herald.tell(News::HidesInput(self.pane));
+        }
+    }
+
+    fn look_for_a_folder(&self) {
+        let now = self
+            .terminal
+            .lock()
+            .folder()
+            .map(|folder| folder.path.clone());
+        let mut seen = self.folder_seen.lock();
+
+        if *seen != now {
+            *seen = now;
+            drop(seen);
+            self.home
+                .lock()
+                .herald
+                .tell(News::FolderChanged { pane: self.pane });
         }
     }
 

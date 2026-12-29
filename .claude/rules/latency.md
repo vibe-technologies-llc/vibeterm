@@ -58,6 +58,9 @@ A pseudo-terminal alone carries some 590 MB a second, so plain text cannot come 
 - *A thread for the action* (`copy_to_file`) copies the scrollback or the last command's output in pieces (`Copying`) with
   `unlock_fair` and writes a private `0600` file under `XDG_RUNTIME_DIR` outside the lock, removing it when the editor's
   pane or window ends.
+- *A writer for the process* (`Recorder`) writes the saved windows (`Record`) to a private `0600` file under
+  `XDG_STATE_HOME` on a thread of its own, gathered for a second after a change and at the end, so a slow disk never
+  holds up a key.
 - What the others tell the window thread is `News`, sent through a `Herald`, which wakes it.
 - **Every window is in one process** (`House`), so that a tab can go from one to another, and has its own window
   and render threads: a busy or stuck window never slows a key in another. The settings are watched and the

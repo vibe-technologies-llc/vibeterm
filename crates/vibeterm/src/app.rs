@@ -9,6 +9,7 @@ mod palette;
 mod panes;
 mod pointer;
 mod reaching;
+mod restoring;
 mod settings;
 mod speaking;
 mod tabs;
@@ -64,6 +65,7 @@ use crate::{
     loaded::{Loaded, in_a_line},
     motion::Motions,
     news::{Asked, Herald, News, Pressed},
+    record::SavedWindow,
     remote::Connection,
     scrollback::TempFile,
     searching::Searcher,
@@ -163,7 +165,9 @@ struct App {
     first_folder: Option<PathBuf>,
     environment: Option<Environment>,
     waited_for_by: Option<UnixStream>,
+    restored: Option<SavedWindow>,
     has_started: bool,
+    record_dirty: bool,
 
     extent: Extent,
     floating: (u32, u32),
@@ -307,6 +311,12 @@ pub fn run(house: &Arc<House>, id: WindowId, mut opening: Opening) -> Result<()>
     let ended = app.go_on();
 
     app.send_the_guest_away();
+
+    let final_window = (app.has_started && app.dress.config.window.restore && !app.open.is_empty())
+        .then(|| app.snapshot())
+        .flatten();
+
+    house.close_recorded(id, final_window);
     house.move_out(id);
     app.leave_what_came_late();
     app.stage.end();
@@ -436,8 +446,17 @@ impl App {
             moved,
             size,
             waited_for_by,
+            restored,
             ..
         } = opening;
+
+        if let Some(saved) = &restored {
+            if saved.full_screen {
+                window.fill_the_screen(true);
+            } else if saved.maximized {
+                window.maximize(true);
+            }
+        }
 
         if let Some(moved) = &moved {
             dress.zoom = moved.zoom;
@@ -517,7 +536,9 @@ impl App {
             first_folder: folder,
             environment,
             waited_for_by,
+            restored,
             has_started,
+            record_dirty: has_started,
             carrying: None,
             guest: None,
             guest_at: None,
@@ -593,7 +614,17 @@ impl App {
             if self.serial.is_some() && !self.has_started {
                 self.has_started = true;
                 self.lay_out();
-                self.start_the_first()?;
+
+                if let Some(saved) = self.restored.take() {
+                    self.restore_the_first(saved)?;
+                } else {
+                    self.start_the_first()?;
+                }
+            }
+
+            if self.record_dirty && self.has_started && !self.is_over {
+                self.record_dirty = false;
+                self.record_window();
             }
 
             if self.is_stale && self.serial.is_some() && !self.is_over {
@@ -699,6 +730,11 @@ impl App {
     }
 
     fn take_size(&mut self, configured: Configured) {
+        let before = (
+            self.floating,
+            self.extent.states.is_maximized,
+            self.extent.states.is_full_screen,
+        );
         let extent = Extent {
             states: configured.states,
             can: configured.can,
@@ -715,6 +751,16 @@ impl App {
         self.serial = Some(configured.serial);
         self.is_stale = true;
         self.is_urgent = true;
+
+        if before
+            != (
+                self.floating,
+                self.extent.states.is_maximized,
+                self.extent.states.is_full_screen,
+            )
+        {
+            self.record_dirty = true;
+        }
     }
 
     fn take_scale(&mut self, scale: u32) {
@@ -809,6 +855,14 @@ impl App {
                 }
             }
 
+            News::FolderChanged { pane } => {
+                if let Some(title) = self.tabs.pane(pane).map(|pane| pane.title.clone()) {
+                    self.name(pane, title);
+                }
+
+                self.record_dirty = true;
+            }
+
             News::Found {
                 pane,
                 serial,
@@ -853,6 +907,7 @@ impl App {
         match event {
             Said::Titled(title) => {
                 self.name(pane, title);
+                self.record_dirty = true;
             }
 
             Said::Rang => self.call_for_a_look(pane),
@@ -861,6 +916,7 @@ impl App {
 
             Said::CommandEnded { line, took, code } => {
                 self.take_a_commands_end(pane, line, took, code);
+                self.record_dirty = true;
             }
 
             Said::Notified(notification) => {

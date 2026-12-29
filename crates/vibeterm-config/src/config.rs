@@ -67,6 +67,7 @@ pub struct Window {
     pub padding: u16,
     pub opacity: Opacity,
     pub blur: bool,
+    pub restore: bool,
     pub gpu: Option<String>,
 }
 
@@ -191,6 +192,7 @@ impl Default for Window {
             padding: DEFAULT_PADDING,
             opacity: Opacity::default(),
             blur: false,
+            restore: false,
             gpu: None,
         }
     }
@@ -421,5 +423,17 @@ mod tests {
         assert!(!older.window.blur);
         assert!(settings.strangers.is_empty(), "{:?}", settings.strangers);
         assert!(settings.config.window.blur);
+    }
+
+    #[test]
+    fn restore_defaults_to_off_and_is_read_from_window() {
+        let default = Config::default();
+        let older = parsed("[window]\ncolumns = 80\n").unwrap();
+        let settings = Settings::parsed("[window]\nrestore = true\n").unwrap();
+
+        assert!(!default.window.restore);
+        assert!(!older.window.restore);
+        assert!(settings.strangers.is_empty(), "{:?}", settings.strangers);
+        assert!(settings.config.window.restore);
     }
 }

@@ -164,8 +164,18 @@ impl App {
             }
         }
 
+        let restore = config.window.restore;
+
         if has_new_font {
             self.write_anew();
+        }
+
+        if before.window.restore != restore {
+            self.house.set_restore(restore);
+
+            if restore {
+                self.record_dirty = true;
+            }
         }
 
         self.dress_in_the_theme(faults);

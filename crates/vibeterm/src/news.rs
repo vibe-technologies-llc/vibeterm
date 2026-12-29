@@ -24,6 +24,9 @@ pub enum News {
         asked: Option<Asked>,
     },
     HidesInput(PaneId),
+    FolderChanged {
+        pane: PaneId,
+    },
     Found {
         pane: PaneId,
         serial: u64,
@@ -55,7 +58,8 @@ impl News {
             Self::Said { pane, .. }
             | Self::Ended { pane, .. }
             | Self::Asks { pane, .. }
-            | Self::HidesInput(pane) => Some(*pane),
+            | Self::HidesInput(pane)
+            | Self::FolderChanged { pane } => Some(*pane),
 
             _ => None,
         }
