@@ -23,13 +23,12 @@ use crate::{
     beginning::Making,
     crew,
     error::{Error, Result},
+    mending::{Fault, Mending, Step},
     motion::CursorGlide,
     news::{Herald, News},
-    stage::{Frame, OnScreen, Stage, Turn, blink},
+    stage::{Frame, OnScreen, Stage, Turn, Wake, blink},
 };
 
-const MOST_REBUILDS: u32 = 5;
-const BEFORE_ANOTHER_DEVICE: Duration = Duration::from_millis(200);
 const BETWEEN_TRIES: Duration = Duration::from_millis(4);
 const A_FRAME_OF_PROGRESS: Duration = Duration::from_millis(16);
 const FIRST_STEP: f32 = 0.008;
@@ -90,12 +89,13 @@ pub fn draw(mut artist: Artist, making: Making) -> Receiver<()> {
 impl Artist {
     fn draw_until_the_end(&mut self, making: &Making) -> Result<()> {
         let mut drawing: Option<Drawing> = None;
-        let mut rebuilds = 0;
+        let mut mending = Mending::default();
+        let mut retry_at: Option<Instant> = None;
 
-        while let Some(turn) = self
-            .stage
-            .next(drawing.as_ref().and_then(|drawing| drawing.wakes_at))
-        {
+        while let Some(turn) = self.stage.next(match retry_at.take() {
+            Some(at) => Wake::RetryAt(at),
+            None => Wake::WhenReady(drawing.as_ref().and_then(|drawing| drawing.wakes_at)),
+        }) {
             let drawn = match &mut drawing {
                 Some(drawing) => drawing.draw(&turn, self).map_err(Error::from),
 
@@ -107,19 +107,39 @@ impl Artist {
             };
 
             match drawn {
-                Ok(()) => rebuilds = 0,
-
-                Err(
-                    Error::Vulkan(error) | Error::Render(vibeterm_render::Error::Vulkan(error)),
-                ) if error.is_mended_by_a_new_device() && rebuilds < MOST_REBUILDS => {
-                    tracing::warn!(error = &error as &dyn std::error::Error, "drawing anew");
-                    rebuilds += 1;
-                    thread::sleep(BEFORE_ANOTHER_DEVICE * (rebuilds - 1));
-                    drawing = None;
-                    self.stage.draw_again();
+                Ok(()) => {
+                    mending.went_well();
                 }
 
-                Err(error) => return Err(error),
+                Err(error) => match mending.after(Fault::of(&error)) {
+                    Step::GoOn => {}
+
+                    Step::PassOver(wait) => {
+                        tracing::warn!(
+                            error = &error as &dyn std::error::Error,
+                            ?wait,
+                            "passing over a frame"
+                        );
+
+                        if let Some(drawing) = &mut drawing {
+                            drawing.pass_over();
+                        }
+
+                        retry_at = Some(Instant::now() + wait);
+                    }
+
+                    Step::BuildAnew(wait) => {
+                        tracing::warn!(
+                            error = &error as &dyn std::error::Error,
+                            ?wait,
+                            "drawing anew"
+                        );
+                        drawing = None;
+                        retry_at = Some(Instant::now() + wait);
+                    }
+
+                    Step::GiveUp => return Err(error),
+                },
             }
         }
 
@@ -247,13 +267,15 @@ impl Drawing {
             selection: frame.selection,
             screens: &screens,
             shapes: self.mover.placed(),
-        })?;
+        });
 
         let seats = self.leaving.iter_mut().map(|leaving| &mut leaving.seat);
 
         for (seat, colours) in seats.chain(&mut self.seats).zip(own_colours) {
             seat.view.colours = colours;
         }
+
+        let painted = painted?;
 
         self.before = Some(Arc::clone(&turn.frame));
 
@@ -267,6 +289,12 @@ impl Drawing {
         }
 
         Ok(())
+    }
+
+    fn pass_over(&mut self) {
+        self.renderer.draw_all_again();
+
+        let _ = self.renderer.drop_unseen_pictures();
     }
 
     fn until_a_shell_writes(&mut self, turn: &Turn, now: Instant) -> Option<Turn> {

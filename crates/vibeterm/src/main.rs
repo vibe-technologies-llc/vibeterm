@@ -14,6 +14,7 @@ mod layout;
 mod loaded;
 #[cfg(test)]
 mod manual;
+mod mending;
 mod motion;
 mod news;
 mod opening;

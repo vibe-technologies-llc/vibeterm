@@ -71,6 +71,19 @@ pub struct Frame {
     pub shapes: Vec<Shape>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum Wake {
+    WhenReady(Option<Instant>),
+    RetryAt(Instant),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ready {
+    Now,
+    At(Instant),
+    WhenTold,
+}
+
 #[derive(Clone)]
 pub struct Turn {
     pub frame: Arc<Frame>,
@@ -130,6 +143,43 @@ impl Staged {
         self.is_owed &= !has_changed;
         self.is_seen = false;
         true
+    }
+
+    fn take_retry(&mut self) {
+        self.has_changed = false;
+        self.has_changed_beside = false;
+        self.is_owed = false;
+        self.is_seen = false;
+    }
+
+    fn ready_for(&mut self, wake: Wake, now: Instant, has_frame: bool) -> Ready {
+        match wake {
+            Wake::WhenReady(wakes_at) => {
+                let is_due = wakes_at.is_some_and(|due| due <= now);
+
+                if has_frame && self.takes_its_turn(is_due) {
+                    return Ready::Now;
+                }
+
+                match wakes_at.filter(|_| self.is_seen) {
+                    Some(due) => Ready::At(due),
+                    None => Ready::WhenTold,
+                }
+            }
+
+            Wake::RetryAt(at) => {
+                if now < at {
+                    return Ready::At(at);
+                }
+
+                if has_frame {
+                    self.take_retry();
+                    Ready::Now
+                } else {
+                    Ready::WhenTold
+                }
+            }
+        }
     }
 }
 
@@ -219,7 +269,7 @@ impl Stage {
         self.called.notify_one();
     }
 
-    pub fn next(&self, wakes_at: Option<Instant>) -> Option<Turn> {
+    pub fn next(&self, wake: Wake) -> Option<Turn> {
         let mut staged = self.staged.lock();
 
         loop {
@@ -227,23 +277,24 @@ impl Stage {
                 return None;
             }
 
-            let is_due = wakes_at.is_some_and(|due| due <= Instant::now());
-            let is_its_turn = staged.frame.is_some() && staged.takes_its_turn(is_due);
+            let has_frame = staged.frame.is_some();
 
-            if is_its_turn && let Some(frame) = staged.frame.clone() {
-                return Some(Turn {
-                    frame,
-                    struck: staged.struck,
-                    is_an_answer: staged.is_answered,
-                });
-            }
+            match staged.ready_for(wake, Instant::now(), has_frame) {
+                Ready::Now => {
+                    if let Some(frame) = staged.frame.clone() {
+                        return Some(Turn {
+                            frame,
+                            struck: staged.struck,
+                            is_an_answer: staged.is_answered,
+                        });
+                    }
+                }
 
-            match wakes_at.filter(|_| staged.is_seen) {
-                Some(due) => {
+                Ready::At(due) => {
                     self.called.wait_until(&mut staged, due);
                 }
 
-                None => self.called.wait(&mut staged),
+                Ready::WhenTold => self.called.wait(&mut staged),
             }
         }
     }
@@ -263,9 +314,13 @@ pub fn blink(struck: Instant, now: Instant) -> (bool, Option<Instant>) {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::{
+        sync::Arc,
+        thread,
+        time::{Duration, Instant},
+    };
 
-    use super::{BLINK, BLINKS_FOR, Staged, blink};
+    use super::{BLINK, BLINKS_FOR, Ready, Stage, Staged, Wake, blink};
 
     #[test]
     fn a_frame_of_a_motion_never_takes_the_one_a_key_is_owed() {
@@ -314,5 +369,42 @@ mod tests {
             (false, Some(struck + 2 * BLINK))
         );
         assert_eq!(blink(struck, struck + BLINKS_FOR), (true, None));
+    }
+
+    #[test]
+    fn a_retry_waits_for_its_time_even_when_changes_arrive_and_takes_its_turn_unseen() {
+        let now = Instant::now();
+        let due = now + Duration::from_millis(50);
+
+        let mut staged = Staged::new();
+
+        staged.is_seen = false;
+        staged.has_changed = true;
+        staged.is_owed = true;
+
+        assert_eq!(
+            staged.ready_for(Wake::RetryAt(due), now, true),
+            Ready::At(due)
+        );
+        assert_eq!(staged.ready_for(Wake::RetryAt(due), due, true), Ready::Now);
+        assert!(!staged.has_changed);
+        assert!(!staged.is_owed);
+        assert!(!staged.is_seen);
+    }
+
+    #[test]
+    fn a_waiting_retry_ends_at_once_when_the_stage_ends() {
+        let stage = Arc::new(Stage::default());
+        let ended = Arc::clone(&stage);
+        let started = Instant::now();
+
+        let waiter =
+            thread::spawn(move || ended.next(Wake::RetryAt(started + Duration::from_secs(10))));
+
+        thread::sleep(Duration::from_millis(10));
+        stage.end();
+
+        assert!(waiter.join().unwrap().is_none());
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 }
