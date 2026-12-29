@@ -516,3 +516,15 @@ fn what_was_closed_gets_a_hang_up_after_ten_seconds_and_cannot_come_back() {
 
     assert_eq!(last_size(&after), last_size(&whole));
 }
+
+#[test]
+fn a_window_opened_with_a_size_gives_its_program_that_size() {
+    let Some(hosted) = Hosted::running_with(&["--size", "88x22"], TELL_THE_SIZE) else {
+        return;
+    };
+
+    let first = hosted.wait_for("sizes", |sizes| last_size(sizes).is_some());
+
+    assert_eq!(last_size(&first), Some((22, 88)));
+    assert_eq!(first.lines().next(), Some("22 88"));
+}

@@ -41,9 +41,15 @@ pub struct Hosted {
 
 impl Hosted {
     pub fn running(program: &str) -> Option<Self> {
-        let mut hosted = Self::empty()?;
+        Self::running_with(&[], program)
+    }
 
-        hosted.open(&["-e", "/bin/sh", "-c", program]);
+    pub fn running_with(arguments: &[&str], program: &str) -> Option<Self> {
+        let mut hosted = Self::empty()?;
+        let mut whole = arguments.to_vec();
+
+        whole.extend(["-e", "/bin/sh", "-c", program]);
+        hosted.open(&whole);
         Some(hosted)
     }
 

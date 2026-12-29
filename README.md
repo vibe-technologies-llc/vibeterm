@@ -46,7 +46,8 @@ Recipes for Arch, Fedora, Debian, Flatpak and a plain tarball are in [`packaging
 
 ## Use
 
-`vibeterm -e PROGRAM ARGS` runs a program instead of a shell, and `--working-directory FOLDER` says where.
+`vibeterm -e PROGRAM ARGS` runs a program instead of a shell, `--working-directory FOLDER` says where, and
+`--app-id ID`, `--title TITLE` and `--size COLUMNSxROWS` name and size the window for compositor rules.
 
 Drag a tab, or a window with a single tab, near an edge of a terminal and it splits there; where it will land is
 shown first. A pane is dragged by its title in the same way: to another edge, onto another pane to change places,

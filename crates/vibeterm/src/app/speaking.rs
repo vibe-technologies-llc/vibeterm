@@ -77,7 +77,10 @@ impl App {
         };
 
         Told {
-            title: tab.title().to_owned(),
+            title: self
+                .fixed_title
+                .clone()
+                .unwrap_or_else(|| tab.title().to_owned()),
             tabs: self
                 .tabs
                 .open()

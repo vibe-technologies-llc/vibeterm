@@ -8,6 +8,7 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex};
+use vibeterm_core::GridSize;
 use vibeterm_font::Fonts;
 use vibeterm_pty::Program;
 use vibeterm_ui::{PaneId, Tab};
@@ -38,6 +39,9 @@ pub struct Opening {
     pub folder: Option<PathBuf>,
     pub environment: Option<Environment>,
     pub token: Option<String>,
+    pub app_id: Option<String>,
+    pub title: Option<String>,
+    pub cells: Option<GridSize>,
     pub moved: Option<Box<Moved>>,
     pub size: Option<(u32, u32)>,
     pub hung: Option<Hung>,

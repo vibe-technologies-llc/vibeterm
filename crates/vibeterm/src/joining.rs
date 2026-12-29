@@ -17,9 +17,11 @@ use std::{
     time::Duration,
 };
 
+use vibeterm_core::GridSize;
 use vibeterm_pty::Program;
 
 use crate::{
+    cli::Cells,
     error::{Error, Result},
     house::{House, Opening},
     places::Places,
@@ -40,6 +42,9 @@ pub struct Launch {
     pub folder: Option<PathBuf>,
     pub execute: Vec<OsString>,
     pub token: Option<String>,
+    pub app_id: Option<String>,
+    pub title: Option<String>,
+    pub size: Option<Cells>,
     pub environment: Vec<(OsString, OsString)>,
 }
 
@@ -49,13 +54,22 @@ pub struct Door {
 }
 
 impl Launch {
-    pub fn here(folder: Option<PathBuf>, execute: Vec<OsString>) -> Self {
+    pub fn here(
+        folder: Option<PathBuf>,
+        execute: Vec<OsString>,
+        app_id: Option<String>,
+        title: Option<String>,
+        size: Option<Cells>,
+    ) -> Self {
         Self {
             folder: folder
                 .and_then(|folder| std::path::absolute(folder).ok())
                 .or_else(|| env::current_dir().ok()),
             execute,
             token: env::var(TOKEN).ok(),
+            app_id: app_id.filter(|app_id| !app_id.is_empty()),
+            title: title.filter(|title| !title.is_empty()),
+            size,
             environment: env::vars_os().filter(|(name, _)| name != TOKEN).collect(),
         }
     }
@@ -72,6 +86,12 @@ impl Launch {
             folder: self.folder,
             environment: Some(self.environment.into()),
             token: self.token,
+            app_id: self.app_id,
+            title: self.title,
+            cells: self.size.map(|size| GridSize {
+                columns: size.columns,
+                rows: size.rows,
+            }),
             ..Opening::default()
         }
     }
@@ -90,6 +110,14 @@ impl Launch {
                 .map_or(&[][..], |folder| folder.as_os_str().as_bytes()),
         );
         write(self.token.as_deref().unwrap_or_default().as_bytes());
+        write(self.app_id.as_deref().unwrap_or_default().as_bytes());
+        write(self.title.as_deref().unwrap_or_default().as_bytes());
+        write(
+            self.size
+                .map(|size| size.to_string())
+                .unwrap_or_default()
+                .as_bytes(),
+        );
         write(self.execute.len().to_string().as_bytes());
 
         for argument in &self.execute {
@@ -110,6 +138,12 @@ impl Launch {
 
         let folder = Some(parts.next()?).filter(|folder| !folder.is_empty());
         let token = String::from_utf8(parts.next()?.to_vec()).ok()?;
+        let app_id = String::from_utf8(parts.next()?.to_vec()).ok()?;
+        let title = String::from_utf8(parts.next()?.to_vec()).ok()?;
+        let size = match std::str::from_utf8(parts.next()?).ok()? {
+            "" => None,
+            text => Some(text.parse::<Cells>().ok()?),
+        };
         let count: usize = std::str::from_utf8(parts.next()?).ok()?.parse().ok()?;
 
         let execute: Vec<OsString> = parts.by_ref().take(count).map(owned).collect();
@@ -128,6 +162,9 @@ impl Launch {
             folder: folder.map(|folder| PathBuf::from(OsStr::from_bytes(folder))),
             execute,
             token: Some(token).filter(|token| !token.is_empty()),
+            app_id: Some(app_id).filter(|app_id| !app_id.is_empty()),
+            title: Some(title).filter(|title| !title.is_empty()),
+            size,
             environment,
         })
     }
@@ -377,6 +414,9 @@ mod tests {
             folder: Some(PathBuf::from("/a folder")),
             execute: vec!["ssh".into(), String::new().into(), "host\nname".into()],
             token: Some("token".to_owned()),
+            app_id: Some("org.example.term".to_owned()),
+            title: Some("Notes".to_owned()),
+            size: Some("120x36".parse().unwrap()),
             environment: vec![
                 ("PATH".into(), "/bin:/usr/bin".into()),
                 ("EMPTY".into(), "".into()),
@@ -385,6 +425,15 @@ mod tests {
 
         for launch in [whole, Launch::default()] {
             assert_eq!(Launch::read(&launch.written()), Some(launch));
+        }
+    }
+
+    #[test]
+    fn a_launch_with_a_bad_size_from_the_socket_is_refused() {
+        for bad in ["1x10", "1001x10", "10x0", "10x1001", "wide"] {
+            let packet = format!("\0\0\0\0{bad}\00\0");
+
+            assert_eq!(Launch::read(packet.as_bytes()), None, "{bad}");
         }
     }
 

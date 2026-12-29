@@ -135,7 +135,13 @@ fn done(arguments: Arguments) -> Result<()> {
 }
 
 fn open(arguments: Arguments, places: Places) -> Result<()> {
-    let launch = Launch::here(arguments.working_directory, arguments.execute);
+    let launch = Launch::here(
+        arguments.working_directory,
+        arguments.execute,
+        arguments.app_id,
+        arguments.title,
+        arguments.size,
+    );
     let is_a_host = launch.execute.is_empty();
     let door = joining::door(&places).filter(|_| !arguments.alone);
 

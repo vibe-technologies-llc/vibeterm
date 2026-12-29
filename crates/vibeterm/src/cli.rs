@@ -1,7 +1,81 @@
-use std::{ffi::OsString, path::PathBuf};
+use std::{ffi::OsString, fmt, num::NonZeroU16, path::PathBuf, str::FromStr};
 
 use clap::{Parser, Subcommand};
 use tracing::Level;
+
+const LEAST_COLUMNS: u16 = 2;
+const LEAST_ROWS: u16 = 1;
+const MOST_CELLS: u16 = 1000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cells {
+    pub columns: NonZeroU16,
+    pub rows: NonZeroU16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BadCells {
+    Shape { given: String },
+    ColumnsOutOfRange { columns: u16 },
+    RowsOutOfRange { rows: u16 },
+}
+
+impl fmt::Display for Cells {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}x{}", self.columns, self.rows)
+    }
+}
+
+impl fmt::Display for BadCells {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Shape { given } => write!(
+                f,
+                "{given:?} is not a size in cells; write COLUMNSxROWS, as 120x36"
+            ),
+
+            Self::ColumnsOutOfRange { columns } => write!(
+                f,
+                "{columns} columns is outside {LEAST_COLUMNS} to {MOST_CELLS}"
+            ),
+
+            Self::RowsOutOfRange { rows } => {
+                write!(f, "{rows} rows is outside {LEAST_ROWS} to {MOST_CELLS}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for BadCells {}
+
+impl FromStr for Cells {
+    type Err = BadCells;
+
+    fn from_str(given: &str) -> Result<Self, Self::Err> {
+        let shape = || BadCells::Shape {
+            given: given.to_owned(),
+        };
+        let (columns, rows) = given.split_once('x').ok_or_else(shape)?;
+
+        if !columns.bytes().all(|byte| byte.is_ascii_digit())
+            || !rows.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Err(shape());
+        }
+
+        let columns: u16 = columns.parse().map_err(|_| shape())?;
+        let rows: u16 = rows.parse().map_err(|_| shape())?;
+
+        let columns = NonZeroU16::new(columns)
+            .filter(|_| (LEAST_COLUMNS..=MOST_CELLS).contains(&columns))
+            .ok_or(BadCells::ColumnsOutOfRange { columns })?;
+        let rows = NonZeroU16::new(rows)
+            .filter(|_| (LEAST_ROWS..=MOST_CELLS).contains(&rows))
+            .ok_or(BadCells::RowsOutOfRange { rows })?;
+
+        Ok(Self { columns, rows })
+    }
+}
 
 #[derive(Debug, Parser)]
 #[command(name = "vibeterm", version, about = "A Vulkan terminal for Wayland")]
@@ -23,6 +97,16 @@ pub struct Arguments {
     pub log: Level,
     #[arg(long, value_name = "FOLDER", help = "Start in FOLDER")]
     pub working_directory: Option<PathBuf>,
+    #[arg(long, value_name = "ID", help = "Set the window's Wayland app id")]
+    pub app_id: Option<String>,
+    #[arg(long, value_name = "TITLE", help = "Set a fixed title for the window")]
+    pub title: Option<String>,
+    #[arg(
+        long,
+        value_name = "COLUMNSxROWS",
+        help = "Open the window at COLUMNSxROWS cells, as 120x36"
+    )]
+    pub size: Option<Cells>,
     #[arg(
         long,
         help = "Run in a process of its own, whose windows share no tabs with others"
@@ -59,9 +143,11 @@ pub enum Task {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU16;
+
     use clap::{CommandFactory, Parser};
 
-    use super::Arguments;
+    use super::{Arguments, BadCells, Cells};
 
     #[test]
     fn the_grammar_is_sound() {
@@ -85,5 +171,72 @@ mod tests {
         assert_eq!(arguments.execute, ["ssh", "-p", "22", "--log", "host"]);
         assert_eq!(arguments.working_directory, Some("/tmp".into()));
         assert_eq!(arguments.task, None);
+    }
+
+    #[test]
+    fn window_options_are_accepted() {
+        let arguments = Arguments::parse_from([
+            "vibeterm",
+            "--app-id",
+            "org.example.term",
+            "--title",
+            "Notes",
+            "--size",
+            "120x36",
+        ]);
+
+        assert_eq!(arguments.app_id.as_deref(), Some("org.example.term"));
+        assert_eq!(arguments.title.as_deref(), Some("Notes"));
+        assert_eq!(
+            arguments.size,
+            Some(Cells {
+                columns: NonZeroU16::new(120).unwrap(),
+                rows: NonZeroU16::new(36).unwrap(),
+            })
+        );
+    }
+
+    #[test]
+    fn sizes_inside_the_bounds_parse_and_those_outside_are_refused() {
+        assert_eq!(
+            "2x1".parse::<Cells>(),
+            Ok(Cells {
+                columns: NonZeroU16::new(2).unwrap(),
+                rows: NonZeroU16::new(1).unwrap(),
+            })
+        );
+        assert_eq!(
+            "1000x1000".parse::<Cells>(),
+            Ok(Cells {
+                columns: NonZeroU16::new(1000).unwrap(),
+                rows: NonZeroU16::new(1000).unwrap(),
+            })
+        );
+        assert_eq!(
+            "1x10".parse::<Cells>(),
+            Err(BadCells::ColumnsOutOfRange { columns: 1 })
+        );
+        assert_eq!(
+            "1001x10".parse::<Cells>(),
+            Err(BadCells::ColumnsOutOfRange { columns: 1001 })
+        );
+        assert_eq!(
+            "10x0".parse::<Cells>(),
+            Err(BadCells::RowsOutOfRange { rows: 0 })
+        );
+        assert_eq!(
+            "10x1001".parse::<Cells>(),
+            Err(BadCells::RowsOutOfRange { rows: 1001 })
+        );
+
+        for malformed in ["", "120", "120x", "x36", "120x36x1", "120X36", "+10x10"] {
+            assert_eq!(
+                malformed.parse::<Cells>(),
+                Err(BadCells::Shape {
+                    given: malformed.to_owned(),
+                }),
+                "{malformed}"
+            );
+        }
     }
 }

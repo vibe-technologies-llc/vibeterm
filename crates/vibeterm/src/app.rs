@@ -159,6 +159,7 @@ struct App {
 
     extent: Extent,
     floating: (u32, u32),
+    asked_size: Option<GridSize>,
     serial: Option<u32>,
     written: u64,
     measure: Measure,
@@ -169,6 +170,7 @@ struct App {
     open: HashMap<PaneId, Open>,
     shut: Vec<Shut>,
     title: String,
+    fixed_title: Option<String>,
     told_the_focus: Option<PaneId>,
 
     carrying: Option<Carrying>,
@@ -223,8 +225,8 @@ pub fn run(house: &Arc<House>, id: WindowId, mut opening: Opening) -> Result<()>
     let window = Window::open(
         &house.wire,
         vibeterm_wayland::Opening {
-            app_id: app_id(),
-            title: NAME,
+            app_id: opening.app_id.as_deref().unwrap_or(app_id()),
+            title: opening.title.as_deref().unwrap_or(NAME),
             token: opening.token.take(),
             hung: opening.hung.take(),
         },
@@ -411,6 +413,8 @@ impl App {
             program,
             folder,
             environment,
+            title: fixed_title,
+            cells: asked_size,
             moved,
             size,
             waited_for_by,
@@ -434,8 +438,14 @@ impl App {
         let cell = metrics_at(&hand.typeface, hand.lettering).cell;
         let arranged = dress.arranged(false);
 
-        let floating =
-            size.unwrap_or_else(|| Layout::size_for(dress.first_size(), cell, &arranged, &measure));
+        let floating = size.unwrap_or_else(|| {
+            Layout::size_for(
+                asked_size.unwrap_or_else(|| dress.first_size()),
+                cell,
+                &arranged,
+                &measure,
+            )
+        });
         let has_started = moved.is_some();
         let mut open = HashMap::new();
 
@@ -452,7 +462,12 @@ impl App {
         let seeker = Seeker::telling(herald.clone());
 
         seeker.ask(Sees::Hosts);
-        window.set_least_size(LEAST_WIDTH, LEAST_HEIGHT);
+        window.set_least_size(
+            LEAST_WIDTH.min(floating.0.max(1)),
+            LEAST_HEIGHT.min(floating.1.max(1)),
+        );
+
+        let title = fixed_title.clone().unwrap_or_else(|| NAME.to_owned());
 
         Self {
             layout: Layout::of(
@@ -504,13 +519,15 @@ impl App {
             dress,
             extent,
             floating,
+            asked_size,
             serial: None,
             written: 0,
             measure,
             cell,
             tabs,
             open,
-            title: NAME.to_owned(),
+            title,
+            fixed_title,
             pointer: Pointer::default(),
             held: Modifiers::NONE,
             swallowed: Vec::new(),
@@ -677,6 +694,13 @@ impl App {
         if scale != self.extent.scale {
             self.extent.scale = scale;
             self.write_anew();
+
+            if self.serial.is_none() && !self.has_started {
+                let first = self.asked_size.unwrap_or_else(|| self.dress.first_size());
+                let arranged = self.dress.arranged(false);
+
+                self.floating = Layout::size_for(first, self.cell, &arranged, &self.measure);
+            }
         }
     }
 
@@ -1274,6 +1298,10 @@ impl App {
     }
 
     fn tell_the_title(&mut self) {
+        if self.fixed_title.is_some() {
+            return;
+        }
+
         let title = self.tabs.focused().title();
 
         if title != self.title {
