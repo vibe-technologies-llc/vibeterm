@@ -87,6 +87,35 @@ Each lands as soon as there is something for it to measure.
 - [M] The window tested in a compositor hosted without a screen.
 - [M] `esctest` and `vttest`, with what fails and why written down.
 
+## 6. Packaged and released
+
+The first three wait for nothing but milestone 1, so that vibeterm can be installed and lived in early.
+The recipes go in `packaging/`, laid out as Resonate's are, and all install the same files.
+
+- [S] What every package installs beside the program: the desktop entry (a `TerminalEmulator`, its
+  `StartupWMClass` the window's app id), the icon, the AppStream metainfo and the licence.
+- [S] `vibeterm -e PROGRAM ARGS` and `--working-directory`, which desktops, file managers and
+  `xdg-terminal-exec` start a terminal with, said in the desktop entry too.
+- [S] Arch, from `master`: a `vibeterm-git` PKGBUILD that builds with the locked dependencies, runs the
+  tests and depends on `wayland` and `vulkan-icd-loader`, with a Vulkan driver and fonts for it to find.
+  The loader is opened while running, so no tool that reads the program's links will name it.
+- [S] Man pages for the command and for the settings file, and completions for bash, zsh and fish, written
+  from the command line's own grammar so no package keeps a second list.
+- [S] The terminfo question: stay with `xterm-256color`, or ship an entry of vibeterm's own and an answer for
+  hosts that lack it. Staying is the recommendation, since it works over `ssh` everywhere.
+- [M] Arch, from a release: a `vibeterm` PKGBUILD on the tagged source and a `vibeterm-bin` one on the
+  built package, both for the AUR, with their checksums filled in by the release.
+- [M] Fedora: an RPM spec, built in a Fedora container.
+- [M] Debian and Ubuntu: a `.deb`, built on the oldest release supported so that its libc is old enough.
+- [S] A tarball of the program and its files, for any other distribution.
+- [M] Packages checked in CI: each one built, linted (`namcap`, `rpmlint`, `lintian`), installed in a clean
+  container, and `vibeterm --version` run from it.
+- [M] The release: a `vX.Y.Z` tag builds every package for `x86-64-v3`, with checksums, into a draft GitHub
+  release. The version is said once, in the root manifest, and a tag that disagrees is refused.
+- [S] ARM64 builds of the same packages.
+- [S] A Nix flake.
+- [M] The first release, 0.1.0. From then on settings and theme files are migrated, never broken.
+
 ## Later
 
 - [M] Sixel and iTerm2's inline images.
@@ -94,5 +123,5 @@ Each lands as soon as there is something for it to measure.
 - [M] Splits within a tab.
 - [M] Shell integration by OSC 133: going from prompt to prompt, selecting one command's output.
 - [M] A screen reader told what is on screen.
-- [S] A desktop entry, an icon and the terminfo question, then packages for Arch, Fedora and Debian.
-- [M] A first release.
+- [M] A Flatpak, if a shell on the host can be had from inside the sandbox without giving up what the
+  sandbox is for.
