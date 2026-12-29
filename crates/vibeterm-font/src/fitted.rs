@@ -95,7 +95,7 @@ impl Fitters {
             None => upright.clone(),
         };
 
-        if fitted.is_empty() {
+        if fitted.is_empty() || !is_of_a_size_to_draw(&fitted, pixels) {
             return None;
         }
 
@@ -215,6 +215,28 @@ fn fitted(across: &[Command], upright: &[Command]) -> Option<Vec<Command>> {
             })
         })
         .collect()
+}
+
+pub fn is_within_reach(at: Vector, pixels: f32) -> bool {
+    const MOST_TIMES_THE_SIZE: f32 = 16.0;
+
+    let farthest = pixels * MOST_TIMES_THE_SIZE;
+
+    at.x.abs() <= farthest && at.y.abs() <= farthest
+}
+
+fn is_of_a_size_to_draw(path: &[Command], pixels: f32) -> bool {
+    path.iter().all(|command| match command {
+        Command::MoveTo(to) | Command::LineTo(to) => is_within_reach(*to, pixels),
+
+        Command::QuadTo(by, to) => [by, to].iter().all(|at| is_within_reach(**at, pixels)),
+
+        Command::CurveTo(one, two, to) => [one, two, to]
+            .iter()
+            .all(|at| is_within_reach(**at, pixels)),
+
+        Command::Close => true,
+    })
 }
 
 fn middle(path: &[Command]) -> f32 {

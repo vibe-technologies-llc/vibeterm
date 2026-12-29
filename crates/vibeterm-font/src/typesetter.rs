@@ -3,7 +3,6 @@ use std::{num::NonZeroU32, sync::Arc};
 use swash::{
     GlyphId,
     scale::{Render, ScaleContext, Source, StrikeWith, image::Content},
-    shape::ShapeContext,
     zeno::{Angle, Placement, Transform, Vector},
 };
 use vibeterm_core::CellSize;
@@ -11,7 +10,8 @@ use vibeterm_core::CellSize;
 use crate::{
     Face, Manner, Typeface,
     drawn::{drawn, draws},
-    fitted::{Fitters, Hinting},
+    fitted::{Fitters, Hinting, is_within_reach},
+    shaping::Shaper,
 };
 
 const WIDTH_IS_THAT_OF: char = '0';
@@ -88,7 +88,7 @@ pub struct Typesetter {
     metrics: Metrics,
     fitters: Fitters,
     scaling: ScaleContext,
-    shaping: ShapeContext,
+    shaping: Shaper,
 }
 
 impl Typesetter {
@@ -99,7 +99,7 @@ impl Typesetter {
             lettering,
             fitters: Fitters::default(),
             scaling: ScaleContext::new(),
-            shaping: ShapeContext::new(),
+            shaping: Shaper::default(),
         }
     }
 
@@ -255,27 +255,18 @@ impl Typesetter {
 
         let mut pieces = Vec::new();
         let mut is_joined = false;
-        let mut shaper = self
+        let shaped = self
             .shaping
-            .builder(face.font())
-            .size(pixels)
-            .variations(face.variations())
-            .features(self.typeface.features.iter().copied())
-            .build();
+            .shaped(&face, run, pixels, &self.typeface.features);
 
-        shaper.add_str(run);
-        shaper.shape_with(|shaped| {
-            let first = shaped.source.start as usize;
-            let letter = run.get(first..).and_then(|rest| rest.chars().next());
-            let is_alone = shaped.source.end - shaped.source.start == 1;
+        for sign in &shaped {
+            let letter = run.get(sign.from..).and_then(|rest| rest.chars().next());
 
-            for glyph in shaped.glyphs {
-                let is_as_written = letter.is_some_and(|letter| map.map(letter) == glyph.id);
+            is_joined |= letter.is_none_or(|letter| map.map(letter) != sign.glyph);
+            pieces.push((sign.from as u16, sign.glyph, sign.x, sign.y));
+        }
 
-                is_joined |= !is_alone || !is_as_written;
-                pieces.push((first as u16, glyph.id, glyph.x, glyph.y));
-            }
-        });
+        is_joined |= shaped.len() != run.chars().count();
 
         if !is_joined || pieces.iter().any(|(_, glyph, ..)| *glyph == 0) {
             return None;
@@ -328,30 +319,23 @@ impl Typesetter {
             );
         }
 
-        let mut shaper = self
-            .shaping
-            .builder(font)
-            .size(pixels)
-            .variations(face.variations())
-            .features(self.typeface.features.iter().copied())
-            .build();
         let mut pieces = Vec::new();
         let mut advance = 0.0;
 
-        shaper.add_str(cluster);
-        shaper.shape_with(|shaped| {
-            for glyph in shaped.glyphs {
-                if glyph.id != 0 {
-                    pieces.push(Piece {
-                        glyph: glyph.id,
-                        x: advance + glyph.x,
-                        y: glyph.y,
-                    });
-                }
-
-                advance += glyph.advance;
+        for sign in self
+            .shaping
+            .shaped(face, cluster, pixels, &self.typeface.features)
+        {
+            if sign.glyph != 0 {
+                pieces.push(Piece {
+                    glyph: sign.glyph,
+                    x: advance + sign.x,
+                    y: sign.y,
+                });
             }
-        });
+
+            advance += sign.advance;
+        }
 
         (pieces, advance)
     }
@@ -384,6 +368,24 @@ impl Typesetter {
             .hint(hinting != Hinting::None)
             .variations(face.variations())
             .build();
+
+        let is_too_large = [
+            scaler.scale_outline(glyph),
+            scaler.scale_color_outline(glyph),
+        ]
+        .iter()
+        .flatten()
+        .any(|outline| {
+            outline
+                .points()
+                .iter()
+                .any(|at| !is_within_reach(*at, pixels))
+        });
+
+        if is_too_large {
+            return None;
+        }
+
         let mut render = Render::new(&[
             Source::ColorOutline(0),
             Source::ColorBitmap(StrikeWith::BestFit),
@@ -531,10 +533,10 @@ fn laid_over(under: &Glyph, over: &Glyph) -> Glyph {
 
 #[cfg(test)]
 mod tests {
-    use std::env;
+    use std::{env, sync::mpsc::channel, thread, time::Duration};
 
     use super::{Glyph, Ink, Lettering, Set, Typesetter};
-    use crate::{Error, Fonts, Hinting, Manner};
+    use crate::{Error, Face, Fonts, Hinting, Manner, Prose, Typeface, fonts::Installed};
 
     fn typesetter(fonts: &Fonts, pixels: f32) -> Option<Typesetter> {
         lettered(fonts, Lettering::of(pixels))
@@ -749,6 +751,106 @@ mod tests {
             );
             assert!(glyph.width <= 2 * cell.width.get() + 2, "{emoji}");
             assert!(glyph.height <= cell.height.get() + 2, "{emoji}");
+        }
+    }
+
+    struct Chance(u64);
+
+    impl Chance {
+        fn below(&mut self, most: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % most.max(1) as u64) as usize
+        }
+    }
+
+    fn damaged(font: &[u8], chance: &mut Chance) -> Vec<u8> {
+        const HEADER: usize = 12;
+        const RECORD: usize = 16;
+        const MOST_DAMAGED: usize = 40;
+        const WHERE_TABLES_BEGIN: usize = 4000;
+
+        let mut data = font.to_vec();
+        let number = |at: usize| u32::from_be_bytes(font[at..at + 4].try_into().unwrap()) as usize;
+        let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+
+        for _ in 0..=chance.below(MOST_DAMAGED) {
+            let record = HEADER + chance.below(tables) * RECORD;
+            let (start, length) = (number(record + 8), number(record + 12));
+            let reach = if chance.below(2) == 0 {
+                length.min(WHERE_TABLES_BEGIN)
+            } else {
+                length
+            };
+
+            if let Some(byte) = data.get_mut(start + chance.below(reach)) {
+                *byte = [0, u8::MAX, chance.below(256) as u8][chance.below(3)];
+            }
+        }
+
+        data
+    }
+
+    #[test]
+    fn a_damaged_font_is_drawn_badly_and_never_forever() {
+        const ROUNDS: usize = 400;
+        const LONGEST: Duration = Duration::from_secs(20);
+
+        let fonts = Fonts::installed();
+        let Ok(typeface) = fonts.monospace() else {
+            return;
+        };
+        let font = typeface.face(Manner::Plain).data().to_vec();
+
+        if !matches!(font[..4], [0, 1, 0, 0] | [b'O', b'T', b'T', b'O']) {
+            return;
+        }
+
+        let installed = Installed {
+            path: "damaged".into(),
+            index: 0,
+            families: Vec::new(),
+            weight: 400,
+            is_slanted: false,
+            is_monospaced: true,
+        };
+        let (done, over) = channel();
+
+        thread::spawn(move || {
+            let mut chance = Chance(0x9e37_79b9_7f4a_7c15);
+
+            for round in 0..ROUNDS {
+                let manner = Manner::ALL[round % Manner::ALL.len()];
+                let data = damaged(&font, &mut chance);
+
+                let Some(face) = Face::of(data, &installed, manner, 700) else {
+                    done.send(()).unwrap();
+                    continue;
+                };
+                let hinting = [Hinting::None, Hinting::Slight, Hinting::Strong][round % 3];
+                let typeface = Typeface::of_one(face, &installed);
+
+                let mut typesetter = Typesetter::new(
+                    typeface.clone(),
+                    Lettering {
+                        hinting,
+                        ..Lettering::of(20.0)
+                    },
+                );
+
+                for cluster in ["a", "@", "8", "e\u{301}", "ffi"] {
+                    typesetter.set(cluster, Manner::Plain, 2);
+                }
+
+                typesetter.set_joined("-> != ===", Manner::Plain);
+                Prose::new(typeface).line("Settings", 13.0, Manner::Plain);
+                done.send(()).unwrap();
+            }
+        });
+
+        for round in 0..ROUNDS {
+            assert_eq!(over.recv_timeout(LONGEST), Ok(()), "{round}");
         }
     }
 }

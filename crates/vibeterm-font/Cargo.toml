@@ -9,6 +9,7 @@ doctest = false
 
 [dependencies]
 fontconfig-parser.workspace = true
+harfrust.workspace = true
 parking_lot.workspace = true
 skrifa.workspace = true
 swash.workspace = true

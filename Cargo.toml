@@ -44,6 +44,7 @@ clap_mangen = { version = "0.3.4", default-features = false }
 flate2 = { version = "1.2.0", default-features = false, features = ["rust_backend"] }
 fontconfig-parser = { version = "0.5.9", default-features = false }
 futures-core = { version = "0.3.34", default-features = false, features = ["std"] }
+harfrust = { version = "0.16.2", default-features = false, features = ["std"] }
 kbvm = { version = "0.2.0", default-features = false, features = ["compose"] }
 parking_lot = { version = "0.13.0", default-features = false }
 png = { version = "0.18.1", default-features = false }

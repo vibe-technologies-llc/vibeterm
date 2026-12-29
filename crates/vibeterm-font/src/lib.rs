@@ -7,6 +7,7 @@ mod preferences;
 mod prose;
 mod remembered;
 mod sfnt;
+mod shaping;
 mod typesetter;
 
 pub use crate::{

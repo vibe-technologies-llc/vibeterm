@@ -40,6 +40,8 @@ paths:
   whole pixels.
 - **Ligatures, where asked for**: a run of signs in one ink is shaped as one (`set_joined`) and kept by its text.
   Letters are never joined, and a run the font leaves alone is drawn letter by letter.
+- **A damaged font is drawn badly and never forever.** `Shaper` has a bound to its work, and an outline or a picture many
+  times the size asked for is refused before it is drawn (`is_within_reach`, `is_of_a_size_to_draw`).
 - **A monospace font is one that writes letters** (`Fonts::monospace`). Noto Color Emoji calls itself
   monospace and has digits, for its keycaps, so neither alone is believed. Every family fontconfig
   prefers is tried, in its order.

@@ -1,5 +1,9 @@
-use std::{fmt, fs};
+use std::{
+    fmt, fs,
+    sync::{Arc, OnceLock},
+};
 
+use harfrust::{Font, Tag, font::Blob};
 use skrifa::{MetadataProvider, instance::Size};
 use swash::{CacheKey, FontRef, Setting, tag_from_bytes};
 
@@ -38,7 +42,8 @@ impl Manner {
 }
 
 pub struct Face {
-    data: Vec<u8>,
+    data: Arc<Vec<u8>>,
+    shaping: OnceLock<Option<Font>>,
     index: u32,
     offset: u32,
     key: CacheKey,
@@ -66,9 +71,18 @@ impl Face {
             path: path.clone(),
             source,
         })?;
-        let not_a_font = || Error::NotAFont { path: path.clone() };
 
-        let font = FontRef::from_index(&data, installed.index).ok_or_else(not_a_font)?;
+        Self::of(data, installed, manner, wanted)
+            .ok_or_else(|| Error::NotAFont { path: path.clone() })
+    }
+
+    pub(crate) fn of(
+        data: Vec<u8>,
+        installed: &Installed,
+        manner: Manner,
+        wanted: u16,
+    ) -> Option<Self> {
+        let font = FontRef::from_index(&data, installed.index)?;
         let offset = font.offset;
         let key = font.key;
         let has_table = |tag: &[u8; 4]| font.table(tag_from_bytes(tag)).is_some();
@@ -83,7 +97,7 @@ impl Face {
             weight >= f32::from(BOLD_ENOUGH)
         });
 
-        Ok(Self {
+        Some(Self {
             index: installed.index as u32,
             offset,
             key,
@@ -91,7 +105,8 @@ impl Face {
             weight,
             is_thickened: manner.is_bold() && wanted >= BOLD_ENOUGH && !is_heavy && !is_coloured,
             is_slanted: manner.is_italic() && !installed.is_slanted && !is_coloured,
-            data,
+            data: Arc::new(data),
+            shaping: OnceLock::new(),
         })
     }
 
@@ -114,6 +129,23 @@ impl Face {
 
     pub(crate) fn outlines(&self) -> Option<skrifa::FontRef<'_>> {
         skrifa::FontRef::from_index(&self.data, self.index).ok()
+    }
+
+    pub(crate) fn shaping(&self) -> Option<&Font> {
+        self.shaping
+            .get_or_init(|| {
+                let font = Font::new(Blob::Shared(Arc::clone(&self.data) as _), self.index)?;
+                let Some(weight) = self.weight else {
+                    return Some(font);
+                };
+
+                Some(
+                    font.instance_builder()
+                        .variations([(Tag::new(b"wght"), weight)])
+                        .build(),
+                )
+            })
+            .as_ref()
     }
 
     pub(crate) fn capital_at(&self, pixels: f32) -> Option<f32> {
@@ -145,6 +177,8 @@ impl Face {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, OnceLock};
+
     use swash::tag_from_bytes;
 
     use super::{Face, Manner};
@@ -161,7 +195,11 @@ mod tests {
 
         data[start..start + 2].copy_from_slice(&VERSION_BEFORE_CAPITALS_WERE_SAID);
 
-        Some(Face { data, ..*face })
+        Some(Face {
+            data: Arc::new(data),
+            shaping: OnceLock::new(),
+            ..*face
+        })
     }
 
     #[test]

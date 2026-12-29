@@ -35,8 +35,10 @@ Choices, each with what was passed over:
   it keeps only the first family fontconfig prefers. `fontique` binds libfontconfig.
 - **`simdutf8`** tells whether long runs are UTF-8, several times faster than the standard library, which is asked again
   where it says no, to learn how far they are.
-- **`swash`** for metrics, shaping and rasterizing, and **`skrifa`**, which it is built on, for the two hinters
+- **`swash`** for metrics and rasterizing, and **`skrifa`**, which it is built on, for the two hinters
   that `fitted.rs` joins and `swash` does not offer.
+- **`harfrust`** for shaping, which reads a font's tables with the crate `skrifa` does. The shaper of `swash` has no end to the work it takes on: two fonts in
+  a hundred with damaged tables kept it busy for good. `harfrust` gives up on its own.
 - **`pty-process`** starts a child on a pseudo-terminal behind a safe API, over `rustix`. Doing it here
   would take an `unsafe` step between fork and exec.
 - **`clap`** for the command line. **`toml`** for settings and themes.

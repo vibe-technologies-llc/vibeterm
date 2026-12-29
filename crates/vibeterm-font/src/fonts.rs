@@ -9,8 +9,9 @@ use std::{
     thread,
 };
 
+use harfrust::{Feature, Tag};
 use parking_lot::Mutex;
-use swash::{Attributes, FontRef, Setting, StringId, Style, Tag, tag_from_bytes};
+use swash::{Attributes, FontRef, StringId, Style};
 
 use crate::{
     Error, Face, Hinting, Manner, Result,
@@ -390,7 +391,7 @@ pub struct Typeface {
     pub family: String,
     faces: Arc<Faces>,
     pub(crate) fallback: Arc<[String]>,
-    pub(crate) features: Arc<[Setting<u16>]>,
+    pub(crate) features: Arc<[Feature]>,
 }
 
 impl Typeface {
@@ -401,14 +402,28 @@ impl Typeface {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn of_one(face: Face, from: &Installed) -> Self {
+        Self {
+            family: String::new(),
+            faces: Arc::new(Faces {
+                plain: Arc::new(face),
+                others: Manner::ALL.map(|_| Later {
+                    from: from.clone(),
+                    weight: from.weight,
+                    read: OnceLock::from(None),
+                }),
+            }),
+            fallback: Arc::default(),
+            features: Arc::default(),
+        }
+    }
+
     pub fn with_features(self, features: &[([u8; 4], u16)]) -> Self {
         Self {
             features: features
                 .iter()
-                .map(|(tag, value)| Setting {
-                    tag: tag_from_bytes(tag) as Tag,
-                    value: *value,
-                })
+                .map(|(tag, value)| Feature::new(Tag::new(tag), u32::from(*value), ..))
                 .collect(),
             ..self
         }

@@ -1,10 +1,10 @@
 use std::{collections::HashMap, fmt, sync::Arc};
 
+use harfrust::{Feature, Tag};
 use parking_lot::Mutex;
-use swash::shape::ShapeContext;
 use unicode_width::UnicodeWidthChar;
 
-use crate::{Lettering, Manner, Typeface, typesetter::measured};
+use crate::{Lettering, Manner, Typeface, shaping::Shaper, typesetter::measured};
 
 const MOST_KEPT: usize = 4096;
 
@@ -29,7 +29,7 @@ pub struct Line {
 
 #[derive(Default)]
 struct Kept {
-    shaping: ShapeContext,
+    shaping: Shaper,
     lines: HashMap<(u32, Manner), HashMap<Box<str>, Arc<Line>>>,
     count: usize,
 }
@@ -83,7 +83,7 @@ impl Prose {
         line
     }
 
-    fn set(&self, text: &str, pixels: f32, manner: Manner, shaping: &mut ShapeContext) -> Line {
+    fn set(&self, text: &str, pixels: f32, manner: Manner, shaping: &mut Shaper) -> Line {
         let face = self.typeface.face(manner);
         let mut line = Line::default();
         let mut left = text;
@@ -112,24 +112,17 @@ impl Prose {
                 .char_indices()
                 .find(|(_, letter)| !face.has(*letter))
                 .map_or(left.len(), |(place, _)| place);
-            let mut shaper = shaping
-                .builder(face.font())
-                .size(pixels)
-                .variations(face.variations())
-                .features([("calt", 0)])
-                .build();
+            let as_written = [Feature::new(Tag::new(b"calt"), 0, ..)];
 
-            shaper.add_str(&left[..end]);
-            shaper.shape_with(|shaped| {
-                for glyph in shaped.glyphs {
-                    line.signs.push(Placed {
-                        sign: Sign::Ours(glyph.id),
-                        x: line.width + glyph.x,
-                        y: glyph.y,
-                    });
-                    line.width += glyph.advance;
-                }
-            });
+            for shaped in shaping.shaped(face, &left[..end], pixels, &as_written) {
+                line.signs.push(Placed {
+                    sign: Sign::Ours(shaped.glyph),
+                    x: line.width + shaped.x,
+                    y: shaped.y,
+                });
+                line.width += shaped.advance;
+            }
+
             left = &left[end..];
         }
 
