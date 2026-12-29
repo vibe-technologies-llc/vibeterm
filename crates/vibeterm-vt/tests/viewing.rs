@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
-use vibeterm_vt::{By, Point, Reason, Scroll, Terminal, View};
+use vibeterm_vt::{By, Match, Point, Reason, Scroll, Searching, Terminal, View};
 
-use crate::{CELL, fed, feed};
+use crate::{CELL, fed, feed, sized};
 
 fn seen(terminal: &mut Terminal, view: &mut View) -> Vec<usize> {
     terminal.look(view, None);
@@ -141,6 +141,171 @@ fn a_search_finds_text_over_wrapped_rows_and_goes_to_it() {
     assert_eq!(terminal.text_seen()[0], "xxNeed");
     assert_eq!(terminal.search("Needle"), 1);
     assert_eq!(terminal.search("nothing"), 0);
+}
+
+fn search_by_pieces(terminal: &mut Terminal, wanted: &str, piece: usize) -> Vec<Match> {
+    let mut searching = Searching::new(wanted);
+
+    while terminal.search_up_to(&mut searching, piece) {}
+
+    let count = terminal.take_matches(searching);
+
+    assert_eq!(count, terminal.matches().len());
+    terminal.matches().to_vec()
+}
+
+#[test]
+fn a_search_in_pieces_of_any_size_finds_what_one_piece_finds() {
+    const LETTERS: [char; 8] = ['a', 'b', 'A', 'B', '漢', '字', ' ', 'c'];
+
+    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+
+    for _ in 0..8 {
+        let mut text = String::new();
+
+        for _ in 0..350 {
+            if next().is_multiple_of(19) {
+                text.push_str("\r\n");
+            } else {
+                text.push(LETTERS[(next() as usize) % LETTERS.len()]);
+            }
+        }
+
+        let mut terminal = fed(7, 4, &text);
+
+        for wanted in ["a", "aa", "ab", "Ab", "漢a", "a漢", "漢ab", "aaa"] {
+            let expected_count = terminal.search(wanted);
+            let expected = terminal.matches().to_vec();
+
+            assert_eq!(expected_count, expected.len());
+
+            for piece in [1, 2, 3, 5, 7, 11, 17, 32, 64] {
+                assert_eq!(
+                    search_by_pieces(&mut terminal, wanted, piece),
+                    expected,
+                    "wanted {wanted:?} in pieces of {piece}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_match_over_a_cut_in_a_long_wrapped_line_is_found_without_overlap() {
+    let long = format!("{}0123456789abcdef{}", "a".repeat(31), "b".repeat(25));
+    let mut terminal = fed(4, 3, &long);
+
+    for wanted in ["aa", "aaa", "0123456789abcdef", "a0123456"] {
+        terminal.search(wanted);
+
+        let expected = terminal.matches().to_vec();
+
+        assert!(!expected.is_empty(), "{wanted}");
+
+        for piece in [1, 4, 8, 12] {
+            let found = search_by_pieces(&mut terminal, wanted, piece);
+
+            assert_eq!(found, expected, "wanted {wanted:?} in pieces of {piece}");
+            assert!(found.windows(2).all(|pair| pair[0].to <= pair[1].from));
+        }
+    }
+}
+
+#[test]
+fn output_between_pieces_keeps_the_search_whole_and_drops_gone_lines() {
+    let mut terminal = Terminal::new(
+        vibeterm_vt::Settings {
+            size: sized(8, 3),
+            cell: CELL,
+            scrollback_lines: 6,
+            cursor: vibeterm_vt::CursorShape::Block,
+            cursor_blinks: false,
+        },
+        vibeterm_vt::Colours::default(),
+    );
+
+    feed(&mut terminal, "needle1\r\nx\r\nx\r\nneedle2\r\nx\r\nx");
+
+    let mut searching = Searching::new("needle");
+
+    assert!(terminal.search_up_to(&mut searching, 8));
+
+    feed(&mut terminal, "\r\ny\r\ny\r\ny\r\ny\r\nneedle3");
+
+    while terminal.search_up_to(&mut searching, 8) {}
+
+    terminal.take_matches(searching);
+
+    let got = terminal.matches().to_vec();
+
+    terminal.search("needle");
+
+    assert_eq!(got, terminal.matches());
+    assert_eq!(got.len(), 2);
+}
+
+#[test]
+fn a_resize_or_clear_between_pieces_starts_the_search_again() {
+    let mut terminal = fed(6, 3, "xxNeedle\r\nmid\r\nneedle\r\nend\r\nmore\r\nlast");
+
+    let mut searching = Searching::new("needle");
+
+    assert!(terminal.search_up_to(&mut searching, 6));
+
+    terminal.resize(sized(10, 3), CELL);
+
+    while terminal.search_up_to(&mut searching, 6) {}
+
+    terminal.take_matches(searching);
+
+    let resized = terminal.matches().to_vec();
+
+    terminal.search("needle");
+
+    assert_eq!(resized, terminal.matches());
+    assert_eq!(resized.len(), 2);
+
+    let mut searching = Searching::new("needle");
+
+    assert!(terminal.search_up_to(&mut searching, 10));
+
+    feed(&mut terminal, "\x1b[?1049hneedle on alt");
+
+    while terminal.search_up_to(&mut searching, 10) {}
+
+    terminal.take_matches(searching);
+
+    let on_alt = terminal.matches().to_vec();
+
+    terminal.search("needle");
+
+    assert_eq!(on_alt, terminal.matches());
+    assert_eq!(on_alt.len(), 1);
+
+    feed(&mut terminal, "\x1b[?1049l");
+
+    let mut searching = Searching::new("needle");
+
+    assert!(terminal.search_up_to(&mut searching, 10));
+
+    terminal.forget_the_scrollback();
+
+    while terminal.search_up_to(&mut searching, 10) {}
+
+    terminal.take_matches(searching);
+
+    let cleared = terminal.matches().to_vec();
+
+    terminal.search("needle");
+
+    assert_eq!(cleared, terminal.matches());
 }
 
 #[test]

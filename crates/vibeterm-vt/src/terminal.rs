@@ -8,6 +8,7 @@ mod hidden;
 mod marking;
 mod pictures;
 mod prompts;
+mod searching;
 mod viewing;
 mod writing;
 
@@ -20,6 +21,7 @@ pub use hidden::Hidden;
 pub use marking::Step;
 pub use pictures::{Placement, Shown, Spot};
 pub use prompts::Reach;
+pub use searching::Searching;
 use vibeterm_core::{CellSize, GridSize, Position, Rgb};
 use vibeterm_image::{Job, Store};
 pub use viewing::{LinkSeen, Scroll};
@@ -108,6 +110,7 @@ pub struct Terminal {
     skimmed: Vec<Range<usize>>,
     matches: Vec<Match>,
     match_shown: usize,
+    lines_era: u64,
 }
 
 impl Terminal {
@@ -163,6 +166,7 @@ impl Terminal {
             skimmed: Vec::new(),
             matches: Vec::new(),
             match_shown: 0,
+            lines_era: 0,
         }
     }
 
@@ -292,6 +296,7 @@ impl Terminal {
         self.marker = None;
         self.prompt = None;
         self.matches.clear();
+        self.lines_era = self.lines_era.wrapping_add(1);
         self.margins = Margins::whole(size);
         self.tab_stops = tab_stops(size);
 
@@ -412,6 +417,7 @@ impl Terminal {
         mem::swap(&mut fresh.events, &mut self.events);
         mem::swap(&mut fresh.replies, &mut self.replies);
         fresh.parser = parser;
+        fresh.lines_era = self.lines_era.wrapping_add(1);
 
         *self = fresh;
         self.tell(Event::Titled(String::new()));

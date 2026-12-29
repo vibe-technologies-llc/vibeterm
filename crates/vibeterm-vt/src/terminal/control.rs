@@ -731,6 +731,7 @@ impl Terminal {
         self.selection = None;
         self.marker = None;
         self.matches.clear();
+        self.lines_era = self.lines_era.wrapping_add(1);
         self.is_all_changed = true;
     }
 
@@ -925,6 +926,7 @@ impl Terminal {
         self.settle();
         self.selection = None;
         self.matches.clear();
+        self.lines_era = self.lines_era.wrapping_add(1);
         self.is_all_changed = true;
         self.forget_what_left_the_history();
     }

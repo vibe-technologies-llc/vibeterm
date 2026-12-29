@@ -35,7 +35,7 @@ pub use crate::{
     status::{Doing, Need, Status},
     terminal::{
         Caret, Found, Hidden, LineAloud, LinkSeen, PathSeen, Placement, Reach, Read, ScreenAloud,
-        Scroll, Settings, Shown, Spot, Step, Terminal,
+        Scroll, Searching, Settings, Shown, Spot, Step, Terminal,
     },
     view::{CursorSeen, CursorShape, Highlight, Reason, RowSeen, View},
 };

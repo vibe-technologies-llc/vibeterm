@@ -10,7 +10,6 @@ use crate::{
 };
 
 const BREAKS_WORDS: &str = " \t\"'`()[]{}<>|,;│";
-const MOST_MATCHES: usize = 10_000;
 const MOST_FAILED_SHOWN: usize = 256;
 const MOST_ROWS_JOINED: u64 = 128;
 const LONGEST_ADDRESS: usize = 4096;
@@ -647,125 +646,9 @@ impl Terminal {
         })
     }
 
-    pub fn search(&mut self, wanted: &str) -> usize {
-        self.matches.clear();
-        self.match_shown = 0;
-
-        if wanted.is_empty() {
-            return 0;
-        }
-
-        let minds_case = wanted.chars().any(char::is_uppercase);
-        let folded = |letter: char| {
-            if minds_case {
-                letter
-            } else {
-                letter.to_lowercase().next().unwrap_or(letter)
-            }
-        };
-        let wanted: Vec<char> = wanted.chars().map(folded).collect();
-
-        let end = self.first_line_on_screen() + u64::from(self.settings.size.rows.get());
-        let mut line = if self.is_alternate {
-            0
-        } else {
-            self.history.first_line()
-        };
-        let mut letters: Vec<(char, Edge)> = Vec::new();
-        let mut matches = Vec::new();
-
-        while line < end {
-            letters.clear();
-
-            loop {
-                let Some(row) = self.row_of(line) else {
-                    line += 1;
-                    break;
-                };
-
-                for (column, cell) in (0..).zip(row.cells()) {
-                    if matches!(cell.span, Span::One | Span::Two) {
-                        letters.push((folded(cell.letter), Edge { line, column }));
-                    }
-                }
-
-                line += 1;
-
-                if !row.goes_on {
-                    break;
-                }
-            }
-
-            let mut place = 0;
-
-            while place + wanted.len() <= letters.len() {
-                let is_here = letters[place..]
-                    .iter()
-                    .zip(&wanted)
-                    .all(|((letter, _), wanted)| letter == wanted);
-
-                if !is_here {
-                    place += 1;
-                    continue;
-                }
-
-                matches.push(Match {
-                    from: letters[place].1,
-                    to: self.past(letters[place + wanted.len() - 1].1),
-                });
-                place += wanted.len();
-            }
-        }
-
-        let over = matches.len().saturating_sub(MOST_MATCHES);
-
-        matches.drain(..over);
-        self.matches = matches;
-        self.match_shown = self.matches.len().saturating_sub(1);
-        self.show_the_match();
-        self.matches.len()
-    }
-
-    pub fn next_match(&mut self, is_forward: bool) -> usize {
-        let count = self.matches.len();
-
-        if count > 0 {
-            let step = if is_forward { 1 } else { count - 1 };
-
-            self.match_shown = (self.match_shown + step) % count;
-            self.show_the_match();
-        }
-
-        self.match_shown
-    }
-
     pub fn has_nothing_to_show(&self) -> bool {
         self.lines_kept() == 0
             && (0..self.settings.size.rows.get()).all(|row| self.grid().whole_row(row).is_blank())
-    }
-
-    pub fn stop_searching(&mut self) {
-        self.matches.clear();
-        self.match_shown = 0;
-    }
-
-    fn show_the_match(&mut self) {
-        let Some(shown) = self.matches.get(self.match_shown) else {
-            return;
-        };
-
-        let rows = u64::from(self.settings.size.rows.get());
-        let top = self.first_line_seen();
-        let line = shown.from.line;
-
-        if (top..top + rows).contains(&line) {
-            return;
-        }
-
-        let wanted_top = line.saturating_sub(rows / 2);
-        let offset = self.first_line_on_screen().saturating_sub(wanted_top);
-
-        self.scroll(Scroll::To(offset as usize));
     }
 
     pub fn text_seen(&self) -> Vec<String> {
