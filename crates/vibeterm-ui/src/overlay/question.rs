@@ -1,4 +1,4 @@
-use vibeterm_core::{Key, KeyEvent, Stroke};
+use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
 
 use super::{Room, draw_choice};
 use crate::{Entrance, Ink, Measure, Rect, Size, Sketch};
@@ -84,7 +84,9 @@ impl<T> Question<T> {
     }
 
     pub fn typed(&mut self, event: &KeyEvent) -> Option<Answer> {
-        if event.stroke == Stroke::Release {
+        let held = event.modifiers.without_locks();
+
+        if event.stroke == Stroke::Release || !(held & !Modifiers::SHIFT).is_empty() {
             return None;
         }
 
@@ -325,5 +327,48 @@ mod tests {
         assert_eq!(laid.card.shared_with(&WINDOW), laid.card);
         assert!(laid.lines.bottom() < laid.yes.y && laid.yes.bottom() < laid.card.bottom());
         assert_eq!(question.typed(&press(Key::Enter)), Some(Answer::No));
+    }
+
+    #[test]
+    fn a_question_ignores_keys_held_with_control_alt_or_super_and_keeps_shift_and_locks() {
+        let mut question = Question::new("Paste?".to_owned(), String::new(), "Paste", ());
+
+        for held in [
+            Modifiers::CONTROL,
+            Modifiers::ALT,
+            Modifiers::SUPER,
+            Modifiers::CONTROL | Modifiers::SHIFT,
+        ] {
+            for key in [
+                Key::Letter('y'),
+                Key::Letter('n'),
+                Key::Letter(' '),
+                Key::Enter,
+                Key::Escape,
+                Key::Tab,
+                Key::Left,
+                Key::Right,
+            ] {
+                assert_eq!(question.typed(&KeyEvent::pressed(key, held)), None);
+                assert!(question.is_about_to_say_yes());
+            }
+        }
+
+        assert_eq!(
+            question.typed(&KeyEvent::pressed(Key::Tab, Modifiers::SHIFT)),
+            None
+        );
+        assert!(!question.is_about_to_say_yes());
+        assert_eq!(
+            question.typed(&KeyEvent::pressed(
+                Key::Letter('y'),
+                Modifiers::CAPS_LOCK | Modifiers::NUM_LOCK,
+            )),
+            Some(Answer::Yes)
+        );
+        assert_eq!(
+            question.typed(&KeyEvent::pressed(Key::Letter('n'), Modifiers::CAPS_LOCK)),
+            Some(Answer::No)
+        );
     }
 }
