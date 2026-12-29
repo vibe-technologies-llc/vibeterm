@@ -678,4 +678,46 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_tab_typing_in_all_shows_its_sign_only_while_panes_are_seen() {
+        let catalog = Catalog::shipped();
+        let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
+        let measure = measure();
+        let mut first = tab("left");
+
+        first.join(tab("right"), first.focused(), crate::Side::Right);
+
+        let mut tabs = Tabs::with(first);
+        let signs = |tabs: &Tabs| -> usize {
+            let chrome = Chrome::laid_out(tabs, WINDOW, &measure, LOOK);
+            let mut sketch = Sketch::new(&wear, &measure);
+
+            chrome.draw(tabs, None, LOOK, &mut sketch);
+
+            sketch
+                .shapes
+                .iter()
+                .filter(|shape| {
+                    matches!(
+                        shape,
+                        Shape::Icon {
+                            icon: crate::Icon::Together,
+                            ..
+                        }
+                    )
+                })
+                .count()
+        };
+
+        assert_eq!(signs(&tabs), 0);
+
+        tabs.focused_mut().types_in_all = true;
+
+        assert_eq!(signs(&tabs), 1);
+
+        tabs.focused_mut().is_filled_by_one = true;
+
+        assert_eq!(signs(&tabs), 0);
+    }
 }

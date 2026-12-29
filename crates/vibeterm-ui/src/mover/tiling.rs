@@ -19,6 +19,7 @@ pub struct Tiled {
     pub laid: Rect,
     pub to: Rect,
     pub is_lit: bool,
+    pub is_together: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +38,7 @@ pub struct Tile {
     pub moved: (f32, f32),
     pub veil: f32,
     pub lit: f32,
+    pub together: f32,
     pub is_over: bool,
     pub folds: bool,
 }
@@ -56,6 +58,8 @@ struct Placed {
     presence: Spring,
     lit: Spring,
     is_lit: bool,
+    together: Spring,
+    is_together: bool,
     going: Going,
     hangs_by: Option<Side>,
 }
@@ -108,6 +112,8 @@ impl Placed {
             presence: Spring::resting(1.0),
             lit: Spring::resting(0.0),
             is_lit: false,
+            together: Spring::resting(0.0),
+            is_together: false,
             going: Going::Here,
             hangs_by: None,
         }
@@ -138,6 +144,9 @@ impl Placed {
         is_moving |= self
             .lit
             .go(share_of(self.is_lit), step, COMES, NEARLY_THERE);
+        is_moving |= self
+            .together
+            .go(share_of(self.is_together), step, COMES, NEARLY_THERE);
 
         for (side, to) in self.sides.iter_mut().zip(to) {
             is_moving |= side.go(to, step, COMES, NEAR);
@@ -176,11 +185,14 @@ impl Tiling {
                          laid,
                          to,
                          is_lit,
+                         is_together,
                      }| {
                         let resting = Placed {
                             laid: *laid,
                             lit: Spring::resting(share_of(*is_lit)),
                             is_lit: *is_lit,
+                            together: Spring::resting(share_of(*is_together)),
+                            is_together: *is_together,
                             ..Placed::resting(*to)
                         };
 
@@ -263,6 +275,7 @@ impl Tiling {
             laid,
             to,
             is_lit,
+            is_together,
         } in &tiles.panes
         {
             let placed = self.placed.entry(*pane).or_insert_with(|| {
@@ -279,6 +292,7 @@ impl Tiling {
             placed.laid = *laid;
             placed.to = *to;
             placed.is_lit = *is_lit;
+            placed.is_together = *is_together;
             placed.going = Going::Here;
         }
 
@@ -288,6 +302,7 @@ impl Tiling {
             }
 
             placed.is_lit = false;
+            placed.is_together = false;
 
             if tiles.filler.is_some() {
                 placed.going = Going::Under;
@@ -334,6 +349,7 @@ impl Tiling {
             moved: (moved.0 + drifted.0, moved.1),
             veil: 1.0 - placed.presence.at.clamp(0.0, 1.0) * drifted.1,
             lit: placed.lit.at.clamp(0.0, 1.0),
+            together: placed.together.at.clamp(0.0, 1.0),
             is_over: [self.filler, self.pulled, self.let_go_of].contains(&Some(pane)),
             folds: placed.going == Going::Away,
         })
@@ -446,6 +462,7 @@ mod tests {
                         laid: *rect,
                         to: *rect,
                         is_lit: false,
+                        is_together: false,
                     })
                     .collect(),
                 filler,
@@ -614,6 +631,7 @@ mod tests {
                 laid,
                 to,
                 is_lit: false,
+                is_together: false,
             })
             .collect(),
             filler: None,
@@ -659,6 +677,7 @@ mod tests {
                     laid: rect,
                     to: rect,
                     is_lit: pane == lit,
+                    is_together: false,
                 })
                 .to_vec(),
             filler: None,

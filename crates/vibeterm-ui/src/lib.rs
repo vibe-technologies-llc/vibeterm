@@ -34,6 +34,6 @@ pub use crate::{
     shape::{Along, Coming, Entrance, Gaps, Glider, Icon, Lettered, Moving, Shape, Tint, Word},
     sketch::{Ink, Sketch},
     split::{Divider, Landing, Parted, Side, Split},
-    tabs::{Closed, Mark, Pane, PaneId, State, Tab, TabId, Tabs, Working},
+    tabs::{Closed, Hearing, Mark, Pane, PaneId, State, Tab, TabId, Tabs, Working, who_hears},
     wear::{Wear, contrast, mixed},
 };

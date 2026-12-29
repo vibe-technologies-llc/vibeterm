@@ -104,10 +104,43 @@ impl Pane {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hearing {
+    pub pane: PaneId,
+    pub is_focused: bool,
+    pub hides_input: bool,
+    pub is_lost: bool,
+    pub has_ended: bool,
+}
+
+pub fn who_hears(types_in_all: bool, is_filled_by_one: bool, panes: &[Hearing]) -> Vec<PaneId> {
+    let can_hear = |pane: &Hearing| !pane.is_lost && !pane.has_ended;
+    let focused = panes.iter().find(|pane| pane.is_focused);
+
+    if !types_in_all || is_filled_by_one {
+        return focused
+            .filter(|pane| can_hear(pane))
+            .map(|pane| pane.pane)
+            .into_iter()
+            .collect();
+    }
+
+    if let Some(focused) = focused.filter(|pane| can_hear(pane) && pane.hides_input) {
+        return vec![focused.pane];
+    }
+
+    panes
+        .iter()
+        .filter(|pane| can_hear(pane) && !pane.hides_input)
+        .map(|pane| pane.pane)
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tab {
     pub id: TabId,
     pub is_filled_by_one: bool,
+    pub types_in_all: bool,
     panes: Vec<Pane>,
     split: Split,
     focused: PaneId,
@@ -119,10 +152,24 @@ impl Tab {
         Self {
             id: TabId::another(),
             is_filled_by_one: false,
+            types_in_all: false,
             split: Split::One(pane.id),
             focused: pane.id,
             panes: vec![pane],
             given: None,
+        }
+    }
+
+    pub fn is_typing_in_all(&self) -> bool {
+        self.types_in_all && self.is_split() && !self.is_filled_by_one
+    }
+
+    pub fn move_beside(&mut self, pane: PaneId, other: PaneId, side: Side) {
+        let was_typing_in_all = self.types_in_all;
+
+        if let Some(pulled) = self.take_out(pane) {
+            self.join(pulled, other, side);
+            self.types_in_all = was_typing_in_all;
         }
     }
 
@@ -190,6 +237,10 @@ impl Tab {
 
         self.split = left;
         self.is_filled_by_one = false;
+
+        if !self.is_split() {
+            self.types_in_all = false;
+        }
 
         if self.focused == id {
             self.focused = self.split.first();
@@ -456,7 +507,7 @@ impl Tabs {
 
 #[cfg(test)]
 mod tests {
-    use super::{Closed, Mark, Pane, PaneId, State, Tab, TabId, Tabs, Working};
+    use super::{Closed, Hearing, Mark, Pane, PaneId, State, Tab, TabId, Tabs, Working, who_hears};
     use crate::Side;
 
     fn tab(title: &str) -> Tab {
@@ -729,5 +780,180 @@ mod tests {
 
         assert_eq!(tab.given_name(), Some("main"));
         assert_eq!(tab.title(), "main");
+    }
+
+    #[test]
+    fn typing_in_all_stays_across_tabs_and_joins_and_ends_when_one_pane_is_left() {
+        let (mut tab, [left, right]) = split();
+
+        tab.types_in_all = true;
+
+        assert!(tab.is_typing_in_all());
+
+        tab.is_filled_by_one = true;
+
+        assert!(!tab.is_typing_in_all());
+
+        tab.is_filled_by_one = false;
+
+        assert!(tab.is_typing_in_all());
+
+        let mut tabs = Tabs::with(tab);
+
+        let first = tabs.focused().id;
+
+        tabs.open_beside_the_focused(self::tab("other"));
+
+        assert!(!tabs.focused().is_typing_in_all());
+        assert!(tabs.tab(first).unwrap().is_typing_in_all());
+
+        tabs.focus(first);
+
+        let moved = tabs.focused().clone();
+
+        assert!(moved.is_typing_in_all());
+
+        let third_tab = self::tab("third");
+        let third = third_tab.focused();
+
+        tabs.focused_mut().join(third_tab, right, Side::Below);
+
+        assert!(tabs.focused().is_typing_in_all());
+
+        let split_off = tabs.focused_mut().take_out(third).unwrap();
+
+        assert!(!split_off.types_in_all);
+        assert!(tabs.focused().is_typing_in_all());
+
+        tabs.focused_mut().move_beside(right, left, Side::Below);
+
+        assert!(tabs.focused().is_typing_in_all());
+
+        let alone = tabs.focused_mut().take_out(right).unwrap();
+
+        assert!(!alone.types_in_all);
+        assert!(!tabs.focused().types_in_all);
+        assert!(!tabs.focused().is_typing_in_all());
+    }
+
+    #[test]
+    fn who_hears_respects_filled_secret_lost_and_ended_panes() {
+        let [a, b, c] = [(); 3].map(|()| PaneId::another());
+        let plain = |pane, is_focused| Hearing {
+            pane,
+            is_focused,
+            hides_input: false,
+            is_lost: false,
+            has_ended: false,
+        };
+        let secret = |pane, is_focused| Hearing {
+            hides_input: true,
+            ..plain(pane, is_focused)
+        };
+        let lost = |pane, is_focused| Hearing {
+            is_lost: true,
+            ..plain(pane, is_focused)
+        };
+        let ended = |pane, is_focused| Hearing {
+            has_ended: true,
+            ..plain(pane, is_focused)
+        };
+
+        type Case<'a> = (&'a str, bool, bool, Vec<Hearing>, Vec<PaneId>);
+
+        let cases: &[Case<'_>] = &[
+            (
+                "off sends only to focused",
+                false,
+                false,
+                vec![plain(a, true), plain(b, false)],
+                vec![a],
+            ),
+            (
+                "on sends to every plain pane",
+                true,
+                false,
+                vec![plain(a, true), plain(b, false), plain(c, false)],
+                vec![a, b, c],
+            ),
+            (
+                "filled sends only to focused",
+                true,
+                true,
+                vec![plain(a, true), plain(b, false)],
+                vec![a],
+            ),
+            (
+                "unfocused secret is left out",
+                true,
+                false,
+                vec![plain(a, true), secret(b, false), plain(c, false)],
+                vec![a, c],
+            ),
+            (
+                "focused secret leaves out all others",
+                true,
+                false,
+                vec![secret(a, true), plain(b, false), plain(c, false)],
+                vec![a],
+            ),
+            (
+                "both secret sends only to focused",
+                true,
+                false,
+                vec![secret(a, true), secret(b, false)],
+                vec![a],
+            ),
+            (
+                "unfocused lost pane is passed over",
+                true,
+                false,
+                vec![plain(a, true), lost(b, false), plain(c, false)],
+                vec![a, c],
+            ),
+            (
+                "focused lost pane is passed over while others hear",
+                true,
+                false,
+                vec![lost(a, true), plain(b, false)],
+                vec![b],
+            ),
+            (
+                "focused lost pane when off sends to none",
+                false,
+                false,
+                vec![lost(a, true), plain(b, false)],
+                vec![],
+            ),
+            (
+                "unfocused ended pane is passed over",
+                true,
+                false,
+                vec![plain(a, true), ended(b, false)],
+                vec![a],
+            ),
+            (
+                "focused ended pane when off sends to none",
+                false,
+                false,
+                vec![ended(a, true), plain(b, false)],
+                vec![],
+            ),
+            (
+                "focused ended pane when on passes over it and secret",
+                true,
+                false,
+                vec![ended(a, true), secret(b, false), plain(c, false)],
+                vec![c],
+            ),
+        ];
+
+        for (label, types_in_all, is_filled_by_one, panes, expected) in cases {
+            assert_eq!(
+                who_hears(*types_in_all, *is_filled_by_one, panes),
+                *expected,
+                "{label}"
+            );
+        }
     }
 }

@@ -199,7 +199,12 @@ fn wanted(tab: &Tab, is_focused: bool, measure: &Measure) -> f32 {
     } else {
         0.0
     };
-    let around = measure.of(LEFT + width_of_a_sign(tab) + BETWEEN + RIGHT);
+    let together = if tab.is_typing_in_all() {
+        measure.of(14.0 + 5.0)
+    } else {
+        0.0
+    };
+    let around = measure.of(LEFT + width_of_a_sign(tab) + BETWEEN + RIGHT) + together;
     let folder = tab.name().folder.as_ref().map_or(0.0, |folder| {
         measure.width_of(folder) + measure.of(BEFORE_A_FOLDER)
     });
@@ -377,12 +382,19 @@ fn draw_tab(tab: &Tab, placed: &Placed, seen: &Seen<'_>, on: &mut Sketch<'_>) {
         on.of(width_of_a_sign(tab)),
         rect.height,
     );
-    let left = glyph.right() + on.of(BETWEEN);
+    let mut left = glyph.right() + on.of(BETWEEN);
 
     if tab.is_split() {
         draw_map(tab, glyph, on);
     } else {
         draw_state(state, glyph, behind, on);
+    }
+
+    if tab.is_typing_in_all() {
+        let sign = Rect::new(left, rect.y, on.of(14.0), rect.height);
+
+        on.icon_within(sign, 14.0, Icon::Together, wear.together, behind);
+        left = sign.right() + on.of(5.0);
     }
 
     let mut right = rect.right() - on.of(RIGHT);

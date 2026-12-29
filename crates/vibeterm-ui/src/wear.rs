@@ -24,6 +24,7 @@ pub struct Wear {
     pub accent: Rgb,
     pub accent_ink: Rgb,
     pub on_accent: Rgb,
+    pub together: Rgb,
     pub danger: Rgb,
     pub warning: Rgb,
     pub success: Rgb,
@@ -48,6 +49,7 @@ impl Wear {
             accent: between(|wear| wear.accent),
             accent_ink: between(|wear| wear.accent_ink),
             on_accent: between(|wear| wear.on_accent),
+            together: between(|wear| wear.together),
             danger: between(|wear| wear.danger),
             warning: between(|wear| wear.warning),
             success: between(|wear| wear.success),
@@ -69,6 +71,15 @@ impl Wear {
             .find(|colour| contrast(*colour, accent) >= ON_ACCENT)
             .unwrap_or(BLACK);
 
+        let danger = ink(theme.normal[1]);
+        let warning = ink(theme.normal[3]);
+        let info = ink(theme.normal[4]);
+
+        let together = [warning, danger, info]
+            .into_iter()
+            .find(|colour| apart(*colour, accent) >= 80.0)
+            .unwrap_or(danger);
+
         Self {
             ground: theme.background,
             floor: floor_under(theme),
@@ -83,12 +94,21 @@ impl Wear {
             accent,
             accent_ink: ink(theme.accent),
             on_accent,
-            danger: ink(theme.normal[1]),
-            warning: ink(theme.normal[3]),
+            together,
+            danger,
+            warning,
             success: ink(theme.normal[2]),
-            info: ink(theme.normal[4]),
+            info,
         }
     }
+}
+
+fn apart(one: Rgb, other: Rgb) -> f32 {
+    let red = f32::from(one.red) - f32::from(other.red);
+    let green = f32::from(one.green) - f32::from(other.green);
+    let blue = f32::from(one.blue) - f32::from(other.blue);
+
+    (red * red + green * green + blue * blue).sqrt()
 }
 
 fn floor_under(theme: &Theme) -> Rgb {
@@ -189,6 +209,8 @@ mod tests {
 
             assert_ne!(wear.floor, wear.ground, "{name}");
             assert!(contrast(wear.accent, wear.floor) >= 2.5, "{name}");
+            assert_ne!(wear.together, wear.accent, "{name}");
+            assert!(contrast(wear.together, wear.floor) >= 2.5, "{name}");
         }
     }
 

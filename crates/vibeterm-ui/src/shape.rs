@@ -53,6 +53,7 @@ pub enum Icon {
     NotEqual,
     Arrow,
     Lock,
+    Together,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

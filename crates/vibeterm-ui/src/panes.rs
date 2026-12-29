@@ -40,6 +40,7 @@ pub struct Panes<'a> {
     pub pointed: Option<PanePart>,
     pub pulled: Option<usize>,
     pub is_active: bool,
+    pub hearing: &'a [PaneId],
 }
 
 impl PanePart {
@@ -111,10 +112,21 @@ impl PaneBar {
             width: on.of(STATE),
             ..self.rect
         };
-        let left = sign.right() + on.of(6.0);
+        let mut left = sign.right() + on.of(6.0);
         let mut right = self.filling.x - on.of(4.0);
 
         draw_state(pane.state(), sign, behind, on);
+
+        if panes.tab.is_typing_in_all() && panes.hearing.contains(&self.pane) {
+            let badge = Rect {
+                x: left,
+                width: on.of(14.0),
+                ..self.rect
+            };
+
+            on.icon_within(badge, 14.0, Icon::Together, wear.together, behind);
+            left = badge.right() + on.of(6.0);
+        }
 
         if panes.tab.is_filled_by_one {
             let told = format!("1 of {}", panes.tab.panes().len());
@@ -322,6 +334,7 @@ mod tests {
                 pointed: Some(PanePart::Close(first)),
                 pulled: Some(0),
                 is_active: true,
+                hearing: &[],
             }
             .draw(&mut sketch);
             draw_what_is_pulled("claude", (890.0, 530.0), BODY, &mut sketch);
@@ -339,5 +352,62 @@ mod tests {
 
             assert_eq!((landing.x, landing.y), (8.0, 286.0));
         }
+    }
+
+    #[test]
+    fn the_together_sign_appears_only_on_panes_that_hear_and_never_when_filled() {
+        let catalog = Catalog::shipped();
+        let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
+        let measure = Measure::like(1.0, 8.0, 17.0);
+        let mut tab = split();
+
+        let first = tab.panes()[0].id;
+        let second = tab.panes()[1].id;
+        let parted = in_cards(tab.split(), BODY, &measure);
+        let bars: Vec<PaneBar> = parted
+            .panes
+            .iter()
+            .map(|(pane, rect)| PaneBar::over(*pane, *rect, &measure))
+            .collect();
+
+        let signs = |tab: &Tab, hearing: &[crate::PaneId]| -> usize {
+            let mut sketch = Sketch::new(&wear, &measure);
+
+            Panes {
+                tab,
+                bars: &bars,
+                dividers: &parted.dividers,
+                pointed: None,
+                pulled: None,
+                is_active: true,
+                hearing,
+            }
+            .draw(&mut sketch);
+
+            sketch
+                .shapes
+                .iter()
+                .filter(|shape| {
+                    matches!(
+                        shape,
+                        Shape::Icon {
+                            icon: crate::Icon::Together,
+                            ..
+                        }
+                    )
+                })
+                .count()
+        };
+
+        assert_eq!(signs(&tab, &[first, second]), 0);
+
+        tab.types_in_all = true;
+
+        assert_eq!(signs(&tab, &[first, second]), 2);
+        assert_eq!(signs(&tab, &[first]), 1);
+
+        tab.is_filled_by_one = true;
+
+        assert_eq!(signs(&tab, &[first, second]), 0);
     }
 }
