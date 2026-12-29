@@ -79,6 +79,7 @@ handed to others is built for a baseline.
 ## Profiles
 
 - `dev` optimizes every dependency, and `vibeterm-vt`, `vibeterm-image` and `vibeterm-font` a little, since a
-  terminal that parses at `opt-level = 0` cannot be judged by using it.
+  terminal that parses at `opt-level = 0` cannot be judged by using it. `swash` goes without checks for overflow, as it
+  ships: it counts on wrapping where a font is damaged.
 - `release` is one codegen unit with fat LTO, and keeps no path of the machine that built it.
 - `profiling` is `release` with symbols.
