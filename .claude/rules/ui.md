@@ -22,7 +22,7 @@ paths:
   named by its own name where one was given (`Rename`), else by the pane that has the keys, and told of by the one
   that needs the person most (`the_pane_that_presses_most`). One pane may fill the tab (`is_filled_by_one`) without
   the others ending. A split tab may send what is typed to every pane (`types_in_all`, decided per pane by
-  `who_hears`, never while `is_filled_by_one` or across a pane that hides input, ending when one pane is left); each
+  `who_hears`, never while `is_filled_by_one` or across a pane that hides input on this machine (one behind ssh cannot be told), ending when one pane is left); each
   pane that hears and its tab carry `Icon::Together` and the card edge wears `Wear::together`.
 - **Panes are cards on a floor** (`in_cards`), only where there are several, or one of several that fills the tab. A card is
   the terminal's own ground with round corners, and the floor (`Wear::floor`) is a shade away from it, as is the

@@ -52,8 +52,11 @@ Recipes for Arch, Fedora, Debian, Flatpak and a plain tarball are in [`packaging
 Drag a tab, or a window with a single tab, near an edge of a terminal and it splits there; where it will land is
 shown first. A pane is dragged by its title in the same way: to another edge, onto another pane to change places,
 onto the tabs to become one, or out to a window of its own. Dividers are dragged too, and a double click on one
-makes the panes even. `Type into every pane of the tab` (`type-in-all`) sends what is typed to every pane of a split
-tab at once, with a sign on each that hears and never into or out of a hidden password prompt. The notification of an agent that waits has a button that goes straight to it.
+makes the panes even. The notification of an agent that waits has a button that goes straight to it.
+
+`Type into every pane of the tab` (`type-in-all`) sends what is typed to every pane of a split tab, with a sign on
+each that hears. What is typed at a hidden password prompt of this machine stays in that pane; a prompt on another
+machine, seen through ssh, cannot be told from any other program.
 
 Drop files on a terminal and their paths are typed there, quoted where they need it.
 
