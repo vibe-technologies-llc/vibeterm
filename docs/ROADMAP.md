@@ -54,7 +54,6 @@ What people coming from kitty, Ghostty, WezTerm, foot or Konsole will look for a
 - [L] Windows, tabs, splits and folders brought back at the next start, where the settings ask.
 - [L] A running vibeterm told what to do from the command line: open a tab, split, send text, go to a tab, list them.
   The socket of `joining` takes only a launch now. What a program inside the terminal may ask is to be decided first.
-- [M] What is typed sent to several panes at once, with a sign on each that hears it.
 
 ## Later
 
