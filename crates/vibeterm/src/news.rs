@@ -8,9 +8,23 @@ use crate::{app::Moved, error::Error, house::WindowId, loaded::Loaded, seeking::
 
 #[derive(Debug)]
 pub enum News {
-    Said { pane: PaneId, event: Event },
-    Ended { pane: PaneId, code: Option<i32> },
-    Asks { pane: PaneId, asked: Option<Asked> },
+    Said {
+        pane: PaneId,
+        event: Event,
+    },
+    Ended {
+        pane: PaneId,
+        code: Option<i32>,
+    },
+    Asks {
+        pane: PaneId,
+        asked: Option<Asked>,
+    },
+    Found {
+        pane: PaneId,
+        serial: u64,
+        found: usize,
+    },
     Sought(Box<Sought>),
     Saved(Box<Loaded>),
     IsDark(bool),
@@ -18,7 +32,10 @@ pub enum News {
     Pressed(Pressed),
     IsOpaque,
     CannotDraw(Error),
-    HandOver { tab: TabId, to: WindowId },
+    HandOver {
+        tab: TabId,
+        to: WindowId,
+    },
     HasGone(TabId),
     CameIn(Box<Moved>),
     IsHidden(bool),

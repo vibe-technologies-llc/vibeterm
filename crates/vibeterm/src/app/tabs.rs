@@ -281,13 +281,19 @@ impl App {
     }
 
     pub(super) fn leave_the_search(&mut self) {
+        self.searcher.stop();
+        self.searching = None;
+
         if self.search.take().is_none() {
             return;
         }
 
         for open in self.open.values() {
             open.shell.terminal().stop_searching();
+            self.stage.touched(open.shell.pane);
         }
+
+        self.is_stale = true;
     }
 
     pub(super) fn focus_the_one_that_waits(&mut self) {

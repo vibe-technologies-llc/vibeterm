@@ -19,6 +19,7 @@ mod news;
 mod opening;
 mod places;
 mod remote;
+mod searching;
 mod seeking;
 mod shell;
 mod stage;
@@ -147,7 +148,7 @@ fn open(arguments: Arguments, places: Places) -> Result<()> {
 }
 
 fn live(places: Places, door: Option<PathBuf>, first: Opening) -> Result<()> {
-    const NEEDED_BEFORE_THE_DRIVER_IS_LOADED: usize = 6;
+    const NEEDED_BEFORE_THE_DRIVER_IS_LOADED: usize = 7;
 
     crew::gather(NEEDED_BEFORE_THE_DRIVER_IS_LOADED);
 

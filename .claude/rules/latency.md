@@ -53,6 +53,8 @@ A pseudo-terminal alone carries some 590 MB a second, so plain text cannot come 
   builds and presents.
 - *One seeker a window* (`Seeker`) looks at the file system for it: whether a path is there, what opens it, the hosts of ssh. A
   folder on a slow disk holds up an underline, never a key.
+- *One searcher a window* (`Searcher`) looks through the scrollback for it in pieces (`Searching`), letting go of the
+  terminal's lock with `unlock_fair` between them, so a long scrollback or a wrapped line never slows a key or the reader.
 - What the others tell the window thread is `News`, sent through a `Herald`, which wakes it.
 - **Every window is in one process** (`House`), so that a tab can go from one to another, and has its own window
   and render threads: a busy or stuck window never slows a key in another. The settings are watched and the

@@ -6,7 +6,7 @@ use vibeterm_ui::{Answer, PaneId, Question, Search, Searched, Side, columns};
 use vibeterm_vt::{Pasting, Scroll, laid_bare, pasted, typed};
 use vibeterm_wayland::Clipboard;
 
-use super::{App, Asking, PasteWarning};
+use super::{App, Asking, PasteWarning, Searching};
 use crate::shell::Way;
 
 const ZOOM_STEP: f32 = 1.1;
@@ -391,32 +391,85 @@ impl App {
 
     pub(super) fn search_on(&mut self, searched: Searched) {
         let Some(shell) = self.shell() else {
-            self.search = None;
+            self.leave_the_search();
             return;
         };
         let Some(search) = &mut self.search else {
             return;
         };
-        let mut terminal = shell.terminal();
 
         self.is_stale = true;
 
         match searched {
             Searched::Changed => {
-                search.found = terminal.search(&search.field.text);
-                search.shown = 0;
+                if search.field.text.is_empty() {
+                    self.searcher.stop();
+                    self.searching = None;
+                    shell.terminal().stop_searching();
+                    search.found = 0;
+                    search.shown = 0;
+                    self.stage.touched(shell.pane);
+                } else {
+                    let pane = shell.pane;
+                    let serial = self.searcher.ask(shell, search.field.text.clone());
+
+                    self.searching = Some(Searching {
+                        pane,
+                        serial,
+                        steps: 0,
+                    });
+                }
             }
 
-            Searched::Older => search.shown = terminal.next_match(true),
-            Searched::Newer => search.shown = terminal.next_match(false),
+            Searched::Older | Searched::Newer => {
+                let is_forward = searched == Searched::Older;
 
-            Searched::Left => {
-                terminal.stop_searching();
-                self.search = None;
+                if let Some(searching) = &mut self.searching {
+                    searching.steps += if is_forward { 1 } else { -1 };
+                } else {
+                    search.shown = shell.terminal().next_match(is_forward);
+                    self.stage.touched(shell.pane);
+                }
             }
 
+            Searched::Left => self.leave_the_search(),
             Searched::Nothing => {}
         }
+    }
+
+    pub(super) fn take_what_was_searched(&mut self, pane: PaneId, serial: u64, found: usize) {
+        let Some(searching) = self
+            .searching
+            .take_if(|searching| searching.pane == pane && searching.serial == serial)
+        else {
+            return;
+        };
+        let Some(shell) = self
+            .open
+            .get(&pane)
+            .filter(|_| self.focused_pane() == pane)
+            .map(|open| Arc::clone(&open.shell))
+        else {
+            return;
+        };
+        let Some(search) = &mut self.search else {
+            return;
+        };
+
+        search.found = found;
+        search.shown = 0;
+
+        if found > 0 && searching.steps != 0 {
+            let is_forward = searching.steps > 0;
+            let mut terminal = shell.terminal();
+
+            for _ in 0..searching.steps.unsigned_abs() {
+                search.shown = terminal.next_match(is_forward);
+            }
+        }
+
+        self.is_stale = true;
+        self.stage.touched(pane);
     }
 
     pub(super) fn perform(&mut self, action: Action, is_repeated: bool) {

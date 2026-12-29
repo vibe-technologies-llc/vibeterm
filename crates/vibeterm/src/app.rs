@@ -63,6 +63,7 @@ use crate::{
     motion::Motions,
     news::{Asked, Herald, News, Pressed},
     remote::Connection,
+    searching::Searcher,
     seeking::{Seeker, Sought, Thing, Wanted as Sees},
     shell::Shell,
     stage::{Fade, Frame, OnScreen, Stage, Writing},
@@ -111,6 +112,12 @@ struct Fading {
     wear: Wear,
     colours: Arc<Colours>,
     began: Instant,
+}
+
+struct Searching {
+    pane: PaneId,
+    serial: u64,
+    steps: isize,
 }
 
 struct Dress {
@@ -180,10 +187,12 @@ struct App {
     typed_at: Option<Rect>,
     question: Option<Question<Asking>>,
     search: Option<Search>,
+    searching: Option<Searching>,
     palette: Option<Palette<Choice>>,
     panel: Option<Box<Panel>>,
     panel_aside: Option<Box<Panel>>,
     labels: Option<by_letters::Labelling>,
+    searcher: Searcher,
     seeker: Seeker,
     hosts: Vec<String>,
     message: Option<Message>,
@@ -439,6 +448,7 @@ impl App {
             None => Tabs::with_one(NAME.to_owned()),
         };
 
+        let searcher = Searcher::telling(herald.clone());
         let seeker = Seeker::telling(herald.clone());
 
         seeker.ask(Sees::Hosts);
@@ -466,6 +476,7 @@ impl App {
             panel: None,
             panel_aside: None,
             labels: None,
+            searcher,
             seeker,
             hosts: Vec::new(),
             message: (!faults.is_empty()).then(|| Message::new(&faults.join("\n"), Instant::now())),
@@ -507,6 +518,7 @@ impl App {
             typed_at: None,
             question: None,
             search: None,
+            searching: None,
             palette: None,
             is_hidden: false,
             is_focused: false,
@@ -734,6 +746,11 @@ impl App {
             News::Said { pane, event } => self.hear_a_program(pane, event),
             News::Ended { pane, code } => self.take_an_end(pane, code),
             News::Asks { pane, asked } => self.take_a_secrets_prompt(pane, asked),
+            News::Found {
+                pane,
+                serial,
+                found,
+            } => self.take_what_was_searched(pane, serial, found),
             News::Sought(sought) => self.take_what_is_sought(*sought),
             News::Saved(loaded) => self.take_settings(*loaded),
             News::Pressed(pressed) => self.go_to_a_notice(pressed),
