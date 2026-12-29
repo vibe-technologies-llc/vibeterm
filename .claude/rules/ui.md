@@ -62,13 +62,18 @@ paths:
 - **Pointing changes nothing.** A theme is worn by a press or Enter, since a window that changes its colours under the
   pointer flashes. One can be copied to edit.
 - **A font is seen before it is chosen.** Every family is written in itself (`Shape::Named`), and a specimen shows the one
-  pointed at or stepped to, and the size while it is slid (`Panel::lettered`), saying it is not chosen yet. The
-  fonts read for it are let go of with the page.
+  pointed at or stepped to, and the size, the weights and the features while they are changed (`Panel::lettered`), saying
+  what is not chosen yet. The fonts read for it are let go of with the page. The families are searched in a field above them.
+- **An open list has a field to search it and scrolls by itself** (`list.rs`): while it is open the wheel never moves the page
+  behind it.
+- **A number is stepped by a press, runs while the button is held, and is written by pressing on it.** It is seen at once and
+  said to the settings file once, when it is let go of.
 - **Typing in the settings finds them** by name, by what they say and by their key in the file, and a chord
   struck finds the action it belongs to. The chords that go to a tab do that instead (`leave_the_settings_by`): the
   settings stand after the last tab, so the next one is the first, closing the tab closes them, and while they
   are set aside going round comes by them.
-- **Everything is reached by the keyboard**, with the focus always seen where the keys go.
+- **Everything is reached by the keyboard**, with the focus seen where the keys go once they lead (`is_led_by_keys`). A press
+  of the pointer shows none, and the edge of the focus never glides from one setting to another.
 - **All of it can be heard** (`Voice`), by a screen reader: the tabs, each terminal line by line with its caret, a message,
   and what has the keys in the settings, the palette, the search or a question, which each says of itself
   (`Aloud`). It is told what is on screen after a change (`Stage::tell_of_a_change`), at most ten times a second, and

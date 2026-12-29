@@ -7,6 +7,7 @@ use crate::{Ink, Lettered, Moving, Rect, Shape, Size, Sketch, Tint, Word};
 
 const FOREGROUND: usize = 16;
 const FAINT: usize = 8;
+const WRITTEN_BOLD: [&str; 2] = ["main", "error"];
 const LINES: [&[(&str, usize)]; 4] = [
     &[
         ("~/vibeterm", 2),
@@ -51,6 +52,7 @@ pub fn draw_specimen_in(within: Rect, lettered: Lettered, told: &Told<'_>, on: &
                 column,
                 text: (*text).to_owned(),
                 colour: colour_of(*colour, theme),
+                is_bold: WRITTEN_BOLD.contains(text),
             });
             column += text.chars().count();
         }

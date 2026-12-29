@@ -1206,7 +1206,7 @@ impl Renderer {
                 size: Size::Terminal,
                 tint: Tint::solid(word.colour).faded(opacity),
                 behind,
-                is_bold: false,
+                is_bold: word.is_bold,
             };
 
             write_in_cells(

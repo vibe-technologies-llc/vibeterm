@@ -579,6 +579,7 @@ impl App {
                 .as_ref()
                 .map(|_| Instant::now() + A_FRAME_OF_A_FADE),
             self.pointer.scrolls_at,
+            self.pointer.steps_at,
             self.first_to_go(),
             self.measuring.as_ref().map(Measuring::next_at),
             self.speaks_at,
@@ -608,6 +609,7 @@ impl App {
         self.let_go_of_what_is_shut(now);
         self.look_after_the_programs(now);
         self.scroll_while_selecting(now);
+        self.step_while_held(now);
         self.type_to_measure(now);
         self.speak(now);
     }

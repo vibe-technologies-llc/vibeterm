@@ -1,13 +1,14 @@
 use super::{
-    Around, Hit, Panel, Section,
-    controls::{Style, draw_control, draw_theme, draw_undo},
+    Around, Doing, Hit, Panel, Section,
+    controls::{Style, draw_control, draw_ring, draw_theme, draw_undo},
     fields::{Control, Field},
+    list::{Choices, Sought as Words, draw_choices, draw_search},
     page::{Item, Page},
     specimen::{draw_specimen_in, draw_the_cursor},
 };
 use crate::{
-    Along, Coming, Entrance, Glider, Icon, Ink, Lettered, Moving, Rect, Shape, Size, Sketch, Tint,
-    mixed, overlay::draw_field, sketch::named,
+    Along, Coming, Entrance, Glider, Icon, Ink, Lettered, Rect, Size, Sketch, overlay::draw_field,
+    sketch::named,
 };
 
 pub struct Face<'a> {
@@ -51,13 +52,14 @@ impl Face<'_> {
 
         on.entered();
         self.draw_the_families(on);
-        self.draw_scrolled("page", page.view, (page.scrolled, page.most), on);
+        self.panel
+            .draw_scrolled("page", page.view, (page.scrolled, page.most), on);
         on.clip_to(None);
         on.entered();
     }
 
     fn is_focused(&self, place: usize) -> bool {
-        self.panel.focused == Some(place)
+        self.panel.is_led_by_keys && self.panel.focused == Some(place)
     }
 
     fn hover(&self, place: usize) -> Option<Hit> {
@@ -186,16 +188,15 @@ impl Face<'_> {
         let seek = self.page.seek;
         let has_the_keys = self.panel.focused.is_none();
 
-        on.fill(seek, wear.raised, radius);
+        let is_sought = has_the_keys && self.panel.is_seeking();
+        let edge = if is_sought {
+            wear.accent_ink
+        } else {
+            wear.line
+        };
 
-        if has_the_keys {
-            on.border(
-                seek.inset(-on.of(1.0)),
-                wear.accent_ink,
-                radius + on.of(1.0),
-                on.of(2.0).max(1.0),
-            );
-        }
+        on.fill(seek, wear.raised, radius);
+        on.border(seek, edge, radius, on.thin());
 
         let aside = on.of(10.0);
         let icon = Rect::new(seek.x + aside, seek.y, on.of(14.0), seek.height);
@@ -356,7 +357,7 @@ impl Face<'_> {
             _ => self.style.radius,
         };
 
-        on.ring(Glider::Ring, item.control, radius);
+        draw_ring(item.control, radius, on);
     }
 
     fn draw_cards(&self, place: usize, names: &[usize], item: &Item, on: &mut Sketch<'_>) {
@@ -390,70 +391,45 @@ impl Face<'_> {
             return;
         };
         let wear = *on.wear;
-        let radius = on.of(7.0);
-        let outer = on.clip_within(families.within);
+        let names: Vec<&String> = names.iter().collect();
 
-        for (row, rect) in families.seen() {
-            let name = &names[row];
-            let is_chosen = name == chosen;
-            let is_pointed = self.is_over(Hit::Family(families.place, row));
-            let is_focused = self.is_focused(families.place) && self.panel.card == row;
+        let is_led_here = self.is_focused(families.place) || self.panel.doing == Some(Doing::Fonts);
+        let pointed = match self.panel.hover {
+            Some(Hit::Family(place, row)) if place == families.place => Some(row),
+            _ => None,
+        };
 
-            let behind = if is_chosen {
-                wear.lifted
-            } else if is_pointed {
-                wear.raised
-            } else {
-                wear.ground
-            };
-            let aside = on.of(10.0);
-            let check = on.of(14.0);
-
-            if is_chosen {
-                on.fill(rect, behind, radius);
-                on.icon_within(
-                    Rect {
-                        x: rect.right() - aside - check,
-                        width: check,
-                        ..rect
-                    },
-                    14.0,
-                    Icon::Check,
-                    wear.accent_ink,
-                    behind,
-                );
-            } else {
-                on.glow(("family", name), rect, wear.raised, radius, is_pointed);
-            }
-
-            on.shapes.push(Shape::Named {
-                rect: Rect {
-                    x: rect.x + aside,
-                    width: (rect.width - 3.0 * aside - check).max(0.0),
-                    ..rect
+        if let Some(search) = self.page.search {
+            draw_search(
+                search,
+                &Words {
+                    typed: &self.panel.fonts,
+                    unless_typed: "Search fonts",
+                    count: names.len(),
+                    has_the_keys: self.panel.doing == Some(Doing::Fonts),
                 },
-                family: name.as_str().into(),
-                tint: Tint::solid(wear.text),
-                behind,
-            });
-
-            if is_focused {
-                on.border(
-                    rect.inset(on.of(1.0)),
-                    wear.accent_ink,
-                    radius,
-                    on.of(2.0).max(1.0),
-                );
-            }
+                wear,
+                on,
+            );
         }
 
-        self.draw_scrolled(
+        draw_choices(
+            &families,
+            &Choices {
+                families: &names,
+                chosen,
+                at: is_led_here.then_some(self.panel.card),
+                pointed,
+            },
+            wear,
+            on,
+        );
+        self.panel.draw_scrolled(
             "families",
             families.within,
             (families.scrolled, families.most),
             on,
         );
-        on.clip_to(outer);
     }
 
     fn draw_nothing_found(&self, on: &mut Sketch<'_>) {
@@ -476,36 +452,6 @@ impl Face<'_> {
             &sought,
             Ink::of(on.wear.faint, self.style.ground),
         );
-    }
-
-    fn draw_scrolled(
-        &self,
-        who: &str,
-        view: Rect,
-        (scrolled, most): (f32, f32),
-        on: &mut Sketch<'_>,
-    ) {
-        if most <= 0.0 {
-            return;
-        }
-
-        let width = on.of(4.0);
-        let height = (view.height * view.height / (view.height + most)).max(on.of(24.0));
-        let top = view.y + (view.height - height) * scrolled / most;
-
-        on.moving(Moving::Gliding {
-            who: Glider::Of(named(("scrolled", who))),
-            along: Along::Down,
-            rect: Rect::new(
-                view.right() - width - on.of(2.0),
-                top.round(),
-                width,
-                height.round(),
-            ),
-            tint: Tint::solid(mixed(on.wear.ground, on.wear.text, 0.3)),
-            radius: width / 2.0,
-            is_held: self.panel.is_scrolled_by_hand,
-        });
     }
 }
 

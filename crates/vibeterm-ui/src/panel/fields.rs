@@ -81,6 +81,85 @@ impl Control {
         }
     }
 
+    pub fn value(&self) -> Option<f64> {
+        match self {
+            Self::Number { value, .. } => Some(*value),
+            _ => None,
+        }
+    }
+
+    pub fn at_the_value(&self, value: f64) -> Self {
+        match self {
+            Self::Number {
+                least,
+                most,
+                step,
+                unit,
+                is_whole,
+                is_slid,
+                ..
+            } => Self::Number {
+                value,
+                least: *least,
+                most: *most,
+                step: *step,
+                unit,
+                is_whole: *is_whole,
+                is_slid: *is_slid,
+            },
+
+            other => other.clone(),
+        }
+    }
+
+    pub fn written(&self) -> String {
+        match self {
+            Self::Number {
+                value, unit: "%", ..
+            } => format!("{:.0}", value * 100.0),
+            Self::Number { value, .. } => value.to_string(),
+            _ => String::new(),
+        }
+    }
+
+    pub fn read(&self, written: &str) -> Option<f64> {
+        let Self::Number {
+            least,
+            most,
+            unit,
+            is_whole,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let bare: String = written
+            .trim()
+            .trim_end_matches(unit)
+            .chars()
+            .filter(|letter| !letter.is_whitespace())
+            .map(|letter| if letter == ',' { '.' } else { letter })
+            .collect();
+
+        let number = bare
+            .parse::<f64>()
+            .ok()
+            .filter(|number| number.is_finite())?;
+        let value = if *unit == "%" { number / 100.0 } else { number };
+        let value = value.clamp(*least, *most);
+
+        Some(if *is_whole { value.round() } else { value })
+    }
+
+    pub fn said(&self) -> Option<Said> {
+        match self {
+            Self::Number {
+                value, is_whole, ..
+            } => Some(number(*value, *is_whole)),
+            _ => None,
+        }
+    }
+
     pub fn stepped(&self, by: f64) -> Option<Said> {
         match self {
             Self::Number {

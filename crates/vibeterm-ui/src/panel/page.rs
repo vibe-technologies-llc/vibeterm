@@ -23,6 +23,7 @@ const FAMILY: f32 = 34.0;
 const TWO_COLUMNS: f32 = 560.0;
 const FAMILIES_BELOW: usize = 8;
 const FAMILY_BELOW: &str = "Font family";
+pub const SEEK: f32 = 34.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Item {
@@ -72,14 +73,12 @@ pub struct Families {
 }
 
 impl Families {
-    fn beside(
+    pub fn beside(
         place: usize,
         (count, chosen): (usize, usize),
-        within: Rect,
+        (within, tall): (Rect, f32),
         scrolled: Option<f32>,
-        measure: &Measure,
     ) -> Self {
-        let tall = measure.of(FAMILY).max(measure.plain.height);
         let most = (tall * count as f32 - within.height).max(0.0);
         let to_the_chosen = tall * chosen as f32 - (within.height - tall) / 2.0;
 
@@ -109,6 +108,18 @@ impl Families {
         (self.within.holds(x, y) && row < self.rows.count).then_some(row)
     }
 
+    pub fn scrolled_to(&self, row: usize) -> f32 {
+        let row = self.rows.rect(row);
+        let above = self.within.y - row.y;
+        let below = row.bottom() - self.within.bottom();
+
+        if above > 0.0 {
+            self.scrolled - above
+        } else {
+            self.scrolled + below.max(0.0)
+        }
+    }
+
     pub fn seen(self) -> impl Iterator<Item = (usize, Rect)> {
         self.rows
             .all()
@@ -130,6 +141,7 @@ pub struct Page {
     pub headings: Vec<(String, Rect)>,
     pub items: Vec<Item>,
     pub families: Option<Families>,
+    pub search: Option<Rect>,
     are_families_beside: bool,
 }
 
@@ -241,19 +253,46 @@ impl Page {
             return top - self.view.y + measure.of(20.0);
         };
 
+        let tall = measure.of(FAMILY).max(measure.plain.height);
+        let search = Rect::new(
+            left,
+            self.view.y,
+            column,
+            measure.of(SEEK).max(measure.plain.height),
+        );
+        let is_searched = asked.section.is_some();
+
+        let under_the_search = if is_searched {
+            search.height + measure.of(8.0)
+        } else {
+            0.0
+        };
+
         let within = if has_columns {
+            self.search = Some(search);
+
             Rect::new(
                 left,
-                self.view.y,
+                search.y + under_the_search,
                 column,
-                (self.view.height - measure.of(16.0)).max(0.0),
+                (self.view.height - under_the_search - measure.of(16.0)).max(0.0),
             )
         } else {
-            let tall = measure.of(FAMILY).max(measure.plain.height);
             let heading = Rect::new(left, top, width, measure.of(HEADING));
             let shown = listed.0.min(FAMILIES_BELOW) as f32;
 
-            let rect = Rect::new(left, heading.bottom(), width, tall * shown);
+            let rect = Rect::new(
+                left,
+                heading.bottom() + under_the_search,
+                width,
+                tall * shown,
+            );
+
+            self.search = is_searched.then_some(Rect {
+                y: heading.bottom(),
+                width,
+                ..search
+            });
 
             self.headings.push((FAMILY_BELOW.to_owned(), heading));
             top = rect.bottom();
@@ -264,9 +303,8 @@ impl Page {
         self.families = Some(Families::beside(
             place,
             listed,
-            within,
+            (within, tall),
             asked.families_scrolled,
-            measure,
         ));
         self.are_families_beside = has_columns;
 
@@ -302,6 +340,7 @@ impl Page {
             } else {
                 families.within = families.within.moved(0.0, by);
                 families.rows.at = families.rows.at.moved(0.0, by);
+                self.search = self.search.map(|search| search.moved(0.0, by));
             }
         }
     }
@@ -314,7 +353,7 @@ fn seek_in(nav: Rect, measure: &Measure) -> Rect {
         nav.x + aside,
         nav.y + measure.of(18.0),
         nav.width - 2.0 * aside,
-        measure.of(32.0).max(measure.plain.height),
+        measure.of(SEEK).max(measure.plain.height),
     )
 }
 

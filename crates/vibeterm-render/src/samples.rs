@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
-use vibeterm_font::{Fonts, Hinting, Lettering, Prose, Typeface, pixels_of};
+use vibeterm_font::{Fonts, Hinting, Lettering, Prose, Styles, Typeface, Weights, pixels_of};
 use vibeterm_ui::Lettered;
 use vibeterm_vk::Sheet;
 
@@ -71,10 +71,19 @@ impl Samples {
             .iter()
             .position(|specimen| specimen.lettered == *lettered)
             .unwrap_or_else(|| {
+                let styles = Styles {
+                    bold: lettered.bold.as_deref().map(str::to_owned),
+                    weights: Weights {
+                        plain: lettered.weight,
+                        bold: lettered.bold_weight,
+                    },
+                    ..Styles::default()
+                };
                 let typeface = self
                     .fonts
-                    .family(&lettered.family)
-                    .unwrap_or_else(|_| or_else.clone());
+                    .family_in(&lettered.family, &styles)
+                    .unwrap_or_else(|_| or_else.clone())
+                    .with_features(&lettered.features);
                 let spaced = |spacing: f32| (spacing * self.scale).round() as i32;
                 let lettering = Lettering {
                     pixels: pixels_of(lettered.points, self.scale),

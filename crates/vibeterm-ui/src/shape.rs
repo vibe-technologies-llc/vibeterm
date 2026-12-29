@@ -145,6 +145,10 @@ impl Coming {
 pub struct Lettered {
     pub family: Arc<str>,
     pub points: f32,
+    pub weight: u16,
+    pub bold_weight: u16,
+    pub bold: Option<Arc<str>>,
+    pub features: Arc<[([u8; 4], u16)]>,
     pub letter_spacing: f32,
     pub line_spacing: f32,
     pub joins: bool,
@@ -156,6 +160,7 @@ pub struct Word {
     pub column: usize,
     pub text: String,
     pub colour: Rgb,
+    pub is_bold: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

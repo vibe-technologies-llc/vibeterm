@@ -661,3 +661,226 @@ fn a_long_list_of_families_is_scrolled_by_itself() {
     assert_eq!(panel.card, 59);
     assert!(row.y >= within.y && row.bottom() <= within.bottom() + 0.5);
 }
+
+#[test]
+fn an_open_list_is_scrolled_and_never_the_page_behind_it() {
+    let mut stand = Stand::new();
+
+    stand.families = (0..60).map(|nth| format!("Mono {nth}")).collect();
+
+    let mut panel = stand.panel_at(Section::Font);
+    let around = stand.around();
+    let listed = |panel: &Panel| {
+        let fields = panel.fields(&around);
+
+        panel
+            .listed(&fields, &panel.page(&fields, &around), &around)
+            .unwrap()
+    };
+    let (x, y) = stand.middle_of_control(&panel, "font.bold");
+
+    panel.pressed(x, y, &around);
+
+    let open = listed(&panel);
+    let row = open.rows.rows.rect(2);
+
+    panel.scroll(200.0, (row.x + 9.0, row.y + 9.0), true, &around);
+
+    assert_eq!(listed(&panel).rows.scrolled, 200.0);
+    assert_eq!(panel.scrolled, 0.0);
+
+    panel.scroll(200.0, (open.whole.x - 40.0, y), true, &around);
+
+    assert_eq!(panel.scrolled, 0.0);
+
+    panel.pressed(open.search.x + 9.0, open.search.y + 9.0, &around);
+    stand.write(&mut panel, "mono 42");
+
+    let found = listed(&panel);
+    let only = found.rows.rows.rect(0);
+
+    assert_eq!((found.rows.rows.count, found.whole), (1, open.whole));
+    assert!(panel.point(Some((only.x + 9.0, only.y + 9.0)), &around));
+
+    let asked = panel.pressed(only.x + 9.0, only.y + 9.0, &around);
+
+    assert_eq!(
+        asked,
+        [super::changed(
+            "font.bold",
+            Said::Text("Mono 42".to_owned())
+        )]
+    );
+}
+
+#[test]
+fn a_font_is_sought_above_the_fonts_and_taken_with_enter() {
+    let stand = Stand::new();
+    let around = stand.around();
+    let mut panel = stand.panel_at(Section::Font);
+
+    let count = stand.keys(&panel).len();
+    let search = panel.page(&panel.fields(&around), &around).search.unwrap();
+
+    panel.pressed(search.x + 9.0, search.y + 9.0, &around);
+    stand.write(&mut panel, "two");
+
+    let families = panel
+        .page(&panel.fields(&around), &around)
+        .families
+        .unwrap();
+
+    assert_eq!(families.rows.count, 1);
+    assert_eq!(stand.keys(&panel).len(), count);
+    assert_eq!(
+        stand.press(&mut panel, Key::Enter),
+        [super::changed(
+            "font.family",
+            Said::Text("Mono Two".to_owned())
+        )]
+    );
+
+    assert_eq!(stand.press(&mut panel, Key::Escape), []);
+    assert_eq!(stand.press(&mut panel, Key::Escape), []);
+    assert_eq!(stand.press(&mut panel, Key::Escape), [Asked::Leave]);
+}
+
+#[test]
+fn a_step_held_goes_on_and_is_said_once_it_is_let_go_of() {
+    let mut stand = Stand::new();
+
+    let mut panel = stand.panel_at(Section::Font);
+    let around = stand.around();
+
+    let page = panel.page(&panel.fields(&around), &around);
+    let (less, more) = super::steps(page.items[stand.place(&panel, "font.weight")].control);
+    let weight = |panel: &Panel| {
+        panel
+            .lettered(&panel.fields(&around), &around.told)
+            .0
+            .weight
+    };
+
+    assert_eq!(weight(&panel), 400);
+    assert_eq!(panel.pressed(more.x + 5.0, more.y + 5.0, &around), []);
+    assert_eq!(weight(&panel), 450);
+
+    for _ in 0..3 {
+        assert!(panel.step_on(&around));
+    }
+
+    assert_eq!(weight(&panel), 600);
+
+    let asked = panel.let_go(&around);
+
+    assert!(!panel.step_on(&around));
+    assert_eq!(asked, [super::changed("font.weight", Said::Number(600))]);
+
+    panel.pressed(less.x + 5.0, less.y + 5.0, &around);
+
+    for _ in 0..50 {
+        panel.step_on(&around);
+    }
+
+    assert_eq!(weight(&panel), 100);
+
+    let asked = panel.let_go(&around);
+
+    stand.take(&asked);
+
+    assert_eq!(stand.config.font.weight.weight(), 100);
+}
+
+#[test]
+fn a_number_is_written_over_the_one_that_was_there() {
+    let stand = Stand::new();
+    let around = stand.around();
+
+    for (key, section, written, wanted) in [
+        ("font.weight", Section::Font, "350", Said::Number(350)),
+        ("font.weight", Section::Font, "9000", Said::Number(950)),
+        (
+            "font.size",
+            Section::Font,
+            "13,25 pt",
+            Said::Fraction(13.25),
+        ),
+        (
+            "window.opacity",
+            Section::Appearance,
+            "85",
+            Said::Fraction(0.85),
+        ),
+        ("window.columns", Section::Window, "142", Said::Number(142)),
+    ] {
+        let mut panel = stand.panel_at(section);
+
+        let fields = panel.fields(&around);
+        let control = panel.page(&fields, &around).items[stand.place(&panel, key)].control;
+
+        let value = match &fields[stand.place(&panel, key)].control {
+            Control::Number { is_slid: true, .. } => (control.right() - 9.0, control.y + 9.0),
+            _ => stand.middle_of_control(&panel, key),
+        };
+
+        assert_eq!(panel.pressed(value.0, value.1, &around), []);
+
+        stand.write(&mut panel, written);
+
+        assert_eq!(
+            stand.press(&mut panel, Key::Enter),
+            [super::changed(key, wanted)],
+            "{key}"
+        );
+    }
+
+    let mut panel = stand.panel_at(Section::Font);
+
+    let (x, y) = stand.middle_of_control(&panel, "font.weight");
+
+    panel.pressed(x, y, &around);
+    stand.write(&mut panel, "bold");
+
+    assert_eq!(stand.press(&mut panel, Key::Enter), []);
+}
+
+#[test]
+fn the_focus_is_shown_to_who_uses_the_keys_and_not_after_a_click() {
+    let stand = Stand::new();
+    let around = stand.around();
+    let wear = Wear::of(&stand.themes[0].1);
+    let mut panel = stand.panel_at(Section::Cursor);
+
+    let rings = |panel: &Panel| {
+        let mut sketch = Sketch::new(&wear, &stand.measure);
+
+        panel.draw(&around, &mut sketch);
+        sketch
+            .shapes
+            .iter()
+            .filter(|shape| {
+                matches!(shape, Shape::Border { tint, .. } if tint.colour == wear.accent_ink)
+                    || matches!(shape, Shape::Moving(crate::Moving::Ring { .. }))
+            })
+            .count()
+    };
+    let (x, y) = stand.middle_of_control(&panel, "cursor.blink");
+
+    panel.pressed(x, y, &around);
+
+    assert_eq!(rings(&panel), 0);
+
+    stand.press(&mut panel, Key::Down);
+
+    assert_eq!(rings(&panel), 1);
+
+    let mut panel = stand.panel_at(Section::Window);
+
+    let (x, y) = stand.middle_of_control(&panel, "window.columns");
+
+    panel.pressed(x, y, &around);
+    stand.write(&mut panel, "142");
+    stand.press(&mut panel, Key::Enter);
+
+    assert_eq!(rings(&panel), 0);
+}

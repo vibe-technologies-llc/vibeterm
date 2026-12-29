@@ -25,6 +25,8 @@ const AGAIN_AS_NEAR_AS: f32 = 5.0;
 const MOVES_AFTER: f32 = 4.0;
 const REACHES: f32 = 2.0;
 const SCROLLS_EVERY: Duration = Duration::from_millis(30);
+const STEPS_AFTER: Duration = Duration::from_millis(400);
+const STEPS_EVERY: Duration = Duration::from_millis(45);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Pull {
@@ -73,6 +75,7 @@ pub(super) struct Pointer {
     may_move_the_cursor: bool,
     pub is_hidden: bool,
     pub scrolls_at: Option<Instant>,
+    pub steps_at: Option<Instant>,
 }
 
 impl Pointer {
@@ -580,6 +583,7 @@ impl App {
 
         if self.panel.as_ref().is_some_and(|panel| panel.is_sliding()) {
             self.pointer.holding = Some(Holding::Slider);
+            self.pointer.steps_at = Some(Instant::now() + STEPS_AFTER);
         }
 
         self.do_what_is_asked(asked.unwrap_or_default());
@@ -748,6 +752,7 @@ impl App {
                 self.pointer.holding = None;
                 self.is_stale = true;
                 self.pointer.scrolls_at = None;
+                self.pointer.steps_at = None;
 
                 if let Holding::Pane(Pull { pane, .. }) = holding {
                     self.land_the_pane(pane);
@@ -841,6 +846,17 @@ impl App {
         } else if self.pointer.scrolls_at.is_none() {
             self.pointer.scrolls_at = Some(Instant::now() + SCROLLS_EVERY);
         }
+    }
+
+    pub(super) fn step_while_held(&mut self, now: Instant) {
+        if self.pointer.steps_at.is_none_or(|due| due > now) {
+            return;
+        }
+
+        let has_stepped = self.with_the_panel(Panel::step_on) == Some(true);
+
+        self.pointer.steps_at = has_stepped.then_some(now + STEPS_EVERY);
+        self.is_stale |= has_stepped;
     }
 
     pub(super) fn scroll_while_selecting(&mut self, now: Instant) {

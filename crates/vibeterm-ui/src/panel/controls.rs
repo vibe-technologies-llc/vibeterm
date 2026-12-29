@@ -7,7 +7,7 @@ use super::{
     page::{Item, PRESS_THE_KEYS},
 };
 use crate::{
-    Along, Glider, Icon, Ink, Measure, Moving, Rect, Size, Sketch, Tint, Wear,
+    Along, Glider, Icon, Ink, Measure, Moving, Rect, Size, Sketch, TextField, Tint, Wear,
     keycaps::draw_chords, mixed, overlay::draw_field, sketch::named,
 };
 
@@ -106,7 +106,21 @@ pub fn draw_control(
         }
 
         Control::Number { is_slid: true, .. } => {
-            draw_slider(&field.key, &field.control, rect, style, on);
+            let track = track_of(rect, on.measure);
+            let left = track.right() + on.of(12.0);
+            let value = Rect {
+                x: left,
+                width: rect.right() - left,
+                ..rect
+            };
+
+            let typed = number_typed(field, doing);
+
+            draw_slider(field, rect, typed.is_none(), style, on);
+
+            if let Some(typed) = typed {
+                draw_a_number_typed(typed, value, style, on);
+            }
         }
 
         Control::Number { .. } => {
@@ -128,15 +142,26 @@ pub fn draw_control(
                 on.icon_within(part, 12.0, icon, colour, behind);
             }
 
-            on.middle(
-                Rect {
-                    x: less.right(),
-                    width: more.x - less.right(),
-                    ..rect
-                },
-                &field.control.shown(),
-                Ink::of(on.wear.text, style.inset),
-            );
+            let value = Rect {
+                x: less.right(),
+                width: more.x - less.right(),
+                ..rect
+            };
+
+            if let Some(typed) = number_typed(field, doing) {
+                draw_a_number_typed(typed, value, style, on);
+                return;
+            }
+
+            let is_pointed = matches!(hover, Some(Hit::Value(_)));
+            let behind = if is_pointed {
+                on.wear.lifted
+            } else {
+                style.inset
+            };
+
+            on.glow(("value", &field.key), value, behind, on.of(4.0), is_pointed);
+            on.middle(value, &field.control.shown(), Ink::of(on.wear.text, behind));
         }
 
         Control::Pick(_, chosen) => {
@@ -205,6 +230,65 @@ pub fn draw_control(
 
         Control::Themes(_) => {}
     }
+}
+
+pub fn draw_ring(rect: Rect, radius: f32, on: &mut Sketch<'_>) {
+    let away = on.of(3.0);
+
+    on.border(
+        rect.inset(-away),
+        on.wear.accent_ink,
+        radius + away,
+        on.of(2.0).max(1.0),
+    );
+}
+
+fn number_typed<'a>(field: &Field, doing: Option<&'a Doing>) -> Option<(&'a TextField, bool)> {
+    match doing {
+        Some(Doing::Number {
+            key,
+            typed,
+            is_all_taken,
+        }) if *key == field.key => Some((typed, *is_all_taken)),
+        _ => None,
+    }
+}
+
+fn draw_a_number_typed(
+    (typed, is_all_taken): (&TextField, bool),
+    within: Rect,
+    style: &Style,
+    on: &mut Sketch<'_>,
+) {
+    let wear = *on.wear;
+    let caret = on.of(3.0);
+    let width = (on.measure.width_of(&typed.text) + caret).min(within.width);
+
+    let written = Rect {
+        x: (within.x + (within.width - width) / 2.0).round(),
+        width,
+        ..within
+    };
+    let behind = if is_all_taken {
+        wear.lifted
+    } else {
+        style.inset
+    };
+
+    on.fill(within, style.inset, style.radius);
+    on.border(within, wear.accent_ink, style.radius, on.thin());
+
+    if is_all_taken && !typed.text.is_empty() {
+        on.fill(
+            written
+                .inset(-on.of(2.0))
+                .shared_with(&within.inset(on.of(4.0))),
+            behind,
+            on.of(3.0),
+        );
+    }
+
+    draw_field(typed, written, "", true, behind, on);
 }
 
 fn padded(rect: Rect, aside: f32) -> Rect {
@@ -322,7 +406,13 @@ fn draw_choice(
     }
 }
 
-fn draw_slider(key: &str, control: &Control, rect: Rect, style: &Style, on: &mut Sketch<'_>) {
+fn draw_slider(
+    Field { key, control, .. }: &Field,
+    rect: Rect,
+    has_its_value: bool,
+    style: &Style,
+    on: &mut Sketch<'_>,
+) {
     let wear = *on.wear;
     let track = track_of(rect, on.measure);
     let share = control.share();
@@ -361,7 +451,9 @@ fn draw_slider(key: &str, control: &Control, rect: Rect, style: &Style, on: &mut
         });
     }
 
-    on.right(rect, &control.shown(), Ink::of(wear.text, style.ground));
+    if has_its_value {
+        on.right(rect, &control.shown(), Ink::of(wear.text, style.ground));
+    }
 }
 
 pub fn worn_when(name: &str, told: &Told<'_>) -> Option<&'static str> {
@@ -459,7 +551,7 @@ pub fn draw_theme(
     }
 
     if is_focused {
-        on.ring(Glider::Ring, rect, radius);
+        draw_ring(rect, radius, on);
     }
 }
 

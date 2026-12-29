@@ -22,14 +22,23 @@ impl Panel {
                 return Aloud::of(Kind::Item, SETTINGS, label(key)).about("press the new keys");
             }
 
-            Some(Doing::List { key, typed, at }) => {
+            Some(Doing::List { key, typed, at, .. }) => {
                 let options = matching(around.told.families_for(key), &typed.text);
                 let name = options.get(*at).map_or("Nothing found", |name| name);
 
                 return Aloud::of(Kind::Item, label(key), name);
             }
 
-            None => {}
+            Some(Doing::Number { key, typed, .. }) => {
+                return Aloud::of(Kind::Entry, SETTINGS, label(key)).holding(typed.text.as_str());
+            }
+
+            Some(Doing::Fonts) if !self.is_among_the_cards => {
+                return Aloud::of(Kind::Entry, SETTINGS, "Search fonts")
+                    .holding(self.fonts.text.as_str());
+            }
+
+            Some(Doing::Fonts) | None => {}
         }
 
         if let Some(field) = self.focused.and_then(|place| fields.get(place)) {

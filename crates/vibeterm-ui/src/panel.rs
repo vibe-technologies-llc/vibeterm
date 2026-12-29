@@ -2,23 +2,24 @@ mod aloud;
 mod controls;
 mod face;
 mod fields;
+mod list;
 mod page;
 mod specimen;
 
 use controls::{Style, copy_in, options_in, steps, track_of};
 use face::Face;
 use fields::{Control, Field, is_of};
+use list::{Choices, Listed, Open, Sought as Words, draw_choices, draw_search, draw_the_card};
 use page::{Asked as Sought, Page};
 use vibeterm_config::{Change, Chord, Config, Said, Themes};
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
 use vibeterm_theme::Theme;
 
 use crate::{
-    Along, Entrance, Glider, Ink, Lettered, Measure, Rect, Room, Shape, Sketch, TextField, Tint,
-    overlay::draw_field, sketch::named,
+    Along, Glider, Lettered, Measure, Moving, Rect, Room, Sketch, TextField, Tint, mixed,
+    sketch::named,
 };
 
-const LISTED: usize = 9;
 const A_PAGE: usize = 9;
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
@@ -64,6 +65,10 @@ pub enum Asked {
 const FAMILY: &str = "font.family";
 const SIZE: &str = "font.size";
 const INTERFACE: &str = "font.interface";
+const WEIGHT: &str = "font.weight";
+const BOLD_WEIGHT: &str = "font.bold-weight";
+const LETTER_SPACING: &str = "font.letter-spacing";
+const LINE_SPACING: &str = "font.line-spacing";
 
 #[derive(Clone, Copy, Debug)]
 pub struct Told<'a> {
@@ -105,7 +110,14 @@ enum Doing {
         key: String,
         typed: TextField,
         at: usize,
+        scrolled: Option<f32>,
     },
+    Number {
+        key: String,
+        typed: TextField,
+        is_all_taken: bool,
+    },
+    Fonts,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +129,9 @@ enum Hit {
     Less(usize),
     More(usize),
     Slider(usize),
+    Value(usize),
+    Listed(usize),
+    Search,
     Family(usize, usize),
     Card(usize, usize),
     Copy(usize, usize),
@@ -133,6 +148,7 @@ impl Hit {
             | Self::Less(place)
             | Self::More(place)
             | Self::Slider(place)
+            | Self::Value(place)
             | Self::Family(place, _)
             | Self::Card(place, _)
             | Self::Copy(place, _)
@@ -151,7 +167,10 @@ pub struct Panel {
     is_among_the_cards: bool,
     scrolled: f32,
     families_scrolled: Option<f32>,
-    sized: Option<f64>,
+    tried: Option<(String, f64)>,
+    stepping: Option<(String, f64)>,
+    fonts: TextField,
+    is_led_by_keys: bool,
     seek: TextField,
     struck: Option<Chord>,
     doing: Option<Doing>,
@@ -162,11 +181,11 @@ pub struct Panel {
 
 impl Panel {
     pub fn is_typing(&self) -> bool {
-        self.doing.is_some()
+        matches!(self.doing, Some(Doing::Chord { .. }))
     }
 
     pub fn is_sliding(&self) -> bool {
-        self.sliding.is_some()
+        self.sliding.is_some() || self.stepping.is_some()
     }
 
     fn is_seeking(&self) -> bool {
@@ -179,8 +198,12 @@ impl Panel {
 
     fn lettered(&self, fields: &[Field], told: &Told<'_>) -> (Lettered, bool) {
         let font = &told.config.font;
-        let worn = font.size.points();
-        let points = self.sized.map_or(worn, |points| points as f32);
+        let as_tried = |key: &str, worn: f64| {
+            self.tried
+                .as_ref()
+                .filter(|(tried, _)| tried == key)
+                .map_or(worn, |(_, value)| *value)
+        };
 
         let listed = fields.iter().enumerate().find_map(|(place, field)| {
             if field.key != FAMILY {
@@ -203,13 +226,19 @@ impl Panel {
 
         let lettered = Lettered {
             family: family.into(),
-            points,
-            letter_spacing: font.letter_spacing.pixels().into(),
-            line_spacing: font.line_spacing.pixels().into(),
+            points: as_tried(SIZE, font.size.points().into()) as f32,
+            weight: as_tried(WEIGHT, font.weight.weight().into()) as u16,
+            bold_weight: as_tried(BOLD_WEIGHT, font.bold_weight.weight().into()) as u16,
+            bold: font.bold.as_deref().map(Into::into),
+            features: font.features.as_slice().into(),
+            letter_spacing: as_tried(LETTER_SPACING, font.letter_spacing.pixels().into()) as f32,
+            line_spacing: as_tried(LINE_SPACING, font.line_spacing.pixels().into()) as f32,
             joins: font.ligatures,
         };
 
-        (lettered, family == chosen && points == worn)
+        let is_slid = self.sliding.is_some() && self.tried.is_some();
+
+        (lettered, family == chosen && !is_slid)
     }
 
     fn fields(&self, around: &Around<'_>) -> Vec<Field> {
@@ -223,8 +252,30 @@ impl Panel {
             None => fields::all(told),
         };
 
+        let fonts = self.shown_section().map_or("", |_| self.fonts.text.trim());
+
         listed
             .into_iter()
+            .map(|field| match (&self.tried, field.control) {
+                (Some((key, value)), control) if *key == field.key => Field {
+                    control: control.at_the_value(*value),
+                    ..field
+                },
+
+                (_, Control::Pick(families, chosen))
+                    if field.key == FAMILY && !fonts.is_empty() =>
+                {
+                    Field {
+                        control: Control::Pick(
+                            matching(&families, fonts).into_iter().cloned().collect(),
+                            chosen,
+                        ),
+                        ..field
+                    }
+                }
+
+                (_, control) => Field { control, ..field },
+            })
             .filter_map(|field| {
                 if let Some(struck) = self.struck {
                     return field.is_struck_by(struck).then_some(field);
@@ -274,7 +325,18 @@ impl Panel {
     }
 
     pub fn scroll(&mut self, by: f32, (x, y): (f32, f32), is_by_hand: bool, around: &Around<'_>) {
-        let page = self.page(&self.fields(around), around);
+        let fields = self.fields(around);
+        let page = self.page(&fields, around);
+
+        if let Some(listed) = self.listed(&fields, &page, around) {
+            if listed.whole.holds(x, y)
+                && let Some(Doing::List { scrolled, .. }) = &mut self.doing
+            {
+                *scrolled = Some((listed.rows.scrolled + by).clamp(0.0, listed.rows.most));
+            }
+
+            return;
+        }
 
         if let Some(families) = page
             .families
@@ -304,6 +366,8 @@ impl Panel {
         if let Key::Held(_) = event.key {
             return Vec::new();
         }
+
+        self.is_led_by_keys = true;
 
         let fields = self.fields(around);
         let focused = self.focused.and_then(|place| fields.get(place));
@@ -422,6 +486,7 @@ impl Panel {
     fn go_to(&mut self, section: Section) {
         self.seek_nothing();
         self.card = 0;
+        self.fonts = TextField::default();
         self.families_scrolled = None;
         self.section = section;
     }
@@ -581,6 +646,7 @@ impl Panel {
                     .iter()
                     .position(|option| option == chosen)
                     .unwrap_or(0),
+                scrolled: None,
             }),
 
             Control::Themes(names) => {
@@ -591,7 +657,11 @@ impl Panel {
                     .collect();
             }
 
-            Control::Number { .. } => None,
+            control @ Control::Number { .. } => Some(Doing::Number {
+                key,
+                typed: TextField::with(&control.written()),
+                is_all_taken: true,
+            }),
         };
 
         Vec::new()
@@ -641,6 +711,7 @@ impl Panel {
                 key,
                 mut typed,
                 mut at,
+                ..
             } => {
                 let options = matching(around.told.families_for(&key), &typed.text);
                 let last = options.len().saturating_sub(1);
@@ -658,8 +729,8 @@ impl Panel {
 
                     Key::Down | Key::Tab => at = (at + 1).min(last),
                     Key::Up => at = at.saturating_sub(1),
-                    Key::PageDown => at = (at + LISTED).min(last),
-                    Key::PageUp => at = at.saturating_sub(LISTED),
+                    Key::PageDown => at = (at + A_PAGE).min(last),
+                    Key::PageUp => at = at.saturating_sub(A_PAGE),
 
                     _ => {
                         if typed.typed(event) {
@@ -668,9 +739,23 @@ impl Panel {
                     }
                 }
 
-                self.doing = Some(Doing::List { key, typed, at });
+                self.doing = Some(Doing::List {
+                    key,
+                    typed,
+                    at,
+                    scrolled: Some(0.0),
+                });
+                self.show_the_listed(around);
                 Vec::new()
             }
+
+            Doing::Number {
+                key,
+                typed,
+                is_all_taken,
+            } => self.write_a_number(key, typed, is_all_taken, event, around),
+
+            Doing::Fonts => self.seek_a_font(event, around),
         }
     }
 
@@ -678,6 +763,23 @@ impl Panel {
         match &mut self.doing {
             Some(Doing::Text { field, .. } | Doing::List { typed: field, .. }) => {
                 field.insert(text);
+            }
+
+            Some(Doing::Number {
+                typed,
+                is_all_taken,
+                ..
+            }) => {
+                if std::mem::take(is_all_taken) {
+                    *typed = TextField::default();
+                }
+
+                typed.insert(text);
+            }
+
+            Some(Doing::Fonts) => {
+                self.fonts.insert(text);
+                self.show_the_first_font();
             }
 
             Some(Doing::Chord { .. }) => {}
@@ -725,6 +827,10 @@ impl Panel {
             return Some(Hit::Nothing);
         }
 
+        if page.search.is_some_and(|search| search.holds(x, y)) {
+            return Some(Hit::Search);
+        }
+
         if let Some(families) = page.families.filter(|families| families.within.holds(x, y)) {
             return Some(
                 families
@@ -751,7 +857,7 @@ impl Panel {
                 }
 
                 if item.control.holds(x, y) {
-                    return Some(hit_in(place, field, item.control, (x, y)));
+                    return Some(hit_in(place, field, item.control, (x, y), measure));
                 }
 
                 item.row.holds(x, y).then_some(Hit::Row(place))
@@ -764,8 +870,8 @@ impl Panel {
         let fields = self.fields(around);
         let page = self.page(&fields, around);
 
-        self.list_rect(&fields, &page, around)
-            .is_some_and(|(list, _)| list.holds(x, y))
+        self.listed(&fields, &page, around)
+            .is_some_and(|listed| listed.whole.holds(x, y))
             || self.hit(x, y, &fields, &page, around).is_some()
     }
 
@@ -774,8 +880,10 @@ impl Panel {
             let fields = self.fields(around);
             let page = self.page(&fields, around);
 
-            if self.list_rect(&fields, &page, around).is_some() {
-                return None;
+            if let Some(listed) = self.listed(&fields, &page, around) {
+                let row = listed.rows.at(x, y).map(Hit::Listed);
+
+                return row.or_else(|| listed.search.holds(x, y).then_some(Hit::Search));
             }
 
             self.hit(x, y, &fields, &page, around)
@@ -789,12 +897,12 @@ impl Panel {
     pub fn is_over_a_control(&self) -> bool {
         !matches!(
             self.hover,
-            None | Some(Hit::Nothing | Hit::Row(_) | Hit::Seek)
+            None | Some(Hit::Nothing | Hit::Row(_) | Hit::Seek | Hit::Search | Hit::Value(_))
         )
     }
 
     pub fn is_over_what_is_typed(&self) -> bool {
-        self.hover == Some(Hit::Seek)
+        matches!(self.hover, Some(Hit::Seek | Hit::Search | Hit::Value(_)))
     }
 
     pub fn pressed(&mut self, x: f32, y: f32, around: &Around<'_>) -> Vec<Asked> {
@@ -803,20 +911,23 @@ impl Panel {
 
         self.is_scrolled_by_hand = false;
 
-        if let Some((list, row)) = self.list_rect(&fields, &page, around)
-            && let Some(Doing::List { key, typed, at }) = self.doing.take()
-        {
-            if !list.holds(x, y) {
+        self.is_led_by_keys = false;
+
+        if let Some(listed) = self.listed(&fields, &page, around) {
+            if listed.search.holds(x, y) {
                 return Vec::new();
             }
 
-            let line = ((y - list.y) / row) as usize;
+            let Some(Doing::List { key, typed, .. }) = self.doing.take() else {
+                return Vec::new();
+            };
 
-            return line
-                .checked_sub(1)
-                .and_then(|line| {
+            return listed
+                .rows
+                .at(x, y)
+                .and_then(|row| {
                     matching(around.told.families_for(&key), &typed.text)
-                        .get(first_listed(at) + line)
+                        .get(row)
                         .map(|family| changed(&key, Said::Text((*family).clone())))
                 })
                 .into_iter()
@@ -839,6 +950,28 @@ impl Panel {
             Some(doing @ Doing::Text { .. }) => {
                 self.doing = Some(doing);
                 return Vec::new();
+            }
+
+            Some(Doing::Number { key, typed, .. }) => {
+                let pressed = hit.and_then(Hit::place).and_then(|place| fields.get(place));
+                let is_the_same = pressed.is_some_and(|field| field.key == key);
+
+                if is_the_same && matches!(hit, Some(Hit::Value(_))) {
+                    self.doing = Some(Doing::Number {
+                        key,
+                        typed,
+                        is_all_taken: false,
+                    });
+                    return Vec::new();
+                }
+
+                let asked = number_written(&key, &typed.text, &fields);
+
+                if is_the_same {
+                    return asked;
+                }
+
+                asked
             }
 
             _ => Vec::new(),
@@ -870,8 +1003,18 @@ impl Panel {
                 asked.extend(option_chosen(field, option));
             }
 
-            (Hit::Less(_), Some(field)) => asked.extend(self.turn(field, -1.0)),
-            (Hit::More(_), Some(field)) => asked.extend(self.turn(field, 1.0)),
+            (Hit::Search, _) => self.doing = Some(Doing::Fonts),
+            (Hit::Value(_), Some(field)) => asked.extend(self.press(field, around)),
+
+            (Hit::Less(_), Some(field)) => {
+                self.stepping = Some((field.key.clone(), -1.0));
+                self.step_on(around);
+            }
+
+            (Hit::More(_), Some(field)) => {
+                self.stepping = Some((field.key.clone(), 1.0));
+                self.step_on(around);
+            }
 
             (Hit::Slider(place), Some(field)) => {
                 self.sliding = Some(field.key.clone());
@@ -941,35 +1084,177 @@ impl Panel {
         }
 
         if let Said::Fraction(points) = wanted {
-            self.sized = Some(points);
+            self.tried = Some((field.key.clone(), points));
         }
 
         None
     }
 
+    pub fn step_on(&mut self, around: &Around<'_>) -> bool {
+        let Some((key, by)) = self.stepping.clone() else {
+            return false;
+        };
+
+        let stepped = self
+            .fields(around)
+            .iter()
+            .find(|field| field.key == key)
+            .and_then(|field| field.control.stepped(by));
+
+        self.tried = match stepped {
+            Some(Said::Number(value)) => Some((key, value as f64)),
+            Some(Said::Fraction(value)) => Some((key, value)),
+            _ => return false,
+        };
+        true
+    }
+
     pub fn let_go(&mut self, around: &Around<'_>) -> Vec<Asked> {
         self.sliding = None;
+        self.stepping = None;
 
-        self.sized
-            .take()
-            .filter(|points| *points != f64::from(around.told.config.font.size.points()))
-            .map(|points| changed(SIZE, Said::Fraction(points)))
+        let Some((key, value)) = self.tried.take() else {
+            return Vec::new();
+        };
+
+        self.fields(around)
+            .iter()
+            .find(|field| field.key == key && field.control.value() != Some(value))
+            .and_then(|field| field.control.at_the_value(value).said())
+            .map(|said| changed(&key, said))
             .into_iter()
             .collect()
     }
 
-    pub fn draw(&self, around: &Around<'_>, on: &mut Sketch<'_>) {
-        let mut fields = self.fields(around);
+    fn write_a_number(
+        &mut self,
+        key: String,
+        mut typed: TextField,
+        mut is_all_taken: bool,
+        event: &KeyEvent,
+        around: &Around<'_>,
+    ) -> Vec<Asked> {
+        let fields = self.fields(around);
 
-        if let Some(points) = self.sized
-            && let Some(Control::Number { value, .. }) = fields
-                .iter_mut()
-                .find(|field| field.key == SIZE)
-                .map(|field| &mut field.control)
-        {
-            *value = points;
+        match event.key {
+            Key::Escape => return Vec::new(),
+            Key::Enter | Key::Tab => return number_written(&key, &typed.text, &fields),
+
+            Key::Up | Key::Down => {
+                let by = if event.key == Key::Up { 1.0 } else { -1.0 };
+                let control = fields
+                    .iter()
+                    .find(|field| field.key == key)
+                    .map(|field| &field.control);
+
+                let stepped = control.and_then(|control| {
+                    let value = control.read(&typed.text).or_else(|| control.value())?;
+
+                    match control.at_the_value(value).stepped(by)? {
+                        Said::Number(value) => Some(control.at_the_value(value as f64)),
+                        Said::Fraction(value) => Some(control.at_the_value(value)),
+                        _ => None,
+                    }
+                });
+
+                if let Some(stepped) = stepped {
+                    typed = TextField::with(&stepped.written());
+                    is_all_taken = true;
+                }
+            }
+
+            _ => {
+                let writes =
+                    !event.text.is_empty() || matches!(event.key, Key::Backspace | Key::Delete);
+
+                if is_all_taken && writes {
+                    typed = TextField::default();
+                }
+
+                typed.typed(event);
+
+                if !matches!(event.key, Key::Held(_)) {
+                    is_all_taken = false;
+                }
+            }
         }
 
+        self.doing = Some(Doing::Number {
+            key,
+            typed,
+            is_all_taken,
+        });
+        Vec::new()
+    }
+
+    fn seek_a_font(&mut self, event: &KeyEvent, around: &Around<'_>) -> Vec<Asked> {
+        let fields = self.fields(around);
+        let place = fields.iter().position(|field| field.key == FAMILY);
+        let count = match place.map(|place| &fields[place].control) {
+            Some(Control::Pick(families, _)) => families.len(),
+            _ => 0,
+        };
+        let mut asked = Vec::new();
+
+        match event.key {
+            Key::Tab => return asked,
+
+            Key::Escape => {
+                let is_blank = self.fonts.text.is_empty();
+
+                self.fonts = TextField::default();
+                self.families_scrolled = None;
+
+                if is_blank {
+                    return asked;
+                }
+            }
+
+            Key::Enter => {
+                if let Some(place) = place {
+                    asked = self.press(&fields[place], around);
+                }
+            }
+
+            Key::Down | Key::Up | Key::PageDown | Key::PageUp => {
+                let by = if matches!(event.key, Key::PageDown | Key::PageUp) {
+                    A_PAGE
+                } else {
+                    1
+                };
+
+                self.card = if self.focused != place {
+                    0
+                } else if matches!(event.key, Key::Down | Key::PageDown) {
+                    (self.card + by).min(count.saturating_sub(1))
+                } else {
+                    self.card.saturating_sub(by)
+                };
+                self.focused = place;
+                self.is_among_the_cards = true;
+                self.show_the_focused(around);
+            }
+
+            _ => {
+                if self.fonts.typed(event) {
+                    self.show_the_first_font();
+                }
+            }
+        }
+
+        self.doing = Some(Doing::Fonts);
+        asked
+    }
+
+    fn show_the_first_font(&mut self) {
+        self.focused = None;
+        self.is_among_the_cards = false;
+        self.card = 0;
+        self.families_scrolled = Some(0.0);
+    }
+
+    pub fn draw(&self, around: &Around<'_>, on: &mut Sketch<'_>) {
+        let fields = self.fields(around);
         let page = self.page(&fields, around);
         let style = Style {
             is_slid: self.is_sliding(),
@@ -985,41 +1270,131 @@ impl Panel {
         }
         .draw(on);
 
-        if let Some((list, row)) = self.list_rect(&fields, &page, around)
-            && let Some(Doing::List { key, typed, at }) = &self.doing
-        {
-            draw_list(
-                list,
-                row,
-                around.told.families_for(key),
-                typed,
-                *at,
-                style.radius,
-                on,
-            );
+        if let Some(listed) = self.listed(&fields, &page, around) {
+            self.draw_the_listed(&listed, around, on);
         }
     }
 
-    fn list_rect(&self, fields: &[Field], page: &Page, around: &Around<'_>) -> Option<(Rect, f32)> {
-        let Some(Doing::List { key, .. }) = &self.doing else {
+    fn draw_the_listed(&self, listed: &Listed, around: &Around<'_>, on: &mut Sketch<'_>) {
+        let Some(Doing::List { key, typed, at, .. }) = &self.doing else {
+            return;
+        };
+        let wear = *on.wear;
+        let fields = self.fields(around);
+
+        let families = matching(around.told.families_for(key), &typed.text);
+        let chosen = fields
+            .iter()
+            .find(|field| field.key == *key)
+            .map(|field| field.control.shown())
+            .unwrap_or_default();
+        let pointed = match self.hover {
+            Some(Hit::Listed(row)) => Some(row),
+            _ => None,
+        };
+
+        draw_the_card(listed.whole, on);
+        draw_search(
+            listed.search,
+            &Words {
+                typed,
+                unless_typed: "Search fonts",
+                count: families.len(),
+                has_the_keys: true,
+            },
+            wear,
+            on,
+        );
+        draw_choices(
+            &listed.rows,
+            &Choices {
+                families: &families,
+                chosen: &chosen,
+                at: Some(*at),
+                pointed,
+            },
+            wear,
+            on,
+        );
+        self.draw_scrolled(
+            "listed",
+            listed.rows.within,
+            (listed.rows.scrolled, listed.rows.most),
+            on,
+        );
+        on.entered();
+    }
+
+    fn listed(&self, fields: &[Field], page: &Page, around: &Around<'_>) -> Option<Listed> {
+        let Some(Doing::List {
+            key,
+            typed,
+            at,
+            scrolled,
+        }) = &self.doing
+        else {
             return None;
         };
-        let measure = around.measure;
+        let families = around.told.families_for(key);
         let place = fields.iter().position(|field| field.key == *key)?;
-        let control = page.items[place].control;
 
-        let row = (measure.plain.height * 1.6).round();
-        let height = row * (LISTED + 1) as f32;
-        let width = control.width.max(measure.of(280.0));
-        let body = around.room.body;
-        let below = control.bottom() + measure.of(4.0);
+        let open = Open {
+            place,
+            count: matching(families, &typed.text).len(),
+            all: families.len(),
+            at: *at,
+            scrolled: *scrolled,
+        };
 
-        let top = below
-            .min(body.bottom() - height - measure.of(8.0))
-            .max(body.y);
-        let left = (control.right() - width).max(body.x + measure.of(8.0));
+        Some(Listed::beside(
+            page.items[place].control,
+            around.room.body,
+            &open,
+            around.measure,
+        ))
+    }
 
-        Some((Rect::new(left, top, width, height), row))
+    fn draw_scrolled(
+        &self,
+        who: &str,
+        view: Rect,
+        (scrolled, most): (f32, f32),
+        on: &mut Sketch<'_>,
+    ) {
+        if most <= 0.0 {
+            return;
+        }
+
+        let width = on.of(4.0);
+        let height = (view.height * view.height / (view.height + most)).max(on.of(24.0));
+        let top = view.y + (view.height - height) * scrolled / most;
+
+        on.moving(Moving::Gliding {
+            who: Glider::Of(named(("scrolled", who))),
+            along: Along::Down,
+            rect: Rect::new(
+                view.right() - width - on.of(2.0),
+                top.round(),
+                width,
+                height.round(),
+            ),
+            tint: Tint::solid(mixed(on.wear.ground, on.wear.text, 0.3)),
+            radius: width / 2.0,
+            is_held: self.is_scrolled_by_hand,
+        });
+    }
+
+    fn show_the_listed(&mut self, around: &Around<'_>) {
+        let fields = self.fields(around);
+        let page = self.page(&fields, around);
+
+        let Some(listed) = self.listed(&fields, &page, around) else {
+            return;
+        };
+
+        if let Some(Doing::List { at, scrolled, .. }) = &mut self.doing {
+            *scrolled = Some(listed.rows.scrolled_to(*at));
+        }
     }
 
     fn show_the_focused(&mut self, around: &Around<'_>) {
@@ -1037,15 +1412,7 @@ impl Panel {
             .families
             .filter(|families| self.focused == Some(families.place))
         {
-            let row = families.rows.rect(self.card);
-            let above = families.within.y - row.y;
-            let below = row.bottom() - families.within.bottom();
-
-            self.families_scrolled = Some(if above > 0.0 {
-                families.scrolled - above
-            } else {
-                families.scrolled + below.max(0.0)
-            });
+            self.families_scrolled = Some(families.scrolled_to(self.card));
         }
 
         let shown = if self.is_among_the_cards && item.cards.count > 0 {
@@ -1064,7 +1431,13 @@ impl Panel {
     }
 }
 
-fn hit_in(place: usize, field: &Field, control: Rect, (x, y): (f32, f32)) -> Hit {
+fn hit_in(
+    place: usize,
+    field: &Field,
+    control: Rect,
+    (x, y): (f32, f32),
+    measure: &Measure,
+) -> Hit {
     let parts = options_in(field, control);
 
     if !parts.is_empty() {
@@ -1075,7 +1448,15 @@ fn hit_in(place: usize, field: &Field, control: Rect, (x, y): (f32, f32)) -> Hit
     }
 
     match &field.control {
-        Control::Number { is_slid: true, .. } => Hit::Slider(place),
+        Control::Number { is_slid: true, .. } => {
+            let track = track_of(control, measure);
+
+            if x > track.right() + measure.of(10.0) {
+                Hit::Value(place)
+            } else {
+                Hit::Slider(place)
+            }
+        }
 
         Control::Number { .. } => {
             let (less, more) = steps(control);
@@ -1085,7 +1466,7 @@ fn hit_in(place: usize, field: &Field, control: Rect, (x, y): (f32, f32)) -> Hit
             } else if more.holds(x, y) {
                 Hit::More(place)
             } else {
-                Hit::Row(place)
+                Hit::Value(place)
             }
         }
 
@@ -1185,71 +1566,19 @@ fn matching<'a>(families: &'a [String], typed: &str) -> Vec<&'a String> {
         .collect()
 }
 
-fn first_listed(at: usize) -> usize {
-    at.saturating_sub(LISTED - 1)
-}
+fn number_written(key: &str, written: &str, fields: &[Field]) -> Vec<Asked> {
+    fields
+        .iter()
+        .find(|field| field.key == key)
+        .and_then(|field| {
+            let value = field.control.read(written)?;
 
-fn draw_list(
-    list: Rect,
-    row: f32,
-    families: &[String],
-    typed: &TextField,
-    at: usize,
-    radius: f32,
-    on: &mut Sketch<'_>,
-) {
-    let wear = *on.wear;
-    let aside = on.of(12.0);
-
-    let line = |place: usize| Rect::new(list.x, list.y + row * place as f32, list.width, row);
-    let inner = |rect: Rect| Rect {
-        x: rect.x + aside,
-        width: rect.width - 2.0 * aside,
-        ..rect
-    };
-    let first = first_listed(at);
-
-    on.enter(Entrance::List, (0.0, -6.0));
-    on.card(list, wear.raised, on.of(9.0));
-    draw_field(
-        typed,
-        inner(line(0)),
-        "Type to find one",
-        true,
-        wear.raised,
-        on,
-    );
-
-    for (place, family) in matching(families, &typed.text)
+            (field.control.value() != Some(value))
+                .then(|| field.control.at_the_value(value).said())?
+        })
+        .map(|said| changed(key, said))
         .into_iter()
-        .enumerate()
-        .skip(first)
-        .take(LISTED)
-    {
-        let rect = line(place - first + 1);
-
-        let ink = if place == at {
-            on.gliding(
-                Glider::Of(named("listed")),
-                Along::Down,
-                rect.inset(on.of(2.0)),
-                wear.accent,
-                radius - on.of(1.0),
-            );
-            Ink::of(wear.on_accent, wear.accent)
-        } else {
-            Ink::of(wear.text, wear.raised)
-        };
-
-        on.shapes.push(Shape::Named {
-            rect: inner(rect),
-            family: family.as_str().into(),
-            tint: Tint::solid(ink.colour),
-            behind: ink.behind,
-        });
-    }
-
-    on.entered();
+        .collect()
 }
 
 #[cfg(test)]
