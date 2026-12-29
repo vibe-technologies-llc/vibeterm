@@ -42,8 +42,6 @@ built and installed in a container by hand; the workflows that do it have not ru
   and the text of the parser's bench, and frames drawn off screen where there is a Vulkan device. It needs `llvm-profdata`
   of the compiler's own LLVM, and a build without it goes on as now. Kept only if the bench and `vibeterm latency` say it is
   faster.
-- [S] The version in the AppStream metainfo held to the workspace's by the test that holds the recipes, and `rpmlint`
-  able to fail the workflow, with what it is wrong about filtered by name.
 - [S] A screen reader tried with the Flatpak, whose permissions do not name the accessibility bus.
 - [M] The first release, 0.1.0. From then on settings and theme files are migrated, never broken.
 
@@ -51,7 +49,6 @@ built and installed in a container by hand; the workflows that do it have not ru
 
 What people coming from kitty, Ghostty, WezTerm, foot or Konsole will look for and not find, the most used first.
 
-- [S] `--app-id`, `--title` and a size in cells on the command line, for the rules of a compositor.
 - [S] A tab given a name of one's own, which no title replaces.
 - [M] The scrollback, or the last command's output, opened in the editor or written to a file.
 - [M] A search by regular expression, and switches for case and whole words.
