@@ -29,11 +29,15 @@ paths:
 - **What is dropped goes to the pane under it**, where it was let go of and not where the keys were (`Source::Dropped`),
   and that pane is lit while it hangs there (`Event::Offered`). Files become quoted paths with a space after them. A
   giver that only lets its files be moved is taken from too, and is told we are done only once all was read.
+- **What was copied belongs to the process** (`Clerk`), whose queue every window works off, so it is still handed out once
+  the window it was copied in is gone. A copy carries a kind only we give (`kind_of_our_copy`): a selection without it is
+  not ours, whatever we asked for.
 - **A configure is acknowledged once** (`Canvas`): compositors built on wlroots end a client that says it twice.
 - **Fingers that leave a touchpad are told of** (`Pointed::Lifted`), and only fingers: a wheel has no end to tell.
 - **The pointer is hidden while typing**, and is the theme's by the cursor-shape protocol.
 - **The renderer is dropped before the `Window`**, whose surface it draws on.
-- **Every window shares one connection** (`Wire`) and has a queue, a seat and a clipboard of its own. The
+- **Every window shares one connection** (`Wire`) and has a queue and a seat of its own; the clipboard is the
+  process's (`Clerk`). The
   compositor tells each seat of every surface, so `State` passes over what is of another window
   (`is_ours`). `Window` destroys all it made when dropped, since the connection outlives it.
 - **A tab is dragged as data only this process can read** (`kind_of_a_tab`), and a window hung from that drag

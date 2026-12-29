@@ -78,12 +78,12 @@ pub(crate) fn receive(
     source: Source,
     arrived: Sender<Arrived>,
     waker: Waker,
-    once_read: impl FnOnce() + Send + 'static,
+    once_read: impl FnOnce(bool) + Send + 'static,
 ) {
     thread::spawn(move || {
         let bytes = all_of(from);
 
-        once_read();
+        once_read(bytes.is_ok());
 
         let text = String::from_utf8_lossy(&bytes.unwrap_or_default()).into_owned();
         let text = match source {
@@ -105,16 +105,22 @@ fn all_of(from: OwnedFd) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut piece = vec![0; PIECE];
 
-    while bytes.len() < MOST_BYTES && is_ready(&file, PollFlags::IN) {
+    loop {
+        if !is_ready(&file, PollFlags::IN) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+
+        if bytes.len() > MOST_BYTES {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+
         match file.read(&mut piece) {
-            Ok(0) => break,
+            Ok(0) => return Ok(bytes),
             Ok(length) => bytes.extend_from_slice(&piece[..length]),
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(error) => return Err(error),
         }
     }
-
-    Ok(bytes)
 }
 
 fn is_ready(file: &File, wanted: PollFlags) -> bool {
@@ -204,7 +210,7 @@ mod tests {
         let source = Source::Pasted(Clipboard::Clipboard);
 
         send(Arc::from(text.as_str()), into);
-        receive(from, false, source, arrived, Waker::new().unwrap(), || {});
+        receive(from, false, source, arrived, Waker::new().unwrap(), |_| {});
 
         assert_eq!(
             arriving.recv_timeout(Duration::from_secs(10)).unwrap(),
@@ -236,8 +242,8 @@ mod tests {
             source,
             arrived,
             Waker::new().unwrap(),
-            move || {
-                read.send(()).unwrap();
+            move |is_whole| {
+                read.send(is_whole).unwrap();
             },
         );
 
@@ -250,7 +256,7 @@ mod tests {
                 text: "/a/b ".to_owned()
             }
         );
-        assert!(is_read.recv_timeout(longest).is_ok());
+        assert_eq!(is_read.recv_timeout(longest), Ok(true));
     }
 
     #[test]

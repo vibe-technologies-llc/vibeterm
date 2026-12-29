@@ -1,10 +1,7 @@
 use std::{
     io,
     os::fd::BorrowedFd,
-    sync::{
-        Arc,
-        mpsc::{Receiver, channel},
-    },
+    sync::mpsc::{Receiver, channel},
     time::{Duration, Instant},
 };
 
@@ -18,7 +15,6 @@ use wayland_client::{
     globals::{GlobalList, registry_queue_init},
     protocol::{
         wl_compositor::WlCompositor,
-        wl_data_device::WlDataDevice,
         wl_data_device_manager::{DndAction, WlDataDeviceManager},
         wl_seat::WlSeat,
         wl_surface::WlSurface,
@@ -33,10 +29,7 @@ use wayland_protocols::{
         fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
         linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
         presentation_time::client::wp_presentation::WpPresentation,
-        primary_selection::zv1::client::{
-            zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
-            zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1,
-        },
+        primary_selection::zv1::client::zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
         text_input::zv3::client::{
             zwp_text_input_manager_v3::ZwpTextInputManagerV3, zwp_text_input_v3::ZwpTextInputV3,
         },
@@ -55,9 +48,9 @@ use wayland_protocols::{
 use crate::{
     Arrived, Canvas, Carrier, Clipboard, Error, Event, Hung, Result, Sides, Waker,
     carrying::{OfATab, kind_of_a_tab},
+    clerk::{Addressee, Clerk},
     keyboard::SetTo,
     state::State,
-    transfer::{self, FILES, Source, TEXT},
 };
 
 pub const SCALE_ONE: u32 = 120;
@@ -141,6 +134,7 @@ impl PointerShape {
 pub struct Wire {
     connection: Connection,
     set_to: SetTo,
+    clerk: Clerk,
 }
 
 #[derive(Debug, Default)]
@@ -154,7 +148,11 @@ pub struct Opening<'a> {
 impl Wire {
     pub fn reached(set_to: SetTo) -> Result<Self> {
         Connection::connect_to_env()
-            .map(|connection| Self { connection, set_to })
+            .map(|connection| Self {
+                clerk: Clerk::at(&connection),
+                connection,
+                set_to,
+            })
             .map_err(|source| Error::NoCompositor { source })
     }
 }
@@ -166,11 +164,8 @@ pub struct Window {
     top: XdgToplevel,
     seat: WlSeat,
     data_manager: WlDataDeviceManager,
-    data: WlDataDevice,
-    primary: Option<(
-        ZwpPrimarySelectionDeviceManagerV1,
-        ZwpPrimarySelectionDeviceV1,
-    )>,
+    mailed: Receiver<Event>,
+    primary: Option<ZwpPrimarySelectionDeviceManagerV1>,
     input: Option<ZwpTextInputV3>,
     pointer_shape: Option<(PointerShape, u32)>,
     arriving: Receiver<Arrived>,
@@ -194,7 +189,7 @@ impl Window {
             .map_err(|source| Error::NoRegistry { source })?;
         let handle = queue.handle();
         let (arrived, arriving) = channel();
-        let mut state = State::new(arrived, Waker::new()?, wire.set_to);
+        let mut state = State::new(arrived, Waker::new()?, wire.set_to, wire.clerk.clone());
 
         let compositor: WlCompositor = globals
             .bind(&handle, 4..=6, ())
@@ -261,15 +256,9 @@ impl Window {
                 veil
             });
 
-        let data = data_manager.get_data_device(&seat, &handle, ());
         let primary = globals
             .bind::<ZwpPrimarySelectionDeviceManagerV1, _, _>(&handle, 1..=1, ())
-            .ok()
-            .map(|manager| {
-                let device = manager.get_device(&seat, &handle, ());
-
-                (manager, device)
-            });
+            .ok();
         let input = globals
             .bind::<ZwpTextInputManagerV3, _, _>(&handle, 1..=1, ())
             .ok()
@@ -300,6 +289,19 @@ impl Window {
             acknowledged: None,
         };
 
+        let (mail, mailed) = channel();
+
+        wire.clerk.serve(
+            Addressee {
+                surface: surface.clone(),
+                mail,
+                arrived: state.arrived.clone(),
+                waker: state.waker.clone(),
+            },
+            &seat,
+            &data_manager,
+            primary.as_ref(),
+        );
         surface.commit();
         state.surface = Some(surface);
 
@@ -318,7 +320,7 @@ impl Window {
             top,
             seat,
             data_manager,
-            data,
+            mailed,
             primary,
             input,
             pointer_shape: None,
@@ -337,6 +339,7 @@ impl Window {
         Wire {
             connection: self.connection.clone(),
             set_to: self.state.keys.set_to,
+            clerk: self.state.clerk.clone(),
         }
     }
 
@@ -363,6 +366,7 @@ impl Window {
         let now = Instant::now();
 
         self.state.repeat_what_is_held(now);
+        self.state.events.extend(self.mailed.try_iter());
         self.state
             .events
             .extend(self.arriving.try_iter().map(Event::Arrived));
@@ -377,6 +381,10 @@ impl Window {
         let Some(reading) = self.queue.prepare_read() else {
             return Ok(());
         };
+
+        if self.state.clerk.has_work() {
+            return Ok(());
+        }
 
         let next = [until, self.state.repeat.as_ref().map(|held| held.next)]
             .into_iter()
@@ -430,7 +438,8 @@ impl Window {
             .map(|_| ())
             .map_err(|source| Error::NotUnderstood {
                 source: Box::new(source),
-            })
+            })?;
+        self.state.clerk.work()
     }
 
     fn flush(&self) -> Result<()> {
@@ -475,19 +484,16 @@ impl Window {
             carrier.hang(&self.top, at);
         }
 
-        self.data.start_drag(
-            Some(&carrier.source),
-            self.surface(),
-            None,
-            self.state.pressed,
-        );
+        self.state
+            .clerk
+            .start_a_drag(&carrier.source, self.surface(), self.state.pressed);
         self.state.has_dropped = false;
         self.state.carrier = Some(carrier.clone());
         carrier
     }
 
     pub fn accept_the_drag(&mut self, accepts: bool) {
-        self.state.accept_the_drag(accepts);
+        self.state.clerk.accept_the_drag(self.surface(), accepts);
     }
 
     pub fn set_least_size(&self, width: u32, height: u32) {
@@ -495,17 +501,17 @@ impl Window {
     }
 
     pub fn start_moving(&self) {
-        self.top._move(&self.seat, self.state.serial);
+        self.top._move(&self.seat, self.state.pressed);
     }
 
     pub fn start_resizing(&self, sides: Sides) {
         self.top
-            .resize(&self.seat, self.state.serial, edge_of(sides));
+            .resize(&self.seat, self.state.pressed, edge_of(sides));
     }
 
     pub fn show_menu(&self, x: i32, y: i32) {
         self.top
-            .show_window_menu(&self.seat, self.state.serial, x, y);
+            .show_window_menu(&self.seat, self.state.pressed, x, y);
     }
 
     pub fn minimize(&self) {
@@ -539,66 +545,30 @@ impl Window {
 
         match (shape.shape(), &self.state.shape, &self.state.pointer) {
             (Some(shape), Some(device), _) => device.set_shape(entered, shape),
-            (None, _, Some(pointer)) => pointer.set_cursor(entered, None, 0, 0),
+            (None, Some(_), Some(pointer)) => pointer.set_cursor(entered, None, 0, 0),
             _ => {}
         }
     }
 
     pub fn copy(&mut self, clipboard: Clipboard, text: &str) {
-        let text: Arc<str> = Arc::from(text);
-        let handle = self.queue.handle();
-        let serial = self.state.serial;
+        let State { clerk, serial, .. } = &self.state;
 
-        match clipboard {
-            Clipboard::Clipboard => {
-                let source = self
-                    .data_manager
-                    .create_data_source(&handle, Arc::clone(&text));
-
-                for kind in TEXT {
-                    source.offer(kind.to_owned());
-                }
-
-                self.data.set_selection(Some(&source), serial);
-            }
-
-            Clipboard::Primary => {
-                let Some((manager, device)) = &self.primary else {
-                    return;
-                };
-                let source = manager.create_source(&handle, Arc::clone(&text));
-
-                for kind in TEXT {
-                    source.offer(kind.to_owned());
-                }
-
-                device.set_selection(Some(&source), serial);
-            }
+        match (clipboard, &self.primary) {
+            (Clipboard::Clipboard, _) => clerk.copy(&self.data_manager, text, *serial),
+            (Clipboard::Primary, Some(manager)) => clerk.copy_as_primary(manager, text, *serial),
+            (Clipboard::Primary, None) => {}
         }
-
-        self.state.copied.insert(clipboard, text);
     }
 
     pub fn paste(&mut self, clipboard: Clipboard) -> Option<String> {
-        if let Some(text) = self.state.copied.get(&clipboard) {
-            return Some(text.to_string());
-        }
+        let State {
+            clerk,
+            arrived,
+            waker,
+            ..
+        } = &self.state;
 
-        let (offer, offered) = self.state.offers.get(&clipboard)?;
-        let kind = transfer::preferred(&offered.kinds)?.to_owned();
-        let (from, into) = transfer::pipe()?;
-
-        offer.receive(kind.clone(), &into);
-        transfer::receive(
-            from,
-            kind == FILES,
-            Source::Pasted(clipboard),
-            self.state.arrived.clone(),
-            self.state.waker.clone(),
-            || {},
-        );
-
-        None
+        clerk.paste(clipboard, arrived, waker)
     }
 
     pub fn compose_at(&mut self, x: i32, y: i32, width: i32, height: i32) {
@@ -655,8 +625,7 @@ impl Drop for Window {
             input.destroy();
         }
 
-        if let Some((manager, device)) = &self.primary {
-            device.destroy();
+        if let Some(manager) = &self.primary {
             manager.destroy();
         }
 
@@ -668,7 +637,6 @@ impl Drop for Window {
         self.canvas.window.destroy();
         self.surface().destroy();
         self.state.release();
-        self.data.release();
         self.seat.release();
 
         for last in self.farewell.drain(..) {

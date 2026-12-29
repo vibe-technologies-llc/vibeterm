@@ -8,6 +8,7 @@ license.workspace = true
 doctest = false
 
 [dependencies]
+parking_lot.workspace = true
 kbvm.workspace = true
 rustix.workspace = true
 thiserror.workspace = true

@@ -1,5 +1,6 @@
 mod canvas;
 mod carrying;
+mod clerk;
 mod compositor;
 mod error;
 mod event;

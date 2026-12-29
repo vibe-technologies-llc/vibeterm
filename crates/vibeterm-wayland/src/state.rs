@@ -1,25 +1,19 @@
 use std::{
-    collections::HashMap,
     fs::File,
-    os::{
-        fd::{AsFd, OwnedFd},
-        unix::fs::FileExt,
-    },
-    sync::{Arc, mpsc::Sender},
+    os::unix::fs::FileExt,
+    sync::mpsc::Sender,
     time::{Duration, Instant},
 };
 
 use vibeterm_core::Stroke;
 use wayland_client::{
-    Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child,
+    Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop,
     globals::GlobalListContents,
     protocol::{
         wl_buffer::WlBuffer,
         wl_callback::{self, WlCallback},
         wl_compositor::WlCompositor,
-        wl_data_device::{self, WlDataDevice},
-        wl_data_device_manager::{DndAction, WlDataDeviceManager},
-        wl_data_offer::{self, WlDataOffer},
+        wl_data_device_manager::WlDataDeviceManager,
         wl_data_source::{self, WlDataSource},
         wl_keyboard::{self, WlKeyboard},
         wl_output::WlOutput,
@@ -52,12 +46,7 @@ use wayland_protocols::{
             wp_presentation::WpPresentation,
             wp_presentation_feedback::{self, WpPresentationFeedback},
         },
-        primary_selection::zv1::client::{
-            zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
-            zwp_primary_selection_device_v1::{self, ZwpPrimarySelectionDeviceV1},
-            zwp_primary_selection_offer_v1::{self, ZwpPrimarySelectionOfferV1},
-            zwp_primary_selection_source_v1::{self, ZwpPrimarySelectionSourceV1},
-        },
+        primary_selection::zv1::client::zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
         text_input::zv3::client::{
             zwp_text_input_manager_v3::ZwpTextInputManagerV3,
             zwp_text_input_v3::{self, ZwpTextInputV3},
@@ -82,11 +71,11 @@ use wayland_protocols::{
 };
 
 use crate::{
-    Arrived, Can, Carried, Carrier, Clipboard, Configured, Dragged, Event, Pointed, PointerButton,
-    Sides, States, Waker,
-    carrying::{OfATab, kind_of_a_tab},
+    Arrived, Can, Carried, Carrier, Configured, Event, Pointed, PointerButton, Sides, States,
+    Waker,
+    carrying::OfATab,
+    clerk::Clerk,
     keyboard::{Keys, SetTo, Weights},
-    transfer::{self, FILES, Source, TEXT},
     window::SCALE_ONE,
 };
 
@@ -122,11 +111,6 @@ struct Composing {
 }
 
 #[derive(Debug)]
-pub(crate) struct Offered {
-    pub kinds: Vec<String>,
-}
-
-#[derive(Debug)]
 pub struct State {
     pub(crate) events: Vec<Event>,
     pub(crate) surface: Option<WlSurface>,
@@ -144,8 +128,7 @@ pub struct State {
     pub(crate) has_fractional_scale: bool,
     pub(crate) is_configured: bool,
     pub(crate) main_device: Option<u64>,
-    pub(crate) copied: HashMap<Clipboard, Arc<str>>,
-    pub(crate) offers: HashMap<Clipboard, (AnyOffer, Offered)>,
+    pub(crate) clerk: Clerk,
     pub(crate) arrived: Sender<Arrived>,
     pub(crate) waker: Waker,
     pub(crate) has_input_method: bool,
@@ -153,8 +136,6 @@ pub struct State {
     pending: Configured,
     scrolled: Scrolled,
     composing: Composing,
-    data_offers: HashMap<u32, Offered>,
-    drop: Option<Drop>,
     pub(crate) pressed: u32,
     pub(crate) carrier: Option<Carrier>,
     pub(crate) has_dropped: bool,
@@ -163,40 +144,8 @@ pub struct State {
     has_the_keys: bool,
 }
 
-#[derive(Debug)]
-struct Drop {
-    offer: WlDataOffer,
-    serial: u32,
-    at: (f64, f64),
-    is_a_tab: bool,
-    is_accepted: bool,
-    is_wanted: bool,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) enum AnyOffer {
-    Data(WlDataOffer),
-    Primary(ZwpPrimarySelectionOfferV1),
-}
-
-impl AnyOffer {
-    pub fn receive(&self, kind: String, into: &OwnedFd) {
-        match self {
-            Self::Data(offer) => offer.receive(kind, into.as_fd()),
-            Self::Primary(offer) => offer.receive(kind, into.as_fd()),
-        }
-    }
-
-    fn destroy(&self) {
-        match self {
-            Self::Data(offer) => offer.destroy(),
-            Self::Primary(offer) => offer.destroy(),
-        }
-    }
-}
-
 impl State {
-    pub fn new(arrived: Sender<Arrived>, waker: Waker, set_to: SetTo) -> Self {
+    pub fn new(arrived: Sender<Arrived>, waker: Waker, set_to: SetTo, clerk: Clerk) -> Self {
         Self {
             events: Vec::new(),
             surface: None,
@@ -214,8 +163,7 @@ impl State {
             has_fractional_scale: false,
             is_configured: false,
             main_device: None,
-            copied: HashMap::new(),
-            offers: HashMap::new(),
+            clerk,
             arrived,
             waker,
             has_input_method: false,
@@ -223,8 +171,6 @@ impl State {
             pending: Configured::default(),
             scrolled: Scrolled::default(),
             composing: Composing::default(),
-            data_offers: HashMap::new(),
-            drop: None,
             pressed: 0,
             carrier: None,
             has_dropped: false,
@@ -255,32 +201,13 @@ impl State {
             activation.destroy();
         }
 
-        for (offer, _) in self.offers.values() {
-            offer.destroy();
+        if let Some(surface) = &self.surface {
+            self.clerk.forget_the_window(surface);
         }
     }
 
     fn is_ours(&self, surface: &WlSurface) -> bool {
         self.surface.as_ref() == Some(surface)
-    }
-
-    pub fn accept_the_drag(&mut self, accepts: bool) {
-        let Some(drop) = self
-            .drop
-            .as_mut()
-            .filter(|drop| drop.is_a_tab && drop.is_accepted != accepts)
-        else {
-            return;
-        };
-        let actions = if accepts {
-            DndAction::Move
-        } else {
-            DndAction::None
-        };
-
-        drop.is_accepted = accepts;
-        drop.offer.accept(drop.serial, accepts.then(kind_of_a_tab));
-        drop.offer.set_actions(actions, actions);
     }
 
     pub fn repeat_what_is_held(&mut self, now: Instant) {
@@ -312,17 +239,6 @@ impl State {
         if text != self.composing.shown {
             self.composing.shown.clone_from(&text);
             self.events.push(Event::Composing { text });
-        }
-    }
-
-    fn offer(&mut self, clipboard: Clipboard, offer: Option<(AnyOffer, Offered)>) {
-        let before = match offer {
-            Some(offer) => self.offers.insert(clipboard, offer),
-            None => self.offers.remove(&clipboard),
-        };
-
-        if let Some((before, _)) = before {
-            before.destroy();
         }
     }
 }
@@ -816,217 +732,6 @@ impl State {
     }
 }
 
-impl Dispatch<WlDataDevice, ()> for State {
-    event_created_child!(State, WlDataDevice, [
-        wl_data_device::EVT_DATA_OFFER_OPCODE => (WlDataOffer, ()),
-    ]);
-
-    fn event(
-        state: &mut Self,
-        _: &WlDataDevice,
-        event: wl_data_device::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        match event {
-            wl_data_device::Event::DataOffer { id } => {
-                state
-                    .data_offers
-                    .insert(id.id().protocol_id(), Offered { kinds: Vec::new() });
-            }
-
-            wl_data_device::Event::Selection { id } => {
-                let offer = id.and_then(|offer| {
-                    let offered = state.data_offers.remove(&offer.id().protocol_id())?;
-
-                    Some((AnyOffer::Data(offer), offered))
-                });
-
-                state.offer(Clipboard::Clipboard, offer);
-            }
-
-            wl_data_device::Event::Enter {
-                serial,
-                surface,
-                x,
-                y,
-                id: Some(offer),
-            } => {
-                if !state.is_ours(&surface) {
-                    state.data_offers.remove(&offer.id().protocol_id());
-                    offer.destroy();
-                    return;
-                }
-
-                let kinds = state
-                    .data_offers
-                    .get(&offer.id().protocol_id())
-                    .map(|offered| offered.kinds.as_slice())
-                    .unwrap_or_default();
-                let is_a_tab = kinds.contains(&kind_of_a_tab());
-
-                let is_wanted = !is_a_tab && transfer::preferred_for_a_drop(kinds).is_some();
-
-                if is_a_tab {
-                    state.events.push(Event::Dragged(Dragged::Over { x, y }));
-                } else {
-                    let kind = transfer::preferred_for_a_drop(kinds);
-
-                    if kind.is_some() {
-                        offer.set_actions(DndAction::Copy | DndAction::Move, DndAction::Copy);
-                        state.events.push(Event::Offered { at: Some((x, y)) });
-                    }
-
-                    offer.accept(serial, kind.map(str::to_owned));
-                }
-
-                state.drop = Some(Drop {
-                    offer,
-                    serial,
-                    at: (x, y),
-                    is_a_tab,
-                    is_accepted: false,
-                    is_wanted,
-                });
-            }
-
-            wl_data_device::Event::Motion { x, y, .. } => {
-                let Some(drop) = &mut state.drop else {
-                    return;
-                };
-
-                drop.at = (x, y);
-
-                if drop.is_a_tab {
-                    state.events.push(Event::Dragged(Dragged::Over { x, y }));
-                } else if drop.is_wanted {
-                    state.events.push(Event::Offered { at: Some((x, y)) });
-                }
-            }
-
-            wl_data_device::Event::Leave => {
-                if let Some(Drop {
-                    offer, is_a_tab, ..
-                }) = state.drop.take()
-                {
-                    state.data_offers.remove(&offer.id().protocol_id());
-                    offer.destroy();
-
-                    state.events.push(if is_a_tab {
-                        Event::Dragged(Dragged::Left)
-                    } else {
-                        Event::Offered { at: None }
-                    });
-                }
-            }
-
-            wl_data_device::Event::Drop => state.take_the_drop(),
-            _ => {}
-        }
-    }
-}
-
-impl State {
-    fn take_the_drop(&mut self) {
-        let Some(Drop {
-            offer,
-            at: (x, y),
-            is_a_tab,
-            is_accepted,
-            ..
-        }) = self.drop.take()
-        else {
-            return;
-        };
-
-        let offered = self.data_offers.remove(&offer.id().protocol_id());
-
-        if is_a_tab {
-            if is_accepted {
-                offer.finish();
-            }
-
-            offer.destroy();
-            self.events.push(Event::Dragged(if is_accepted {
-                Dragged::Dropped
-            } else {
-                Dragged::Left
-            }));
-            return;
-        }
-
-        self.events.push(Event::Offered { at: None });
-
-        let kind = offered
-            .as_ref()
-            .and_then(|offered| transfer::preferred_for_a_drop(&offered.kinds));
-
-        if let Some(kind) = kind
-            && let Some((from, into)) = transfer::pipe()
-        {
-            offer.receive(kind.to_owned(), into.as_fd());
-            transfer::receive(
-                from,
-                kind == FILES,
-                Source::Dropped {
-                    x: x as i32,
-                    y: y as i32,
-                },
-                self.arrived.clone(),
-                self.waker.clone(),
-                move || {
-                    offer.finish();
-                    offer.destroy();
-                },
-            );
-        } else {
-            offer.destroy();
-        }
-    }
-}
-
-impl Dispatch<WlDataOffer, ()> for State {
-    fn event(
-        state: &mut Self,
-        offer: &WlDataOffer,
-        event: wl_data_offer::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let wl_data_offer::Event::Offer { mime_type } = event
-            && let Some(offered) = state.data_offers.get_mut(&offer.id().protocol_id())
-        {
-            offered.kinds.push(mime_type);
-        }
-    }
-}
-
-impl Dispatch<WlDataSource, Arc<str>> for State {
-    fn event(
-        state: &mut Self,
-        source: &WlDataSource,
-        event: wl_data_source::Event,
-        text: &Arc<str>,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        match event {
-            wl_data_source::Event::Send { mime_type, fd } if is_text(&mime_type) => {
-                transfer::send(Arc::clone(text), fd);
-            }
-
-            wl_data_source::Event::Cancelled => {
-                state.forget_copied(Clipboard::Clipboard, text);
-                source.destroy();
-            }
-
-            _ => {}
-        }
-    }
-}
-
 impl Dispatch<WlDataSource, OfATab> for State {
     fn event(
         state: &mut Self,
@@ -1055,96 +760,6 @@ impl Dispatch<WlDataSource, OfATab> for State {
                 }
 
                 state.events.push(Event::Carried(Carried::Over));
-            }
-
-            _ => {}
-        }
-    }
-}
-
-impl State {
-    fn forget_copied(&mut self, clipboard: Clipboard, text: &Arc<str>) {
-        if self
-            .copied
-            .get(&clipboard)
-            .is_some_and(|copied| Arc::ptr_eq(copied, text))
-        {
-            self.copied.remove(&clipboard);
-        }
-    }
-}
-
-impl Dispatch<ZwpPrimarySelectionDeviceV1, ()> for State {
-    event_created_child!(State, ZwpPrimarySelectionDeviceV1, [
-        zwp_primary_selection_device_v1::EVT_DATA_OFFER_OPCODE => (ZwpPrimarySelectionOfferV1, ()),
-    ]);
-
-    fn event(
-        state: &mut Self,
-        _: &ZwpPrimarySelectionDeviceV1,
-        event: zwp_primary_selection_device_v1::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        match event {
-            zwp_primary_selection_device_v1::Event::DataOffer { offer } => {
-                state
-                    .data_offers
-                    .insert(offer.id().protocol_id(), Offered { kinds: Vec::new() });
-            }
-
-            zwp_primary_selection_device_v1::Event::Selection { id } => {
-                let offer = id.and_then(|offer| {
-                    let offered = state.data_offers.remove(&offer.id().protocol_id())?;
-
-                    Some((AnyOffer::Primary(offer), offered))
-                });
-
-                state.offer(Clipboard::Primary, offer);
-            }
-
-            _ => {}
-        }
-    }
-}
-
-impl Dispatch<ZwpPrimarySelectionOfferV1, ()> for State {
-    fn event(
-        state: &mut Self,
-        offer: &ZwpPrimarySelectionOfferV1,
-        event: zwp_primary_selection_offer_v1::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let zwp_primary_selection_offer_v1::Event::Offer { mime_type } = event
-            && let Some(offered) = state.data_offers.get_mut(&offer.id().protocol_id())
-        {
-            offered.kinds.push(mime_type);
-        }
-    }
-}
-
-impl Dispatch<ZwpPrimarySelectionSourceV1, Arc<str>> for State {
-    fn event(
-        state: &mut Self,
-        source: &ZwpPrimarySelectionSourceV1,
-        event: zwp_primary_selection_source_v1::Event,
-        text: &Arc<str>,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        match event {
-            zwp_primary_selection_source_v1::Event::Send { mime_type, fd }
-                if is_text(&mime_type) =>
-            {
-                transfer::send(Arc::clone(text), fd);
-            }
-
-            zwp_primary_selection_source_v1::Event::Cancelled => {
-                state.forget_copied(Clipboard::Primary, text);
-                source.destroy();
             }
 
             _ => {}
@@ -1240,10 +855,6 @@ delegate_noop!(State: ignore WpPresentation);
 delegate_noop!(State: ignore ZwpLinuxDmabufV1);
 delegate_noop!(State: ignore WlBuffer);
 delegate_noop!(State: ignore WlOutput);
-
-fn is_text(kind: &str) -> bool {
-    TEXT.contains(&kind)
-}
 
 fn numbers(bytes: &[u8]) -> impl Iterator<Item = u32> {
     bytes

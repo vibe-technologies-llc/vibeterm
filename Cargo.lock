@@ -1647,6 +1647,7 @@ name = "vibeterm-wayland"
 version = "0.1.0"
 dependencies = [
  "kbvm",
+ "parking_lot",
  "rustix",
  "thiserror",
  "vibeterm-core",
