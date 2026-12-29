@@ -433,3 +433,163 @@ fn composed_text_longer_than_the_row_paints_nothing_outside_the_cells() {
     assert_eq!(outside_right, 0);
     assert_eq!(outside_left, 0);
 }
+
+#[test]
+fn panes_typing_in_all_wear_their_own_edge_colour_and_signs() {
+    use vibeterm_render::{CursorLook, Marks, Scene, Screen, interface_measure};
+    use vibeterm_ui::{
+        Chrome, ChromeLook, Pane, PaneBar, Panes, Side, Sketch, Tab, Tabs, in_cards,
+    };
+    use vibeterm_vk::Painted;
+
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+
+    let size = (720u32, 360u32);
+    let whole = Rect::new(0.0, 0.0, size.0 as f32, size.1 as f32);
+    let measure = interface_measure(&stand.hand);
+    let wear = stand.wear;
+    let look = ChromeLook {
+        can_minimize: true,
+        can_maximize: true,
+        is_maximized: false,
+        is_active: true,
+        has_the_settings: false,
+        is_in_the_settings: false,
+        has_cards: true,
+    };
+
+    let mut tab = Tab::of(Pane::new("fish ~/api".to_owned()));
+
+    let left = tab.focused();
+    let other = Tab::of(Pane::new("sudo vim".to_owned()));
+    let right = other.focused();
+
+    tab.join(other, left, Side::Right);
+    tab.focus(left);
+
+    stand.write(b"$ echo hello\r\nhello");
+    stand.terminal.look(&mut stand.view, None);
+
+    let mut render = |types_in_all: bool, hearing: &[vibeterm_ui::PaneId]| {
+        tab.types_in_all = types_in_all;
+
+        let tabs = Tabs::with(tab.clone());
+        let chrome = Chrome::laid_out(&tabs, whole, &measure, look);
+        let parted = in_cards(tab.split(), chrome.body, &measure);
+        let bars: Vec<PaneBar> = parted
+            .panes
+            .iter()
+            .map(|(pane, rect)| PaneBar::over(*pane, *rect, &measure))
+            .collect();
+        let mut sketch = Sketch::new(&wear, &measure);
+
+        Panes {
+            tab: &tab,
+            bars: &bars,
+            dividers: &parted.dividers,
+            pointed: None,
+            pulled: None,
+            is_active: true,
+            hearing,
+        }
+        .draw(&mut sketch);
+        chrome.draw(&tabs, None, look, &mut sketch);
+
+        let screens: Vec<Screen<'_>> = parted
+            .panes
+            .iter()
+            .map(|(pane, rect)| {
+                let above = bars[0].rect.height;
+                let body = Rect::new(
+                    rect.x + 2.0,
+                    rect.y + above,
+                    (rect.width - 4.0).max(1.0),
+                    (rect.height - above - 2.0).max(1.0),
+                );
+                let is_hearing = tab.is_typing_in_all() && hearing.contains(pane);
+
+                Screen {
+                    view: &stand.view,
+                    on: body.inset(8.0),
+                    within: body,
+                    shown: *rect,
+                    moved: (0.0, 0.0),
+                    veil: 0.0,
+                    lit: if *pane == left { 1.0 } else { 0.0 },
+                    together: if is_hearing { 1.0 } else { 0.0 },
+                    is_over: false,
+                    cursor: if *pane == left {
+                        CursorLook::Solid
+                    } else {
+                        CursorLook::Hollow
+                    },
+                    cursor_path: None,
+                    marks: Some(Marks { margin: 8.0 }),
+                    composing: "",
+                }
+            })
+            .collect();
+
+        let painted = stand
+            .renderer
+            .paint(&Scene {
+                size,
+                window: whole,
+                radius: 0.0,
+                shadow: 0.0,
+                opacity: 1.0,
+                carded: 1.0,
+                wear: &wear,
+                selection: stand.selection,
+                screens: &screens,
+                shapes: &sketch.shapes,
+            })
+            .unwrap();
+        let pixels = stand
+            .renderer
+            .painter()
+            .read_back()
+            .unwrap()
+            .as_chunks::<4>()
+            .0
+            .to_vec();
+
+        assert_eq!(painted, Painted::Shown);
+        assert_eq!(stand.renderer.painter().complaints(), Vec::<String>::new());
+
+        (pixels, parted.panes)
+    };
+
+    let has_colour_on_edge = |pixels: &[[u8; 4]], rect: Rect, wanted: Rgb| {
+        let x = rect.x.round() as u32;
+        let top = (rect.y + 40.0).round() as u32;
+        let bottom = (rect.bottom() - 40.0).round() as u32;
+
+        (top..bottom).any(|y| {
+            (x..x + 3).any(|px| {
+                let [r, g, b, _] = pixels[(y * size.0 + px) as usize];
+
+                Rgb::new(r, g, b) == wanted
+            })
+        })
+    };
+
+    let (off, rects) = render(false, &[]);
+    let (on, _) = render(true, &[left, right]);
+    let (one_out, _) = render(true, &[left]);
+
+    let left_rect = rects[0].1;
+    let right_rect = rects[1].1;
+
+    assert!(has_colour_on_edge(&off, left_rect, wear.accent));
+    assert!(!has_colour_on_edge(&off, left_rect, wear.together));
+    assert!(!has_colour_on_edge(&off, right_rect, wear.together));
+
+    assert!(has_colour_on_edge(&on, left_rect, wear.together));
+    assert!(has_colour_on_edge(&on, right_rect, wear.together));
+
+    assert!(has_colour_on_edge(&one_out, left_rect, wear.together));
+    assert!(!has_colour_on_edge(&one_out, right_rect, wear.together));
+}
