@@ -230,10 +230,13 @@ impl Fonts {
         let wants_colour = letters.contains('\u{fe0f}') || letters.chars().any(is_an_emoji);
         let wanted: Vec<u32> = letters
             .chars()
-            .filter(|letter| !joins_silently(*letter))
+            .filter(|letter| !is_ignorable(*letter))
             .map(u32::from)
             .collect();
-        let first = wanted.first()?;
+
+        if wanted.is_empty() {
+            return None;
+        }
 
         let (place, face, _) = self
             .installed
@@ -241,16 +244,10 @@ impl Fonts {
             .zip(coverage)
             .enumerate()
             .map(|(place, (face, coverage))| (place, face, coverage))
-            .filter(|(.., coverage)| coverage.has(*first))
+            .filter(|(.., coverage)| wanted.iter().all(|letter| coverage.has(*letter)))
             .min_by_key(|(_, face, coverage)| {
-                let missing = wanted
-                    .iter()
-                    .filter(|letter| !coverage.has(**letter))
-                    .count();
-
                 (
                     coverage.is_coloured != wants_colour,
-                    missing,
                     before
                         .iter()
                         .position(|family| face.is_of(family))
@@ -633,8 +630,27 @@ fn in_parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> 
     batches.into_iter().flat_map(|(_, batch)| batch).collect()
 }
 
-fn joins_silently(letter: char) -> bool {
-    matches!(letter, '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0020}'..='\u{e007f}')
+pub(crate) fn is_ignorable(letter: char) -> bool {
+    matches!(
+        letter,
+        '\u{00ad}'
+            | '\u{034f}'
+            | '\u{061c}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fff8}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
 }
 
 fn is_an_emoji(letter: char) -> bool {
@@ -828,6 +844,43 @@ mod tests {
             fonts
                 .covering("\u{10ffff}", Manner::Plain, false, &[])
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn covering_checks_every_visible_letter_and_passes_over_ignorables() {
+        let fonts = Fonts::installed();
+
+        if fonts.covering("a", Manner::Plain, false, &[]).is_none() {
+            assert!(!is_required());
+
+            return;
+        }
+
+        assert!(
+            fonts
+                .covering("a\u{10ffff}", Manner::Plain, false, &[])
+                .is_none()
+        );
+        assert!(
+            fonts
+                .covering("a\u{200c}", Manner::Plain, false, &[])
+                .is_some()
+        );
+        assert!(
+            fonts
+                .covering("a\u{200d}", Manner::Plain, false, &[])
+                .is_some()
+        );
+        assert!(
+            fonts
+                .covering("a\u{fe0e}", Manner::Plain, false, &[])
+                .is_some()
+        );
+        assert!(
+            fonts
+                .covering("a\u{034f}", Manner::Plain, false, &[])
+                .is_some()
         );
     }
 }

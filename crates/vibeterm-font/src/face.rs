@@ -170,7 +170,7 @@ impl Face {
         })
     }
 
-    pub(crate) fn has(&self, letter: char) -> bool {
+    pub fn has(&self, letter: char) -> bool {
         self.font().charmap().map(letter) != 0
     }
 }

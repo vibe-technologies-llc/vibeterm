@@ -11,6 +11,7 @@ use crate::{
     Face, Manner, Typeface,
     drawn::{drawn, draws},
     fitted::{Fitters, Hinting, is_within_reach},
+    fonts::is_ignorable,
     shaping::Shaper,
 };
 
@@ -145,7 +146,9 @@ impl Typesetter {
             return Set::NotInTheFont;
         }
 
-        self.set_in(&face, cluster, cells)
+        let must_cover = rest.chars().any(|letter| !is_ignorable(letter));
+
+        self.set_in_face(&face, cluster, cells, must_cover)
     }
 
     pub fn set_a_symbol(&mut self, face: &Arc<Face>, symbol: char, may_spill: bool) -> Set {
@@ -185,11 +188,25 @@ impl Typesetter {
     }
 
     pub fn set_in(&mut self, face: &Arc<Face>, cluster: &str, cells: u32) -> Set {
+        self.set_in_face(face, cluster, cells, false)
+    }
+
+    fn set_in_face(
+        &mut self,
+        face: &Arc<Face>,
+        cluster: &str,
+        cells: u32,
+        must_cover: bool,
+    ) -> Set {
         let room = (self.metrics.cell.width.get() * cells) as f32;
         let height = self.metrics.cell.height.get() as f32;
         let mut pixels = self.lettering.pixels;
 
-        let (mut pieces, mut advance) = self.shaped(face, cluster, pixels);
+        let (mut pieces, mut advance, is_missing) = self.shaped(face, cluster, pixels);
+
+        if must_cover && is_missing {
+            return Set::NotInTheFont;
+        }
 
         let most = if face.is_coloured() {
             room.min(height * advance / pixels.max(1.0))
@@ -199,7 +216,7 @@ impl Typesetter {
 
         if advance > most && advance > 0.0 {
             pixels *= most / advance;
-            (pieces, advance) = self.shaped(face, cluster, pixels);
+            (pieces, advance, _) = self.shaped(face, cluster, pixels);
         }
 
         let is_ours = self.typeface.has(face);
@@ -291,7 +308,7 @@ impl Typesetter {
         )
     }
 
-    fn shaped(&mut self, face: &Face, cluster: &str, pixels: f32) -> (Vec<Piece>, f32) {
+    fn shaped(&mut self, face: &Face, cluster: &str, pixels: f32) -> (Vec<Piece>, f32, bool) {
         let font = face.font();
         let mut letters = cluster.chars();
 
@@ -316,11 +333,13 @@ impl Typesetter {
                     y: 0.0,
                 }],
                 advance,
+                glyph == 0,
             );
         }
 
         let mut pieces = Vec::new();
         let mut advance = 0.0;
+        let mut is_missing = false;
 
         for sign in self
             .shaping
@@ -332,12 +351,13 @@ impl Typesetter {
                     x: advance + sign.x,
                     y: sign.y,
                 });
+                advance += sign.advance;
+            } else {
+                is_missing = true;
             }
-
-            advance += sign.advance;
         }
 
-        (pieces, advance)
+        (pieces, advance, is_missing)
     }
 
     fn rendered(&mut self, face: &Arc<Face>, glyph: GlyphId, pixels: f32) -> Option<Glyph> {
@@ -852,5 +872,30 @@ mod tests {
         for round in 0..ROUNDS {
             assert_eq!(over.recv_timeout(LONGEST), Ok(()), "{round}");
         }
+    }
+
+    #[test]
+    fn an_accent_the_font_lacks_asks_for_another_font_and_ignorables_do_not() {
+        let fonts = Fonts::installed();
+        let Some(mut typesetter) = typesetter(&fonts, 20.0) else {
+            return;
+        };
+
+        assert_eq!(
+            typesetter.set("a\u{10ffff}", Manner::Plain, 1),
+            Set::NotInTheFont
+        );
+
+        for ignorable in ["a\u{200c}", "a\u{200d}", "a\u{fe0e}", "a\u{034f}"] {
+            assert!(
+                matches!(typesetter.set(ignorable, Manner::Plain, 1), Set::Glyph(_)),
+                "{ignorable:?}"
+            );
+        }
+
+        assert!(matches!(
+            typesetter.set("e\u{0301}", Manner::Plain, 1),
+            Set::Glyph(_)
+        ));
     }
 }

@@ -51,7 +51,7 @@ paths:
 - **A `Typeface` is all that is chosen of a font**: its family, others for bold and italic (`Styles`), the weights, the
   features and what to fall back on first. With a feature asked for, a letter alone is shaped too, since that is where `zero` and
   its like show.
-- **A letter the font lacks is found in another** by what each covers, read once in the background after the first frame. A symbol
+- **A letter or accent the font lacks is found in another** by what each covers, read once in the background after the first frame; a cluster whose mark shaping drops looks for a font covering the whole cluster, falling back to the terminal's own letter when none does. A symbol
   is fitted by its ink, kept at its height, and may spill over a blank cell after it (`Room`): the
   bullets and spinners of harnesses are a cell wide and drawn for two.
 - **Box drawing, blocks, braille, sextants and Powerline separators are drawn by us**, never from the font,

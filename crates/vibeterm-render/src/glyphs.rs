@@ -229,27 +229,35 @@ impl Glyphs {
     }
 
     fn set_elsewhere(&mut self, cluster: &str, manner: Manner, room: Room) -> Set {
-        let fallback = Arc::clone(self.typesetter.typeface().fallback());
-        let mut set_by_another = |cluster: &str| {
-            let face = self
-                .fonts
-                .covering(cluster, manner, room == Room::TwoCells, &fallback)?;
-            let symbol =
-                symbol_in(cluster).filter(|_| room != Room::TwoCells && !face.is_coloured());
+        if let Some(set) = self.set_by_another(cluster, manner, room) {
+            return set;
+        }
 
-            Some(match symbol {
-                Some(symbol) => {
-                    self.typesetter
-                        .set_a_symbol(&face, symbol, room == Room::OneCellAndABlankOne)
-                }
+        let own = Arc::clone(self.typesetter.typeface().face(manner));
 
-                None => self.typesetter.set_in(&face, cluster, room.cells()),
-            })
-        };
+        if cluster.chars().next().is_some_and(|first| own.has(first)) {
+            return self.typesetter.set_in(&own, cluster, room.cells());
+        }
 
-        set_by_another(cluster)
-            .or_else(|| set_by_another(NOT_A_LETTER))
+        self.set_by_another(NOT_A_LETTER, manner, room)
             .unwrap_or(Set::Blank)
+    }
+
+    fn set_by_another(&mut self, cluster: &str, manner: Manner, room: Room) -> Option<Set> {
+        let fallback = Arc::clone(self.typesetter.typeface().fallback());
+        let face = self
+            .fonts
+            .covering(cluster, manner, room == Room::TwoCells, &fallback)?;
+        let symbol = symbol_in(cluster).filter(|_| room != Room::TwoCells && !face.is_coloured());
+
+        Some(match symbol {
+            Some(symbol) => {
+                self.typesetter
+                    .set_a_symbol(&face, symbol, room == Room::OneCellAndABlankOne)
+            }
+
+            None => self.typesetter.set_in(&face, cluster, room.cells()),
+        })
     }
 }
 
@@ -288,4 +296,77 @@ fn touched(kept: Kept, with: &mut Setting<'_>) -> Kept {
     }
 
     kept
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, sync::Arc};
+
+    use vibeterm_font::{Error, Fonts, Lettering, Manner, Set};
+
+    use super::{Glyphs, Room};
+
+    fn glyphs() -> Option<Glyphs> {
+        let is_required = env::var_os("VIBETERM_FONT_TESTS").is_some_and(|said| said == "required");
+        let fonts = Arc::new(Fonts::installed());
+
+        let typeface = match fonts.monospace() {
+            Err(Error::NoMonospace) if !is_required => return None,
+            found => found.unwrap(),
+        };
+
+        Some(Glyphs::new(fonts, typeface, Lettering::of(20.0), false))
+    }
+
+    #[test]
+    fn an_accent_no_font_covers_falls_back_to_the_letter_in_the_own_font() {
+        let Some(mut glyphs) = glyphs() else {
+            return;
+        };
+
+        let bare = glyphs.typesetter.set("a", Manner::Plain, 1);
+        let replacement = glyphs.set_elsewhere("\u{10ffff}", Manner::Plain, Room::OneCell);
+        let uncovered = glyphs.set_elsewhere("a\u{10ffff}", Manner::Plain, Room::OneCell);
+
+        assert!(matches!(bare, Set::Glyph(_)));
+        assert_eq!(uncovered, bare);
+        assert_ne!(uncovered, replacement);
+    }
+
+    #[test]
+    fn an_accent_another_font_covers_is_drawn_with_its_letter_there() {
+        let Some(mut glyphs) = glyphs() else {
+            return;
+        };
+        let own = Arc::clone(glyphs.typesetter.typeface().face(Manner::Plain));
+
+        let found = ('\u{0300}'..='\u{036f}')
+            .chain('\u{1dc0}'..='\u{1dff}')
+            .chain('\u{20d0}'..='\u{20ff}')
+            .find_map(|mark| {
+                if own.has(mark) {
+                    return None;
+                }
+
+                let cluster = format!("a{mark}");
+                let fallback = Arc::clone(glyphs.typesetter.typeface().fallback());
+
+                glyphs
+                    .fonts
+                    .covering(&cluster, Manner::Plain, false, &fallback)
+                    .map(|_| cluster)
+            });
+
+        let Some(cluster) = found else {
+            return;
+        };
+
+        let bare = glyphs.typesetter.set("a", Manner::Plain, 1);
+        let set = glyphs.typesetter.set(&cluster, Manner::Plain, 1);
+        let elsewhere = glyphs.set_elsewhere(&cluster, Manner::Plain, Room::OneCell);
+
+        assert_eq!(set, Set::NotInTheFont);
+        assert!(matches!(elsewhere, Set::Glyph(_)));
+        assert_ne!(elsewhere, bare);
+    }
 }
