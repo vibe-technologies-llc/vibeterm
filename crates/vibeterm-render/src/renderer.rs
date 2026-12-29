@@ -291,7 +291,21 @@ impl Renderer {
         self.is_all_stale = true;
     }
 
+    pub fn drop_unseen_pictures(&mut self) -> Result<()> {
+        self.drop_pictures_older_than(self.frame)
+    }
+
     pub fn paint(&mut self, scene: &Scene<'_>) -> Result<Painted> {
+        let painted = self.paint_once(scene);
+
+        if painted.is_err() {
+            self.is_all_stale = true;
+        }
+
+        painted
+    }
+
+    fn paint_once(&mut self, scene: &Scene<'_>) -> Result<Painted> {
         if self.painter.size() != scene.size {
             self.painter.resize(scene.size)?;
         }
@@ -302,25 +316,17 @@ impl Renderer {
         let mut is_settled = false;
 
         for _ in 0..MOST_TRIES {
-            self.compose(scene)?;
+            if let Err(error) = self.compose(scene) {
+                self.clear_dropped_pages();
+                return Err(error);
+            }
 
             if !self.atlas.has_dropped() {
                 is_settled = true;
                 break;
             }
 
-            for (sheet, page) in self.atlas.take_dropped() {
-                self.atlas.empty(sheet, page, &mut self.painter);
-                self.cells.forget_page(sheet, page);
-
-                for glyphs in &mut self.interface {
-                    glyphs.forget_page(sheet, page);
-                }
-
-                self.samples.forget_page(sheet, page);
-            }
-
-            self.is_all_stale = true;
+            self.clear_dropped_pages();
         }
 
         let look = Look {
@@ -338,6 +344,25 @@ impl Renderer {
         self.drop_pictures_unseen()?;
 
         Ok(painted)
+    }
+
+    fn clear_dropped_pages(&mut self) {
+        if !self.atlas.has_dropped() {
+            return;
+        }
+
+        for (sheet, page) in self.atlas.take_dropped() {
+            self.atlas.empty(sheet, page, &mut self.painter);
+            self.cells.forget_page(sheet, page);
+
+            for glyphs in &mut self.interface {
+                glyphs.forget_page(sheet, page);
+            }
+
+            self.samples.forget_page(sheet, page);
+        }
+
+        self.is_all_stale = true;
     }
 
     fn compose(&mut self, scene: &Scene<'_>) -> Result<()> {
@@ -818,6 +843,11 @@ impl Renderer {
         let oldest = self
             .frame
             .saturating_sub(if is_over { 1 } else { FRAMES_UNSEEN });
+
+        self.drop_pictures_older_than(oldest)
+    }
+
+    fn drop_pictures_older_than(&mut self, oldest: u64) -> Result<()> {
         let unseen: Vec<u64> = self
             .pictures
             .iter()

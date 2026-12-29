@@ -1,4 +1,5 @@
 mod drawing;
+mod faults;
 
 use std::{
     env,
@@ -21,6 +22,8 @@ const INSET: f32 = 6.0;
 
 struct Stand {
     renderer: Renderer,
+    fonts: Arc<Fonts>,
+    hand: Hand,
     terminal: Terminal,
     view: View,
     wear: Wear,
@@ -55,19 +58,16 @@ impl Stand {
         }
 
         let typeface = fonts.monospace().unwrap();
-        let renderer = Renderer::new(
-            opened.unwrap(),
-            &fonts,
-            &Hand {
-                interface: Arc::new(Prose::new(
-                    fonts.interface().unwrap_or_else(|| typeface.clone()),
-                )),
-                typeface,
-                lettering: Lettering::of(PIXELS),
-                joins: true,
-                scale: 1.0,
-            },
-        );
+        let hand = Hand {
+            interface: Arc::new(Prose::new(
+                fonts.interface().unwrap_or_else(|| typeface.clone()),
+            )),
+            typeface,
+            lettering: Lettering::of(PIXELS),
+            joins: true,
+            scale: 1.0,
+        };
+        let renderer = Renderer::new(opened.unwrap(), &fonts, &hand);
         let cell = renderer.metrics().cell;
         let grid = GridSize {
             columns: NonZeroU16::new(COLUMNS).unwrap(),
@@ -93,6 +93,8 @@ impl Stand {
 
         Some(Self {
             renderer,
+            fonts,
+            hand,
             terminal: Terminal::new(settings, colours),
             view: View::new(grid, cell),
             wear: Wear::of(theme),
@@ -126,45 +128,65 @@ impl Stand {
         }
     }
 
-    fn draw(&mut self, shapes: &[Shape]) -> Vec<[u8; 4]> {
+    fn try_draw(&mut self, shapes: &[Shape]) -> vibeterm_render::Result<Vec<[u8; 4]>> {
         self.terminal.look(&mut self.view, None);
 
         let whole = Rect::new(0.0, 0.0, self.size.0 as f32, self.size.1 as f32);
-        let painted = self
-            .renderer
-            .paint(&Scene {
-                size: self.size,
-                window: whole,
-                radius: 0.0,
-                shadow: 0.0,
-                opacity: 1.0,
-                carded: self.carded,
-                wear: &self.wear,
-                selection: self.selection,
-                screens: &[Screen {
-                    view: &self.view,
-                    on: whole.inset(INSET),
-                    within: whole,
-                    shown: self.shown.unwrap_or(whole),
-                    moved: self.moved,
-                    veil: self.veil,
-                    lit: self.lit,
-                    is_over: false,
-                    cursor: CursorLook::Solid,
-                    cursor_path: self.cursor_path,
-                    marks: Some(Marks { margin: INSET }),
-                    composing: &self.composing,
-                }],
-                shapes,
-            })
-            .unwrap();
+        let painted = self.renderer.paint(&Scene {
+            size: self.size,
+            window: whole,
+            radius: 0.0,
+            shadow: 0.0,
+            opacity: 1.0,
+            carded: self.carded,
+            wear: &self.wear,
+            selection: self.selection,
+            screens: &[Screen {
+                view: &self.view,
+                on: whole.inset(INSET),
+                within: whole,
+                shown: self.shown.unwrap_or(whole),
+                moved: self.moved,
+                veil: self.veil,
+                lit: self.lit,
+                is_over: false,
+                cursor: CursorLook::Solid,
+                cursor_path: self.cursor_path,
+                marks: Some(Marks { margin: INSET }),
+                composing: &self.composing,
+            }],
+            shapes,
+        })?;
         let painter = self.renderer.painter();
-        let pixels = painter.read_back().unwrap().as_chunks::<4>().0.to_vec();
+        let pixels = painter.read_back()?.as_chunks::<4>().0.to_vec();
 
         assert_eq!(painted, Painted::Shown);
         assert_eq!(painter.complaints(), Vec::<String>::new());
 
-        pixels
+        Ok(pixels)
+    }
+
+    fn draw(&mut self, shapes: &[Shape]) -> Vec<[u8; 4]> {
+        self.try_draw(shapes).unwrap()
+    }
+
+    fn draw_whole(&mut self, shapes: &[Shape]) -> Vec<[u8; 4]> {
+        self.renderer.draw_all_again();
+        self.view.look_again_at_all();
+        self.draw(shapes)
+    }
+
+    fn rebuild(&mut self) {
+        let wanted = Wanted {
+            named: Some("llvmpipe".to_owned()),
+            ..Wanted::default()
+        };
+        let painter = Instance::open_checked()
+            .and_then(|instance| Painter::off_screen(instance, self.size, &wanted))
+            .unwrap();
+
+        self.renderer = Renderer::new(painter, &self.fonts, &self.hand);
+        self.view.look_again_at_all();
     }
 
     fn middle_of(&self, pixels: &[[u8; 4]], row: u32, column: u32) -> Rgb {

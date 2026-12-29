@@ -24,6 +24,7 @@ vibeterm-vt.workspace = true
 
 [dev-dependencies]
 vibeterm-theme.workspace = true
+vibeterm-vk = { workspace = true, features = ["faults"] }
 
 [lints]
 workspace = true
