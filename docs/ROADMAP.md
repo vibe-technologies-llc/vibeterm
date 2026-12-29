@@ -18,14 +18,11 @@ The milestones are in order, and so are the items within each.
 
 Faults read in the code, each still to be seen failing in a test of its own before it is mended.
 
-- [M] A GPU out of memory costs a frame, not the window. Only a picture is passed over for want of it; a buffer for
-  what is drawn or sent ends the render thread, and the window's sessions with it.
 - [S] The manual and the README put right: the settings are at version 2 and not 1, and the example for `open-tab` takes
   the chord of `fill-the-tab`.
 
 Tests that are missing where a fault would go unseen:
 
-- [M] A device lost while drawing: the window goes on, and gives up after so many tries.
 - [M] What was closed brought back: its split, what it said meanwhile, and its end once the time is over.
 - [S] Broken and cut JPEGs, and a small stream that unpacks beyond the bound, as PNG has already.
 
