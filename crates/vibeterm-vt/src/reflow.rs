@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::{collections::VecDeque, mem};
 
 use vibeterm_core::GridSize;
 
@@ -15,12 +15,12 @@ pub struct Mark {
     pub column: u16,
 }
 
-enum Either {
-    Packed(Packed),
+enum Either<'a> {
+    Packed(Packed<'a>),
     Loose(Row),
 }
 
-impl Either {
+impl Either<'_> {
     fn goes_on(&self) -> bool {
         match self {
             Self::Packed(row) => row.goes_on(),
@@ -64,9 +64,9 @@ pub fn wrapped_again(
     let columns = usize::from(size.columns.get());
     let first_line = history.first_line();
     let kept = history.take_all();
-    let old: Vec<Either> = kept
-        .into_iter()
-        .map(Either::Packed)
+
+    let old: Vec<Either<'_>> = (first_line..kept.end())
+        .filter_map(|line| kept.row(line).map(Either::Packed))
         .chain(screen.into_iter().map(Either::Loose))
         .collect();
 
@@ -82,7 +82,7 @@ pub fn wrapped_again(
 
     let end = last_marked.max(last_used);
 
-    let mut new: VecDeque<Either> = VecDeque::with_capacity(old.len());
+    let mut new: VecDeque<Either<'_>> = VecDeque::with_capacity(old.len());
     let mut joined = Joined::default();
     let mut waiting = marks_by_line.into_iter().peekable();
     let mut is_joining = false;
@@ -108,7 +108,7 @@ pub fn wrapped_again(
         is_joining = goes_on;
 
         if !goes_on {
-            std::mem::take(&mut joined).split(columns, first_line, &mut new, marks);
+            mem::take(&mut joined).split(columns, first_line, &mut new, marks);
         }
     }
 
@@ -135,10 +135,10 @@ pub fn wrapped_again(
         .collect();
 
     for row in new {
-        history.push_packed(match row {
-            Either::Packed(row) => row,
-            Either::Loose(mut row) => Packed::of(&mut row),
-        });
+        match row {
+            Either::Packed(row) => history.push_packed(&row),
+            Either::Loose(mut row) => history.push(&mut row),
+        }
     }
 
     screen.resize_with(rows, || Row::blank(columns));
@@ -149,11 +149,16 @@ impl Joined {
     fn take(&mut self, mut row: Row, goes_on: bool) {
         self.steps.add(row.marks);
 
-        let used = if goes_on { row.cells.len() } else { row.used() };
+        let used = if goes_on {
+            row.cells().len()
+        } else {
+            row.used()
+        };
+        let mut more = mem::take(&mut row.more);
 
-        for (column, cell) in (0..).zip(row.cells.iter().take(used)) {
+        for (column, cell) in (0..).zip(row.cells().iter().take(used)) {
             if cell.span != Span::LeftForTheNextRow {
-                self.cells.push((*cell, row.more.remove(&column)));
+                self.cells.push((*cell, more.remove(&column)));
             }
         }
     }
@@ -162,7 +167,7 @@ impl Joined {
         self,
         columns: usize,
         first_line: u64,
-        into: &mut VecDeque<Either>,
+        into: &mut VecDeque<Either<'_>>,
         marks: &mut [Mark],
     ) {
         let first_row = into.len();
@@ -183,27 +188,24 @@ impl Joined {
 
             if column + takes > columns && column > 0 {
                 if column < columns {
-                    row.cells[column] = Cell {
-                        span: Span::LeftForTheNextRow,
-                        ..Cell::default()
-                    };
+                    row.leave_for_the_next_row(column as u16);
                 }
 
                 row.goes_on = true;
-                into.push_back(Either::Loose(std::mem::replace(
-                    &mut row,
-                    Row::blank(columns),
-                )));
+                into.push_back(Either::Loose(mem::replace(&mut row, Row::blank(columns))));
                 row_starts.push(place);
                 rows += 1;
                 column = 0;
             }
 
-            row.cells[column] = if takes > columns {
-                Cell::blank_on(cell.background)
-            } else {
-                cell
-            };
+            row.put(
+                column,
+                if takes > columns {
+                    Cell::blank_on(cell.background)
+                } else {
+                    cell
+                },
+            );
 
             if let Some(more) = more {
                 row.more.insert(column as u16, more);

@@ -11,8 +11,11 @@ use crate::{Cell, Row};
 #[derive(Clone, Debug)]
 pub struct Grid {
     size: GridSize,
-    rows: VecDeque<Row>,
+    rows: Vec<Row>,
+    order: Vec<u16>,
+    first: usize,
     damaged: Vec<bool>,
+    is_all_damaged: bool,
 }
 
 impl Grid {
@@ -29,7 +32,10 @@ impl Grid {
         Self {
             size,
             damaged: vec![true; rows.len()],
-            rows,
+            is_all_damaged: false,
+            order: (0..size.rows.get()).collect(),
+            first: 0,
+            rows: rows.into(),
         }
     }
 
@@ -38,16 +44,20 @@ impl Grid {
     }
 
     pub fn row(&self, row: u16) -> &[Cell] {
-        self.rows.get(usize::from(row)).map_or(&[], Row::cells)
+        if row < self.size.rows.get() {
+            self.whole_row(row).cells()
+        } else {
+            &[]
+        }
     }
 
     pub fn whole_row(&self, row: u16) -> &Row {
-        &self.rows[usize::from(row)]
+        &self.rows[self.place_of(usize::from(row))]
     }
 
     pub fn row_mut(&mut self, row: u16) -> &mut Row {
         self.damaged[usize::from(row)] = true;
-        &mut self.rows[usize::from(row)]
+        self.at(usize::from(row))
     }
 
     pub fn cell_mut(&mut self, position: Position) -> Option<&mut Cell> {
@@ -55,20 +65,24 @@ impl Grid {
             return None;
         }
 
-        self.row_mut(position.row)
-            .cells
-            .get_mut(usize::from(position.column))
+        self.row_mut(position.row).cell_mut(position.column)
     }
 
     pub fn damage_all(&mut self) {
-        self.damaged.fill(true);
+        self.is_all_damaged = true;
     }
 
     pub fn damage(&mut self, rows: RangeInclusive<u16>) {
-        self.damaged[usize::from(*rows.start())..=usize::from(*rows.end())].fill(true);
+        if rows == (0..=self.size.rows.get() - 1) {
+            self.damage_all();
+        } else {
+            self.damaged[usize::from(*rows.start())..=usize::from(*rows.end())].fill(true);
+        }
     }
 
     pub fn take_damage(&mut self) -> Vec<u16> {
+        self.spread_the_damage();
+
         (0..)
             .zip(&mut self.damaged)
             .filter_map(|(row, damaged)| mem::take(damaged).then_some(row))
@@ -76,38 +90,41 @@ impl Grid {
     }
 
     pub(crate) fn take_row_damage(&mut self, row: u16) -> bool {
+        self.spread_the_damage();
         mem::take(&mut self.damaged[usize::from(row)])
+    }
+
+    fn spread_the_damage(&mut self) {
+        if mem::take(&mut self.is_all_damaged) {
+            self.damaged.fill(true);
+        }
     }
 
     pub fn scroll_up(&mut self, rows: RangeInclusive<u16>, count: u16, with: Cell) {
         let (places, count) = self.scrolled(&rows, count);
 
-        if places.len() == self.rows.len() {
-            self.rows.rotate_left(count);
+        if places.len() == self.order.len() {
+            self.first = self.wrapped(self.first + count);
         } else {
-            for place in places.start..places.end - count {
-                self.rows.swap(place, place + count);
-            }
+            self.in_order()[places.clone()].rotate_left(count);
         }
 
-        for row in self.rows.range_mut(places.end - count..places.end) {
-            row.clear(with);
+        for row in places.end - count..places.end {
+            self.at(row).clear(with);
         }
     }
 
     pub fn scroll_down(&mut self, rows: RangeInclusive<u16>, count: u16, with: Cell) {
         let (places, count) = self.scrolled(&rows, count);
 
-        if places.len() == self.rows.len() {
-            self.rows.rotate_right(count);
+        if places.len() == self.order.len() {
+            self.first = self.wrapped(self.first + self.order.len() - count);
         } else {
-            for place in (places.start + count..places.end).rev() {
-                self.rows.swap(place, place - count);
-            }
+            self.in_order()[places.clone()].rotate_right(count);
         }
 
-        for row in self.rows.range_mut(places.start..places.start + count) {
-            row.clear(with);
+        for row in places.start..places.start + count {
+            self.at(row).clear(with);
         }
     }
 
@@ -124,8 +141,8 @@ impl Grid {
             self.swap_columns(place, place + count, columns.clone());
         }
 
-        for row in self.rows.range_mut(places.end - count..places.end) {
-            row.fill(columns.clone(), with);
+        for row in places.end - count..places.end {
+            self.at(row).fill(columns.clone(), with);
         }
     }
 
@@ -142,26 +159,50 @@ impl Grid {
             self.swap_columns(place - count, place, columns.clone());
         }
 
-        for row in self.rows.range_mut(places.start..places.start + count) {
-            row.fill(columns.clone(), with);
+        for row in places.start..places.start + count {
+            self.at(row).fill(columns.clone(), with);
         }
     }
 
     pub fn cut_to(&mut self, size: GridSize) {
         let columns = usize::from(size.columns.get());
-        let rows = usize::from(size.rows.get());
+        let mut rows = self.take_rows();
 
-        for row in &mut self.rows {
+        for row in &mut rows {
             row.resize(columns);
         }
 
-        self.rows.resize_with(rows, || Row::blank(columns));
-        self.size = size;
-        self.damaged = vec![true; rows];
+        rows.resize_with(usize::from(size.rows.get()), || Row::blank(columns));
+        *self = Self::of(size, rows);
     }
 
-    pub(crate) fn into_rows(self) -> VecDeque<Row> {
-        self.rows
+    pub(crate) fn into_rows(mut self) -> VecDeque<Row> {
+        self.take_rows()
+    }
+
+    fn take_rows(&mut self) -> VecDeque<Row> {
+        (0..self.order.len())
+            .map(|row| mem::take(self.at(row)))
+            .collect()
+    }
+
+    fn in_order(&mut self) -> &mut [u16] {
+        self.order.rotate_left(mem::take(&mut self.first));
+        &mut self.order
+    }
+
+    fn place_of(&self, row: usize) -> usize {
+        usize::from(self.order[self.wrapped(self.first + row)])
+    }
+
+    fn wrapped(&self, place: usize) -> usize {
+        place.checked_sub(self.order.len()).unwrap_or(place)
+    }
+
+    fn at(&mut self, row: usize) -> &mut Row {
+        let place = self.place_of(row);
+
+        &mut self.rows[place]
     }
 
     fn scrolled(&mut self, rows: &RangeInclusive<u16>, count: u16) -> (Range<usize>, usize) {
@@ -174,10 +215,10 @@ impl Grid {
     }
 
     fn swap_columns(&mut self, above: usize, below: usize, columns: Range<u16>) {
-        let mut row = mem::take(&mut self.rows[above]);
+        let mut row = mem::take(self.at(above));
 
-        row.swap_columns(&mut self.rows[below], columns);
-        self.rows[above] = row;
+        row.swap_columns(self.at(below), columns);
+        *self.at(above) = row;
     }
 }
 

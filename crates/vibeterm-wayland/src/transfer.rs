@@ -35,7 +35,7 @@ pub struct Arrived {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Pasted(Clipboard),
-    Dropped,
+    Dropped { x: i32, y: i32 },
 }
 
 pub(crate) fn preferred(offered: &[String]) -> Option<&str> {

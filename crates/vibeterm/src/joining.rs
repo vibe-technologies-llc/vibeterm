@@ -59,6 +59,7 @@ impl Launch {
             program: execute.next().map(|path| Program {
                 path: path.into(),
                 args: execute.collect(),
+                environment: Vec::new(),
             }),
             folder: self.folder,
             environment: Some(self.environment.into()),

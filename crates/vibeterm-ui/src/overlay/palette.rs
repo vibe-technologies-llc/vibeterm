@@ -1,10 +1,8 @@
-use vibeterm_config::Design;
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
 
 use super::{Room, draw_field};
 use crate::{
-    Along, Entrance, Glider, Icon, Ink, Measure, Rect, Sketch, TextField,
-    chrome::{draw_island, island_of, leave_island},
+    Along, Coming, Entrance, Glider, Icon, Ink, Measure, Moving, Rect, Sketch, TextField, Tint,
     keycaps::{draw_chords, width_of_chords},
 };
 
@@ -14,6 +12,7 @@ const ROW: f32 = 32.0;
 const FOOT: f32 = 6.0;
 const ASIDE: f32 = 16.0;
 const MOST_ROWS: usize = 9;
+const A_ROW_AFTER_ANOTHER: f32 = 0.022;
 const UNLESS_TYPED: &str = "Type what to do, a tab, a setting or a theme";
 const NOTHING: &str = "Nothing is called that";
 
@@ -41,6 +40,7 @@ pub struct Palette<T> {
     shown: Vec<usize>,
     chosen: usize,
     first: usize,
+    is_opening: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,7 +60,14 @@ impl<T: Clone> Palette<T> {
             entries,
             chosen: 0,
             first: 0,
+            is_opening: true,
         }
+    }
+
+    pub(crate) fn picked(&self) -> Option<&Entry<T>> {
+        self.shown
+            .get(self.chosen)
+            .map(|place| &self.entries[*place])
     }
 
     pub fn chosen(&self) -> Option<&T> {
@@ -127,6 +134,7 @@ impl<T: Clone> Palette<T> {
             .collect();
 
         found.sort_by_key(|(distance, _)| *distance);
+        self.is_opening = false;
         self.shown = found.into_iter().map(|(_, place)| place).collect();
         self.chosen = 0;
         self.first = 0;
@@ -194,17 +202,7 @@ impl<T: Clone> Palette<T> {
         let rows = self.shown.len().clamp(1, MOST_ROWS).min(most) as f32;
         let height = head + rows * row + foot;
 
-        let card = match (room.design, room.gap) {
-            (Design::Island, _) => island_of(measure.of(WIDTH), height, room.window, measure),
-
-            (Design::Ledger, Some(line)) => {
-                let width = measure.of(WIDTH).min(room.window.width);
-
-                Rect::new(line.x, (line.y - height).max(0.0), width, height)
-            }
-
-            _ => room.palette(WIDTH, height, measure),
-        };
+        let card = room.palette(WIDTH, height, measure);
         let aside = measure.of(ASIDE);
 
         let icon = Rect::new(card.x + aside, card.y, measure.of(14.0), head);
@@ -222,28 +220,18 @@ impl<T: Clone> Palette<T> {
     pub fn draw(&self, room: &Room, on: &mut Sketch<'_>) {
         let wear = *on.wear;
         let laid = self.laid_out(room, on.measure);
-        let radius = match room.design {
-            Design::Ledger => 0.0,
-            _ => on.of(10.0),
-        };
 
-        match room.design {
-            Design::Island => {
-                draw_island(laid.card, on);
-                on.enter(Entrance::Palette, (0.0, 0.0));
-            }
-
-            Design::Ledger => {
-                on.enter(Entrance::Palette, (0.0, 8.0));
-                on.card(laid.card, wear.raised, 0.0);
-            }
-
-            _ => {
-                on.enter(Entrance::Palette, (0.0, -8.0));
-                on.card(laid.card, wear.raised, radius);
-            }
-        }
-
+        on.enter(Entrance::Palette, (0.0, -14.0));
+        on.moving(Moving::Card {
+            who: Glider::Palette,
+            rect: laid.card,
+            tint: Tint::solid(wear.raised),
+            edge: wear.line,
+            radius: on.of(10.0),
+            width: on.thin(),
+            reach: on.of(22.0),
+        });
+        on.moving(Moving::ClipTo(Glider::Palette));
         on.icon_within(laid.icon, 14.0, Icon::Search, wear.accent_ink, wear.raised);
         draw_field(&self.field, laid.field, UNLESS_TYPED, true, wear.raised, on);
         on.fill(
@@ -282,24 +270,23 @@ impl<T: Clone> Palette<T> {
         if is_in_sight && !self.shown.is_empty() {
             let row = within(self.chosen).inset(on.of(3.0));
 
-            on.gliding(
-                Glider::Picked,
-                Along::Down,
-                row,
-                wear.lifted,
-                radius.min(on.of(7.0)),
-            );
+            on.gliding(Glider::Picked, Along::Down, row, wear.lifted, on.of(7.0));
         }
 
         for (row, place) in self.shown.iter().enumerate().skip(self.first).take(rows) {
-            self.entries[*place].draw(within(row), row == self.chosen, radius, on);
+            let rect = within(row);
+            let waits = A_ROW_AFTER_ANOTHER * (row - self.first) as f32;
+
+            on.come(
+                Coming::from(Entrance::Row(*place as u64), (0.0, -on.of(6.0)))
+                    .at((rect.x, rect.y))
+                    .after(if self.is_opening { waits } else { 0.0 }),
+            );
+            self.entries[*place].draw(rect, row == self.chosen, on);
+            on.entered();
         }
 
         on.entered();
-
-        if room.design == Design::Island {
-            leave_island(on);
-        }
     }
 }
 
@@ -337,7 +324,7 @@ impl<T> Entry<T> {
             .or_else(|| runs_through(&text, words).then_some(5))
     }
 
-    fn draw(&self, row: Rect, is_chosen: bool, radius: f32, on: &mut Sketch<'_>) {
+    fn draw(&self, row: Rect, is_chosen: bool, on: &mut Sketch<'_>) {
         let wear = *on.wear;
         let behind = if is_chosen { wear.lifted } else { wear.raised };
         let aside = on.of(ASIDE);
@@ -357,7 +344,7 @@ impl<T> Entry<T> {
         } else {
             let cap = if is_chosen { wear.raised } else { wear.lifted };
 
-            draw_chords(&self.chords, within, cap, radius.min(on.of(4.0)), on);
+            draw_chords(&self.chords, within, cap, on.of(4.0), on);
             width_of_chords(&self.chords, on.measure)
         };
 
@@ -383,13 +370,12 @@ fn runs_through(text: &str, typed: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use vibeterm_config::Design;
     use vibeterm_core::{Key, KeyEvent, Modifiers};
     use vibeterm_theme::Catalog;
 
     use super::{Entry, Palette, Picked};
     use crate::{
-        Cover, Icon, Shape, Sketch, Tabs, Wear,
+        Icon, Shape, Sketch, Tabs, Wear,
         overlay::tests::{WINDOW, measure, room},
     };
 
@@ -481,39 +467,36 @@ mod tests {
     }
 
     #[test]
-    fn in_every_design_a_row_is_taken_where_it_is_and_a_press_outside_leaves() {
+    fn a_row_is_taken_where_it_is_and_a_press_outside_leaves() {
         let catalog = Catalog::shipped();
         let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
         let tabs = Tabs::with_one("one".to_owned());
         let measure = measure();
 
-        for design in Design::ALL {
-            let room = room(design, &tabs, Cover::Palette);
-            let mut palette = palette();
+        let room = room(&tabs, None);
+        let mut palette = palette();
 
-            let laid = palette.laid_out(&room, &measure);
-            let at = (laid.list.x + 40.0, laid.list.y + 1.5 * laid.row);
-            let mut sketch = Sketch::new(&wear, &measure);
+        let laid = palette.laid_out(&room, &measure);
+        let at = (laid.list.x + 40.0, laid.list.y + 1.5 * laid.row);
+        let mut sketch = Sketch::new(&wear, &measure);
 
-            assert_eq!(laid.card.shared_with(&WINDOW), laid.card, "{design:?}");
-            assert!(palette.point(at.0, at.1, &room, &measure));
-            assert!(!palette.point(at.0, at.1, &room, &measure));
-            assert_eq!(
-                palette.pressed(at.0, at.1, &room, &measure),
-                Picked::Taken("Close the tab".to_owned()),
-                "{design:?}"
-            );
-            assert_eq!(palette.pressed(990.0, 300.0, &room, &measure), Picked::Left);
+        assert_eq!(laid.card.shared_with(&WINDOW), laid.card);
+        assert!(palette.point(at.0, at.1, &room, &measure));
+        assert!(!palette.point(at.0, at.1, &room, &measure));
+        assert_eq!(
+            palette.pressed(at.0, at.1, &room, &measure),
+            Picked::Taken("Close the tab".to_owned())
+        );
+        assert_eq!(palette.pressed(990.0, 300.0, &room, &measure), Picked::Left);
 
-            palette.draw(&room, &mut sketch);
+        palette.draw(&room, &mut sketch);
 
-            let written = sketch
-                .shapes
-                .iter()
-                .filter(|shape| matches!(shape, Shape::Text { .. }))
-                .count();
+        let written = sketch
+            .shapes
+            .iter()
+            .filter(|shape| matches!(shape, Shape::Text { .. }))
+            .count();
 
-            assert!(written >= 11, "{design:?} {written}");
-        }
+        assert!(written >= 11, "{written}");
     }
 }

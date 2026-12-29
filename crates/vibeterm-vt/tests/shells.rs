@@ -101,7 +101,7 @@ fn how_a_command_went_stays_by_its_prompt_over_a_resize() {
 }
 
 #[test]
-fn every_line_knows_how_its_command_went_and_one_that_runs_has_not_ended() {
+fn a_prompt_knows_how_its_command_went_and_one_that_runs_has_not_ended() {
     let mut terminal = fed(
         20,
         8,
@@ -114,13 +114,10 @@ fn every_line_knows_how_its_command_went_and_one_that_runs_has_not_ended() {
 
     let mut view = vibeterm_vt::View::new(terminal.size(), crate::CELL);
 
-    view.follows_commands = true;
     terminal.look(&mut view, None);
 
-    let within: Vec<Option<Outcome>> = view.rows.iter().map(|seen| seen.within).collect();
-
-    assert_eq!(within[..3], [Some(Outcome::Failed); 3]);
-    assert_eq!(within[3..5], [Some(Outcome::Running); 2]);
+    assert_eq!(view.rows[0].row.outcome(), Some(Outcome::Failed));
+    assert_eq!(view.rows[3].row.outcome(), Some(Outcome::Running));
     assert_eq!(view.rows[0].row.ended().unwrap().code, 101);
     assert_eq!(view.rows[3].row.ended(), None);
     assert_eq!(view.failed, [0.0]);

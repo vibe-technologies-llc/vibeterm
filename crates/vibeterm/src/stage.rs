@@ -4,14 +4,19 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex};
-use vibeterm_config::Design;
 use vibeterm_core::Rgb;
 use vibeterm_render::{Hand, Marks};
-use vibeterm_ui::{Measure, PaneId, Rect, Scrollbar, Shape, Track, Wear, Working};
-use vibeterm_vt::LinkSeen;
+use vibeterm_ui::{
+    Label, Measure, PaneId, Rect, Scrollbar, Secret, Shape, Tiles, Track, Wear, Working,
+};
+use vibeterm_vt::{Colours, LinkSeen};
 use vibeterm_wayland::Shown;
 
-use crate::{motion::Motions, shell::Shell};
+use crate::{
+    motion::Motions,
+    news::{Herald, News},
+    shell::Shell,
+};
 
 const BLINK: Duration = Duration::from_millis(530);
 const BLINKS_FOR: Duration = Duration::from_secs(10);
@@ -29,11 +34,20 @@ pub struct OnScreen {
     pub within: Rect,
     pub has_the_keys: bool,
     pub working: Working,
-    pub track: Option<Track>,
+    pub track: Track,
     pub scrollbar: Scrollbar,
     pub marks: Option<Marks>,
     pub composing: String,
     pub pointed: Option<LinkSeen>,
+    pub cells: Rect,
+    pub labels: Vec<Label>,
+    pub secret: Option<Secret>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Fade {
+    pub from: Arc<Colours>,
+    pub share: f32,
 }
 
 #[derive(Clone)]
@@ -41,7 +55,6 @@ pub struct Frame {
     pub size: (u32, u32),
     pub shown: Shown,
     pub window: Rect,
-    pub design: Design,
     pub is_hidden: bool,
     pub radius: f32,
     pub shadow: f32,
@@ -51,6 +64,8 @@ pub struct Frame {
     pub selection: Rgb,
     pub writing: Writing,
     pub screens: Vec<OnScreen>,
+    pub tiles: Tiles,
+    pub fade: Option<Fade>,
     pub is_focused: bool,
     pub motions: Motions,
     pub shapes: Vec<Shape>,
@@ -72,6 +87,7 @@ struct Staged {
     is_seen: bool,
     is_over: bool,
     struck: Instant,
+    listener: Option<Herald>,
 }
 
 pub struct Stage {
@@ -90,6 +106,13 @@ impl Staged {
             is_seen: true,
             is_over: false,
             struck: Instant::now(),
+            listener: None,
+        }
+    }
+
+    fn tell_the_listener(&mut self) {
+        if let Some(listener) = self.listener.take() {
+            listener.tell(News::HasChanged);
         }
     }
 
@@ -126,6 +149,7 @@ impl Stage {
         staged.frame = Some(Arc::new(frame));
         staged.has_changed = true;
         staged.is_owed |= at_once;
+        staged.tell_the_listener();
         self.called.notify_one();
     }
 
@@ -149,7 +173,13 @@ impl Stage {
             None => return,
         }
 
+        staged.tell_the_listener();
+
         self.called.notify_one();
+    }
+
+    pub fn tell_of_a_change(&self, listener: Option<Herald>) {
+        self.staged.lock().listener = listener;
     }
 
     pub fn struck(&self) {

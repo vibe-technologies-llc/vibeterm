@@ -1,0 +1,53 @@
+id: org.vibeterm.Vibeterm
+runtime: org.freedesktop.Platform
+runtime-version: "26.08"
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: vibeterm
+rename-desktop-file: vibeterm.desktop
+rename-icon: vibeterm
+
+finish-args:
+  - --socket=wayland
+  - --share=ipc
+  - --share=network
+  - --device=all
+  - --filesystem=host
+  - --talk-name=org.freedesktop.Flatpak
+  - --talk-name=org.freedesktop.Notifications
+
+modules:
+  - name: slang
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/slang
+      - cp -a bin lib /app/slang/
+    cleanup:
+      - "*"
+    sources:
+      - type: archive
+        url: https://github.com/shader-slang/slang/releases/download/v2026.23/slang-2026.23-linux-x86_64.tar.gz
+        sha256: 04b9bb43ec35431dac1d2edf3579885cdc2275be10b5d4e5f9581274f9243331
+        strip-components: 0
+
+  - name: vibeterm
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      build-args:
+        - --share=network
+      env:
+        CARGO_HOME: /run/build/vibeterm/cargo
+        SLANGC: /app/slang/bin/slangc
+    build-commands:
+      - sed -i '/^trim-paths/d' Cargo.toml
+      - cargo build --release --locked --package vibeterm
+      - sh packaging/install.sh target/release staged
+      - sed -i 's/>vibeterm.desktop</>org.vibeterm.Vibeterm.desktop</' staged/usr/share/metainfo/org.vibeterm.Vibeterm.metainfo.xml
+      - cp -a staged/usr/. /app/
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - target

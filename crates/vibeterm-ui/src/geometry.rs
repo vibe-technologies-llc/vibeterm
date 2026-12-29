@@ -75,15 +75,13 @@ pub enum Size {
     #[default]
     Plain,
     Large,
-    Huge,
     Terminal,
     Code,
-    Sample,
 }
 
 impl Size {
     pub const fn is_of_the_terminal(self) -> bool {
-        matches!(self, Self::Terminal | Self::Code | Self::Sample)
+        matches!(self, Self::Terminal | Self::Code)
     }
 }
 
@@ -105,10 +103,8 @@ pub struct Measure {
     pub small: Letters,
     pub plain: Letters,
     pub large: Letters,
-    pub huge: Letters,
     pub terminal: Letters,
     pub code: Letters,
-    pub sample: Letters,
     pub ruler: Option<Arc<dyn Ruler>>,
 }
 
@@ -136,10 +132,8 @@ impl Measure {
             small: letters(0.9),
             plain: letters(1.0),
             large: letters(1.6),
-            huge: letters(3.0),
             terminal: letters(1.2),
             code: letters(0.9),
-            sample: letters(1.6),
             ruler: None,
         }
     }
@@ -153,10 +147,8 @@ impl Measure {
             Size::Small => self.small,
             Size::Plain => self.plain,
             Size::Large => self.large,
-            Size::Huge => self.huge,
             Size::Terminal => self.terminal,
             Size::Code => self.code,
-            Size::Sample => self.sample,
         }
     }
 
@@ -270,7 +262,6 @@ pub mod tests {
             let pixels = match size {
                 Size::Small => 12.0,
                 Size::Large => 20.0,
-                Size::Huge => 40.0,
                 _ => 13.0,
             };
 

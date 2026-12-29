@@ -1,3 +1,4 @@
+mod aloud;
 mod chrome;
 mod field;
 mod geometry;
@@ -15,22 +16,24 @@ mod split;
 mod tabs;
 mod wear;
 
-pub use vibeterm_config::Design;
-
 pub use crate::{
-    chrome::{Chrome, ChromeLook, Cover, Part},
+    aloud::{Aloud, Kind},
+    chrome::{Chrome, ChromeLook, Part},
     field::TextField,
     geometry::{Letters, Measure, Rect, Ruler, Size, columns},
-    mover::{COMES, Moment, Mover, Spring, Stand},
+    mover::{COMES, Moment, Mover, Seen, Spring, Stand, Tile, Tiled, Tiles},
     naming::Name,
-    overlay::{Answer, Entry, Message, Palette, Picked, Question, Room, Search, Searched},
+    overlay::{
+        Answer, Entry, Label, Labelled, Labels, Message, Palette, Picked, Question, Room, Search,
+        Searched, Secret,
+    },
     panel::{Around, Asked, Knob, Panel, Section, Told, knobs, wearing},
-    panes::{PaneBar, PanePart, Panes, draw_what_is_pulled},
+    panes::{CARD_RADIUS, PaneBar, PanePart, Panes, draw_what_is_pulled, in_cards, one_card},
     progress::{Meter, Track},
     scrollbar::{Position, Scrollbar},
-    shape::{Along, Coming, Entrance, Gaps, Glider, Icon, Lifted, Moving, Shape, Tint},
+    shape::{Along, Coming, Entrance, Gaps, Glider, Icon, Lettered, Moving, Shape, Tint, Word},
     sketch::{Ink, Sketch},
     split::{Divider, Landing, Parted, Side, Split},
-    tabs::{Closed, Mark, PULSES, Pane, PaneId, State, Tab, TabId, Tabs, Working},
+    tabs::{Closed, Mark, Pane, PaneId, State, Tab, TabId, Tabs, Working},
     wear::{Wear, contrast, mixed},
 };

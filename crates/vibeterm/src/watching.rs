@@ -3,7 +3,6 @@ use std::{
     io,
     mem::MaybeUninit,
     path::{Path, PathBuf},
-    thread,
     time::Duration,
 };
 
@@ -13,13 +12,13 @@ use rustix::{
     io::Errno,
 };
 
-use crate::{loaded::Loaded, places::Places};
+use crate::{crew, loaded::Loaded, places::Places};
 
 const SETTLES_IN: Duration = Duration::from_millis(40);
 const BUFFER: usize = 4096;
 
 pub fn tell_of_changes(places: Places, tell: impl Fn(&Loaded) + Send + 'static) {
-    thread::spawn(move || {
+    crew::set_to(move || {
         if let Err(error) = watch(&places, &tell) {
             tracing::warn!(
                 error = &error as &dyn std::error::Error,

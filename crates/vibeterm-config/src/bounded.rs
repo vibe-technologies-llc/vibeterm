@@ -9,6 +9,8 @@ const MOST_SPACING: i8 = 32;
 const LEAST_LENGTH: u16 = 2;
 const MOST_LENGTH: u16 = 1000;
 const MOST_WHEEL_LINES: u8 = 50;
+const LEAST_THICKNESS: u16 = 100;
+const MOST_THICKNESS: u16 = 950;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "i8", into = "i8")]
@@ -118,5 +120,43 @@ impl TryFrom<u8> for WheelLines {
 impl From<WheelLines> for u8 {
     fn from(lines: WheelLines) -> Self {
         lines.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(try_from = "u16", into = "u16")]
+pub struct Thickness(u16);
+
+impl Thickness {
+    pub const LEAST: u16 = LEAST_THICKNESS;
+    pub const MOST: u16 = MOST_THICKNESS;
+
+    pub(crate) const REGULAR: Self = Self(400);
+    pub(crate) const BOLD: Self = Self(700);
+
+    pub const fn weight(self) -> u16 {
+        self.0
+    }
+}
+
+impl TryFrom<u16> for Thickness {
+    type Error = Error;
+
+    fn try_from(weight: u16) -> Result<Self> {
+        if (LEAST_THICKNESS..=MOST_THICKNESS).contains(&weight) {
+            Ok(Self(weight))
+        } else {
+            Err(Error::ThicknessOutOfRange {
+                weight,
+                least: LEAST_THICKNESS,
+                most: MOST_THICKNESS,
+            })
+        }
+    }
+}
+
+impl From<Thickness> for u16 {
+    fn from(thickness: Thickness) -> Self {
+        thickness.0
     }
 }

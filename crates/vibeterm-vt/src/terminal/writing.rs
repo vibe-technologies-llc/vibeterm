@@ -1,9 +1,14 @@
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 use vibeterm_core::Position;
 
 use super::Terminal;
-use crate::{Cell, Span, charset::Charset, screen::Margins};
+use crate::{
+    Cell, Span,
+    charset::Charset,
+    screen::Margins,
+    width::{is_apart, is_half_a_flag, width_of},
+};
 
 const MOST_JOINED: usize = 64;
 const SHOWN_AS_AN_EMOJI: char = '\u{fe0f}';
@@ -11,8 +16,7 @@ const SHOWN_AS_AN_EMOJI: char = '\u{fe0f}';
 impl Terminal {
     pub(super) fn write(&mut self, run: &str) {
         let is_plain = self.screen().cursor.charset() == Charset::Ascii && !self.modes.inserts;
-        let is_simple =
-            is_plain && !self.modes.by_grapheme && !self.screen().cursor.pen.writes_more();
+        let is_simple = is_plain && !self.screen().cursor.pen.writes_more();
 
         if is_plain && run.is_ascii() {
             if !run.is_empty() {
@@ -23,14 +27,20 @@ impl Terminal {
         }
 
         let mut rest = run;
+        let mut follows_one_apart = false;
 
         while let Some(letter) = rest.chars().next() {
-            let stands_alone = is_simple && letter.width() > Some(0) && !is_half_a_flag(letter);
-            let taken = if stands_alone {
-                self.write_run(rest)
+            let taken = if !is_simple {
+                0
+            } else if !self.modes.by_grapheme {
+                self.write_run(rest, |letter| !is_half_a_flag(letter))
+            } else if follows_one_apart {
+                self.write_run(rest, is_apart)
             } else {
                 0
             };
+
+            follows_one_apart = taken > 0 || is_apart(letter);
 
             if taken > 0 {
                 rest = &rest[taken..];
@@ -41,18 +51,29 @@ impl Terminal {
         }
     }
 
-    fn write_run(&mut self, run: &str) -> usize {
+    fn write_run(&mut self, run: &str, is_alone: impl Fn(char) -> bool) -> usize {
+        let begins_a_run = run
+            .chars()
+            .next()
+            .is_some_and(|letter| is_alone(letter) && width_of(letter) > Some(0));
+
+        if !begins_a_run {
+            return 0;
+        }
+
         self.wrap_if_due();
 
         let right = self.right_edge();
         let screen = self.screen_mut();
         let Position { row, column } = screen.cursor.at;
 
-        let (taken, after) =
-            screen
-                .grid
-                .row_mut(row)
-                .write_run(column, run, right + 1, &screen.cursor.pen);
+        let (taken, after) = screen.grid.row_mut(row).write_run(
+            column,
+            run,
+            right + 1,
+            &screen.cursor.pen,
+            is_alone,
+        );
 
         if taken > 0 {
             screen.cursor.at.column = after.min(right);
@@ -106,7 +127,7 @@ impl Terminal {
     pub(super) fn write_letter(&mut self, letter: char) {
         let letter = self.screen().cursor.charset().drawn(letter);
 
-        let Some(width) = letter.width() else {
+        let Some(width) = width_of(letter) else {
             return;
         };
 
@@ -258,8 +279,7 @@ impl Terminal {
 
         let row = screen.grid.row_mut(row);
 
-        row.fill(column..column + 1, Cell::default());
-        row.cells[usize::from(column)].span = Span::LeftForTheNextRow;
+        row.leave_for_the_next_row(column);
     }
 
     fn wrap_if_due(&mut self) {
@@ -420,8 +440,4 @@ impl Terminal {
 
         self.forget_what_left_the_history();
     }
-}
-
-pub(crate) fn is_half_a_flag(letter: char) -> bool {
-    ('\u{1f1e6}'..='\u{1f1ff}').contains(&letter)
 }

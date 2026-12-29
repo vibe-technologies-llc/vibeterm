@@ -55,6 +55,7 @@ use wayland_protocols::{
 use crate::{
     Arrived, Canvas, Carrier, Clipboard, Error, Event, Hung, Result, Sides, Waker,
     carrying::{OfATab, kind_of_a_tab},
+    keyboard::SetTo,
     state::State,
     transfer::{self, FILES, Source, TEXT},
 };
@@ -137,7 +138,10 @@ impl PointerShape {
 }
 
 #[derive(Clone, Debug)]
-pub struct Wire(Connection);
+pub struct Wire {
+    connection: Connection,
+    set_to: SetTo,
+}
 
 #[derive(Debug, Default)]
 pub struct Opening<'a> {
@@ -148,9 +152,9 @@ pub struct Opening<'a> {
 }
 
 impl Wire {
-    pub fn reached() -> Result<Self> {
+    pub fn reached(set_to: SetTo) -> Result<Self> {
         Connection::connect_to_env()
-            .map(Self)
+            .map(|connection| Self { connection, set_to })
             .map_err(|source| Error::NoCompositor { source })
     }
 }
@@ -183,14 +187,14 @@ impl Window {
             token,
             hung,
         } = opening;
-        let connection = wire.0.clone();
+        let connection = wire.connection.clone();
         let mut farewell: Vec<Box<dyn FnOnce()>> = Vec::new();
 
         let (globals, mut queue) = registry_queue_init::<State>(&connection)
             .map_err(|source| Error::NoRegistry { source })?;
         let handle = queue.handle();
         let (arrived, arriving) = channel();
-        let mut state = State::new(arrived, Waker::new()?);
+        let mut state = State::new(arrived, Waker::new()?, wire.set_to);
 
         let compositor: WlCompositor = globals
             .bind(&handle, 4..=6, ())
@@ -329,7 +333,10 @@ impl Window {
     }
 
     pub fn wire(&self) -> Wire {
-        Wire(self.connection.clone())
+        Wire {
+            connection: self.connection.clone(),
+            set_to: self.state.keys.set_to,
+        }
     }
 
     pub fn waker(&self) -> Waker {

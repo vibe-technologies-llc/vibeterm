@@ -3,9 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vibeterm_config::Design;
-
-use crate::{Gaps, Measure, Rect, Shape, Sketch, Tint, Working};
+use crate::{Measure, Rect, Shape, Sketch, Tint, Working};
 
 const THERE_AND_BACK: Duration = Duration::from_millis(2400);
 const APPEARS_IN: f32 = 0.08;
@@ -20,47 +18,16 @@ const STILL_AND_GOING: f32 = 0.6;
 pub struct Track {
     pub rect: Rect,
     pub radius: f32,
-    pub gaps: Option<Gaps>,
 }
 
 impl Track {
-    pub fn of(design: Design, body: Rect, measure: &Measure) -> Option<Self> {
-        let along_the_top = |tall: f32| Rect {
-            height: measure.of(tall).max(2.0),
-            ..body
-        };
-
-        match design {
-            Design::Hairline => None,
-
-            Design::Rail | Design::Beside => Some(Self {
-                rect: along_the_top(3.0),
-                radius: 0.0,
-                gaps: None,
-            }),
-
-            Design::Ledger => Some(Self {
-                rect: along_the_top(4.0),
-                radius: 0.0,
-                gaps: Some(Gaps {
-                    shown: measure.of(7.0),
-                    step: measure.of(9.0),
-                }),
-            }),
-
-            Design::Island => {
-                let aside = measure.of(14.0);
-
-                Some(Self {
-                    rect: Rect {
-                        x: body.x + aside,
-                        width: (body.width - 2.0 * aside).max(0.0),
-                        ..along_the_top(3.0)
-                    },
-                    radius: measure.of(2.0),
-                    gaps: None,
-                })
-            }
+    pub fn of(body: Rect, measure: &Measure) -> Self {
+        Self {
+            rect: Rect {
+                height: measure.of(3.0).max(2.0),
+                ..body
+            },
+            radius: 0.0,
         }
     }
 
@@ -71,7 +38,7 @@ impl Track {
             radius: self.radius,
             middle: glow.unwrap_or(0.0),
             reach: glow.map_or(0.0, |_| self.rect.width * GLOW),
-            gaps: self.gaps,
+            gaps: None,
         }
     }
 }
@@ -202,7 +169,6 @@ fn eased(from: f32, to: f32, by: f32) -> f32 {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use vibeterm_config::Design;
     use vibeterm_core::Rgb;
     use vibeterm_theme::Catalog;
 
@@ -226,7 +192,7 @@ mod tests {
         let catalog = Catalog::shipped();
         let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
         let measure = Measure::like(1.0, 8.0, 18.0);
-        let track = Track::of(Design::Beside, WITHIN, &measure).unwrap();
+        let track = Track::of(WITHIN, &measure);
 
         let mut sketch = Sketch::new(&wear, &measure);
 

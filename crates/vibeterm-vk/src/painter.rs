@@ -104,12 +104,17 @@ pub struct Painter {
     device: Arc<Device>,
 }
 
-impl Painter {
-    pub fn on_a_window(
+pub struct Primed {
+    pipeline: Pipeline,
+    surface: Arc<Surface>,
+    device: Arc<Device>,
+}
+
+impl Primed {
+    pub fn for_a_window(
         instance: Instance,
         connection: &Connection,
         surface: &WlSurface,
-        size: (u32, u32),
         wanted: &Wanted,
     ) -> Result<Self> {
         let instance = instance.shared();
@@ -117,20 +122,38 @@ impl Painter {
 
         let device = Device::open(&instance, Some(&surface), wanted)?;
         let format = Swapchain::format(&device, &surface)?;
+
+        Ok(Self {
+            pipeline: Pipeline::of(&device, format.format)?,
+            surface,
+            device,
+        })
+    }
+}
+
+impl Painter {
+    pub fn on_a_window(primed: Primed, size: (u32, u32)) -> Result<Self> {
+        let Primed {
+            pipeline,
+            surface,
+            device,
+        } = primed;
+
         let swapchain = Swapchain::of(&device, &surface, extent(size), None)?;
 
-        Self::of(device, Target::Window(swapchain), format.format)
+        Self::of(device, Target::Window(swapchain), pipeline)
     }
 
     pub fn off_screen(instance: Instance, size: (u32, u32), wanted: &Wanted) -> Result<Self> {
         let device = Device::open(&instance.shared(), None, wanted)?;
         let target = offscreen(&device, extent(size))?;
 
-        Self::of(device, target, OFFSCREEN_FORMAT)
+        let pipeline = Pipeline::of(&device, OFFSCREEN_FORMAT)?;
+
+        Self::of(device, target, pipeline)
     }
 
-    fn of(device: Arc<Device>, target: Target, format: vk::Format) -> Result<Self> {
-        let pipeline = Pipeline::of(&device, format)?;
+    fn of(device: Arc<Device>, target: Target, pipeline: Pipeline) -> Result<Self> {
         let quads = Mapped::of(&device, FEWEST_QUADS * size_of::<Quad>(), For::Quads)?;
         let coverage = sheet(&device, Sheet::Coverage)?;
         let coloured = sheet(&device, Sheet::Coloured)?;
@@ -545,16 +568,10 @@ impl Painter {
                 &[self.pipeline.shared],
                 &[],
             );
-            raw.cmd_push_constants(
-                commands,
-                self.pipeline.layout,
-                vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
-                0,
-                &look.bytes(),
-            );
         }
 
         let mut has_a_picture = false;
+        let mut moved = None;
 
         for batch in batches {
             let first = batch.quads.start.min(room);
@@ -563,6 +580,25 @@ impl Painter {
 
             if count == 0 || clip.extent.width == 0 || clip.extent.height == 0 {
                 continue;
+            }
+
+            if moved != Some(batch.moved) {
+                moved = Some(batch.moved);
+
+                let look = Look {
+                    moved: batch.moved,
+                    ..*look
+                };
+
+                unsafe {
+                    raw.cmd_push_constants(
+                        commands,
+                        self.pipeline.layout,
+                        vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                        0,
+                        &look.bytes(),
+                    );
+                }
             }
 
             let set = match batch.picture {
@@ -989,6 +1025,7 @@ mod tests {
             window_size: [SIDE as f32; 2],
             radius: 0.0,
             cell_width: 8.0,
+            moved: [0.0; 2],
         };
 
         painter.quads(quads.len()).unwrap()[..quads.len()].copy_from_slice(quads);
@@ -1016,6 +1053,7 @@ mod tests {
             quads: 0..count,
             picture: None,
             clip: None,
+            moved: [0.0; 2],
         }
     }
 
@@ -1047,6 +1085,35 @@ mod tests {
         assert_eq!(at(&pixels, 7, 11), mauve);
         assert_eq!(at(&pixels, 8, 8), [0; 4]);
         assert_eq!(at(&pixels, 3, 4), [0; 4]);
+    }
+
+    #[test]
+    fn what_is_moved_is_drawn_elsewhere_and_what_follows_where_it_is() {
+        let Some(mut painter) = painter() else {
+            return;
+        };
+        let quad = Quad {
+            at: [1.0, 1.0],
+            size: [2.0, 2.0],
+            colour: WHITE,
+            ..Quad::default()
+        };
+        let batches = [
+            Batch {
+                moved: [6.0, 3.0],
+                ..all(1)
+            },
+            Batch {
+                quads: 1..2,
+                ..all(1)
+            },
+        ];
+
+        let pixels = painted(&mut painter, &[quad, quad], &batches);
+
+        assert_eq!(at(&pixels, 7, 4), WHITE);
+        assert_eq!(at(&pixels, 1, 1), WHITE);
+        assert_eq!(at(&pixels, 4, 4), [0; 4]);
     }
 
     #[test]

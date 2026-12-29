@@ -20,6 +20,8 @@ pub struct Sketch<'a> {
     pub measure: &'a Measure,
     pub shapes: Vec<Shape>,
     pub clip: Option<Rect>,
+    pub composing: &'a str,
+    pub typed_at: Option<Rect>,
 }
 
 impl Ink {
@@ -56,6 +58,8 @@ impl<'a> Sketch<'a> {
             measure,
             shapes: Vec::new(),
             clip: None,
+            composing: "",
+            typed_at: None,
         }
     }
 
@@ -217,7 +221,6 @@ impl<'a> Sketch<'a> {
             rect,
             tint: Tint::solid(colour),
             radius,
-            lifted: None,
             is_held: false,
         });
     }

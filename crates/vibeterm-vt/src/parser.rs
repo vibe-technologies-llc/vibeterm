@@ -11,6 +11,8 @@ const SUBSTITUTE: u8 = 0x1a;
 const ESCAPE: u8 = 0x1b;
 const BELL: u8 = 0x07;
 const DELETE: u8 = 0x7f;
+const IN_EACH_BYTE: u64 = 0x0101_0101_0101_0101;
+const HIGHEST_BITS: u64 = IN_EACH_BYTE * 0x80;
 const NOT_A_LETTER: &str = "\u{fffd}";
 
 pub trait Actor {
@@ -82,12 +84,9 @@ impl Parameters {
             return;
         };
 
-        *value = Some(
-            value
-                .unwrap_or(0)
-                .saturating_mul(10)
-                .saturating_add(u16::from(digit - b'0')),
-        );
+        let longer = u32::from(value.unwrap_or(0)) * 10 + u32::from(digit - b'0');
+
+        *value = Some(longer.min(u32::from(u16::MAX)) as u16);
     }
 
     fn separate(&mut self, joined: bool) {
@@ -107,6 +106,12 @@ impl Parameters {
 
     fn finish(&mut self) {
         self.count = self.count.min(MOST_PARAMETERS);
+    }
+
+    fn clear(&mut self) {
+        self.values[..self.count.min(MOST_PARAMETERS)].fill(None);
+        self.joined_to_the_last = 0;
+        self.count = 0;
     }
 }
 
@@ -132,6 +137,14 @@ impl Sequence {
         *place = byte;
         self.intermediate_count += 1;
         true
+    }
+
+    fn clear(&mut self) {
+        self.private = None;
+        self.parameters.clear();
+        self.last = 0;
+        self.intermediates = [0; MOST_INTERMEDIATES];
+        self.intermediate_count = 0;
     }
 }
 
@@ -193,18 +206,59 @@ impl Parser {
             return self.rest_of_a_letter(bytes[0], actor);
         }
 
-        let end = bytes
-            .iter()
-            .position(|byte| is_control(*byte))
-            .unwrap_or(bytes.len());
+        let mut read = 0;
 
-        if end == 0 {
-            self.control(bytes[0], actor);
+        loop {
+            let rest = &bytes[read..];
+            let end = length_before_a_control(rest);
+
+            if end > 0 {
+                self.text(&rest[..end], end == rest.len(), actor);
+            }
+
+            match rest.get(end) {
+                None => return bytes.len(),
+                Some(&ESCAPE) => return read + end + self.escape_at(&rest[end..], actor),
+                Some(control) => self.control(*control, actor),
+            }
+
+            read += end + 1;
+        }
+    }
+
+    fn escape_at(&mut self, bytes: &[u8], actor: &mut impl Actor) -> usize {
+        self.begin_escape();
+
+        if bytes.get(1) != Some(&b'[') {
             return 1;
         }
 
-        self.text(&bytes[..end], end == bytes.len(), actor);
-        end
+        self.state = State::Header(Headed::Control);
+
+        let mut read = 2;
+
+        if let Some(private @ b'<'..=b'?') = bytes.get(read) {
+            self.sequence.private = Some(*private);
+            read += 1;
+        }
+
+        while let Some(byte) = bytes.get(read) {
+            match byte {
+                b'0'..=b'9' => self.sequence.parameters.digit(*byte),
+                b';' | b':' => self.sequence.parameters.separate(*byte == b':'),
+
+                b'@'..=b'~' => {
+                    self.finish_header(Headed::Control, *byte, actor);
+                    return read + 1;
+                }
+
+                _ => break,
+            }
+
+            read += 1;
+        }
+
+        read
     }
 
     fn text(&mut self, mut bytes: &[u8], is_all_there_is: bool, actor: &mut impl Actor) {
@@ -275,7 +329,7 @@ impl Parser {
     }
 
     fn begin_escape(&mut self) {
-        self.sequence = Sequence::default();
+        self.sequence.clear();
         self.state = State::Escape;
     }
 
@@ -332,24 +386,25 @@ impl Parser {
                 }
             }
 
-            b'@'..=b'~' => {
-                self.sequence.last = byte;
-                self.sequence.parameters.finish();
-
-                match kind {
-                    Headed::Control => {
-                        self.state = State::Ground;
-                        actor.control_sequence(&self.sequence);
-                    }
-
-                    Headed::Device => self.begin_string(Texted::Device),
-                }
-            }
-
+            b'@'..=b'~' => self.finish_header(kind, byte, actor),
             _ => self.state = State::Ignored(kind),
         }
 
         1
+    }
+
+    fn finish_header(&mut self, kind: Headed, last: u8, actor: &mut impl Actor) {
+        self.sequence.last = last;
+        self.sequence.parameters.finish();
+
+        match kind {
+            Headed::Control => {
+                self.state = State::Ground;
+                actor.control_sequence(&self.sequence);
+            }
+
+            Headed::Device => self.begin_string(Texted::Device),
+        }
     }
 
     fn ignored(&mut self, kind: Headed, byte: u8, actor: &mut impl Actor) -> usize {
@@ -445,9 +500,37 @@ fn is_control(byte: u8) -> bool {
     byte < b' ' || byte == DELETE
 }
 
+fn length_before_a_control(bytes: &[u8]) -> usize {
+    let (words, rest) = bytes.as_chunks::<8>();
+
+    for (place, word) in words.iter().enumerate() {
+        let word = u64::from_le_bytes(*word);
+        let differs = word ^ (IN_EACH_BYTE * u64::from(DELETE));
+
+        let is_low = word.wrapping_sub(IN_EACH_BYTE * u64::from(b' ')) & !word;
+        let is_delete = differs.wrapping_sub(IN_EACH_BYTE) & !differs;
+
+        let controls = (is_low | is_delete) & HIGHEST_BITS;
+
+        if controls != 0 {
+            return place * 8 + controls.trailing_zeros() as usize / 8;
+        }
+    }
+
+    let in_the_rest = rest
+        .iter()
+        .position(|byte| is_control(*byte))
+        .unwrap_or(rest.len());
+
+    words.len() * 8 + in_the_rest
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Actor, LONGEST_COMMAND, MOST_PARAMETERS, Parser, Sequence};
+    use super::{
+        Actor, LONGEST_COMMAND, MOST_PARAMETERS, Parser, Sequence, is_control,
+        length_before_a_control,
+    };
 
     #[derive(Clone, Debug, PartialEq, Eq)]
     enum Did {
@@ -538,6 +621,22 @@ mod tests {
             let (before, after) = input.split_at(place);
 
             assert_eq!(done_by([before, after]), whole, "split at {place}");
+        }
+    }
+
+    #[test]
+    fn a_control_is_found_wherever_it_stands_beside_any_byte() {
+        for control in (0..=u8::MAX).filter(|byte| is_control(*byte)) {
+            for beside in (0..=u8::MAX).filter(|byte| !is_control(*byte)) {
+                for place in 0..20 {
+                    let mut bytes = [beside; 20];
+
+                    bytes[place] = control;
+
+                    assert_eq!(length_before_a_control(&bytes), place);
+                    assert_eq!(length_before_a_control(&bytes[..place]), place);
+                }
+            }
         }
     }
 

@@ -21,54 +21,70 @@ paths:
 - **A tab is a `Split` of panes**, and each `Pane` is one session, known by its `PaneId` to every thread. A tab is
   named by the pane that has the keys and told of by the one that needs the person most
   (`the_pane_that_presses_most`). One pane may fill the tab (`is_filled_by_one`) without the others ending.
-- **Panes are parted by a line and named by a bar** (`PaneBar`), only where there are several. The bar is what a
-  pane is dragged by, and its line is in the accent where the keys go.
+- **Panes are cards on a floor** (`in_cards`), only where there are several, or one of several that fills the tab. A card is
+  the terminal's own ground with round corners, and the floor (`Wear::floor`) is a shade away from it, as is the
+  focused tab, which joins it. The card with the keys has its edge in the accent. A window one can see through has no
+  floor of its own colour, which would be painted twice.
+- **A card is named by a bar at its top** (`PaneBar`): the state, what runs and where, and buttons to fill the tab and to
+  close, seen where the pointer or the keys are. It is what a pane is dragged by. The gap between two cards is pulled to
+  move it, and shows a grip under the pointer.
 - **What is dragged shows where it lands** (`Landing`): beside a pane near one of its edges (`Side::nearest`), and in the
-  middle nothing for a window, which is only being moved, or another pane's place for a pane.
+  middle nothing for a window, which is only being moved, or another pane's place for a pane. The panes make way while it
+  is held, and a pane held goes to its place itself, over the others.
 - **A title is told by what runs and its folder** (`Name`): a title that is only a path says the shell and the
   path's last part, and one a program gave itself is left alone.
 - **The interface wears the theme.** `Wear` works its colours out from the theme's background, foreground
   and accent, and moves each toward black or white until it can be read. So a theme of one's own needs
   nothing more to look whole, and a palette shipped is never changed for our sake.
-- **Five designs, one engine** (`Design`): `Rail`, `Hairline`, `Beside`, `Ledger` and `Island`, switched while
-  it runs. A design says where things are and how they are drawn, never what they do: tabs, settings,
-  questions, search and messages are the same state in each, and a test of one is run over `Design::ALL`.
-- **`Chrome`** is the tabs and the window's buttons, and says which `Part` is under a point. What covers it
-  for a while is a `Cover`, and never changes the size of the terminal: only the design and the settings in
-  `Beside` do.
-- **A tab is one `State`**, worked out from its mark and its work, and every design shows all of them. A title
+- **`Chrome`** is the strip above: the tabs and the window's buttons. It says which `Part` is under a point. Nothing
+  that opens for a while changes the size of the terminal.
+- **A tab is one `State`**, worked out from its mark and its work, and its sign shows it. A title
   has its middle cut, since a path differs at its end. A tab dragged is under the pointer (`Chrome::hold`) and the others make way.
-- **In `Beside` the focused tab is the terminal's own ground**, joined to it in one shape (`Moving::Joined`), and the
+- **The focused tab is the terminal's own ground**, joined to it in one shape (`Moving::Joined`), and the
   others are words on the strip. A split tab shows its panes as a map, each in the colour of its state.
-- **The `Palette` finds everything by typing**: actions with their chords, tabs, themes, which are tried on as they
-  are passed, and settings. A switch is turned there and then; any other setting opens where it is set.
-- **A tag of `Hairline` lies over the text**, so it is shown for a few seconds after a tab begins to wait
-  (`has_just_called`) and then leaves only its stroke.
-- **What is asked is laid out in a `Room`**: the window, the terminal and, where the design has one, the place
-  in the chrome that a question, a search or a message takes.
-- **The settings `Panel` opens in place** and is no tab. Only in `Beside` does the terminal stay in use next
-  to it, and a press in either gives it the keys. A change is seen at once and written to the settings file.
-  There is no Apply, and each setting has a way back to its default. Nothing can be set there that the file
-  cannot say.
+- **The `Palette` finds everything by typing**: actions with their chords, tabs, themes, which are tried on as the
+  keys pass them and never by the pointer, and settings. A switch is turned there and then; any other setting opens where it is set.
+- **A question shows what it is about** where that can be seen (`showing`), and one about something hidden begins on no
+  (`unless_sure`). What could be dressed up is told on a line of its own, uncut: the host before the user (`spelled_out`).
+- **`Labels` are typed, never pressed**: no label begins another, those nearest the bottom are the shortest to reach, and any other key
+  leaves. They and a `Secret` are drawn by the render thread from the lines they are on, so they stay on their text while it scrolls.
+- **A `Secret` stands in the line of a password's prompt.** It holds how many letters were typed and never which.
+- **What is asked is laid out in a `Room`**: the window, what is under the strip, and the tab a question hangs from.
+- **The settings are a `Page` in place of the terminal**, with a tab of their own beside the others
+  (`Part::LeaveSettings`), and going to any other tab leaves them. The sections are at the left and one is shown at
+  a time. A change is seen at once and written to the settings file. There is no Apply, and each setting has a way
+  back to its default. Nothing can be set there that the file cannot say.
+- **Pointing changes nothing.** A theme is worn by a press or Enter, since a window that changes its colours under the
+  pointer flashes. One can be copied to edit.
+- **A font is seen before it is chosen.** Every family is written in itself (`Shape::Named`), and a specimen shows the one
+  pointed at or stepped to, and the size while it is slid (`Panel::lettered`), saying it is not chosen yet. The
+  fonts read for it are let go of with the page.
 - **Typing in the settings finds them** by name, by what they say and by their key in the file, and a chord
   struck finds the action it belongs to.
-- **A theme pointed at is tried on** (`Panel::tries`) where the terminal is seen beside the settings, and is
-  taken off by the next key, since what it was pointed at may have scrolled away. One can be copied to edit.
 - **Everything is reached by the keyboard**, with the focus always seen where the keys go.
+- **All of it can be heard** (`Voice`), by a screen reader: the tabs, each terminal line by line with its caret, a message,
+  and what has the keys in the settings, the palette, the search or a question, which each says of itself
+  (`Aloud`). It is told what is on screen after a change (`Stage::tell_of_a_change`), at most ten times a second, and
+  nothing at all while nobody listens.
+- **What an input method composes is shown where the keys go** (`Sketch::composing`), in a field of the interface as in
+  the terminal, and its candidates are asked for there (`Sketch::typed_at`).
 - **Letters are centred by their capitals** (`Letters::top_within`), on whole pixels, in every control.
 - **What moves says so and does not move itself** (`Moving`). The interface is drawn only when it changes; the
   `Mover`, in the render thread, puts the moving shapes where they are at each frame and says when it needs
   the next.
-- **There is one motion** (`Spring`), the same in every design: critically damped, so nothing overshoots, and
+- **There is one motion** (`Spring`): critically damped, so nothing overshoots, and
   turned round halfway it goes on from where it is at the speed it has. What appears comes from the side
   it belongs to and fades in (`Coming`), what goes leaves the same way and sooner, drawn from the shapes it
   last had. What glides has a name (`Glider`), and a hover fades (`Sketch::glow`). A new part of the
   interface uses these and never a time of its own.
+- **Panes move with all they show** (`Tiling`): a new one pushes in from its outer edge and one closed folds away there,
+  one that fills the tab grows over the others, and another tab drifts in from its side. A program is told its new size
+  once, at the start, and never a size in between.
 - **What a hand moves is never sprung**: a tab held, a slider, a page scrolled by a touchpad (`is_held`). Nor is
-  anything while the window changes its size, its scale or its design (`Stand`).
+  anything while the window changes its size, or its scale (`Stand`).
 - **What is in motion asks for the next refresh, whatever the display's rate**; what turns without end, as a
   sweep, for a frame every sixteen milliseconds.
 - **Motion is short, never in the way of a key** (`latency.md`), can be turned off, and is none where the desktop
   asks for less (`IsStill`).
-- **Work is shown along an edge of the screen** by a `Meter`, on the `Track` the design gives it: filled as
+- **Work is shown along an edge of the screen** by a `Meter`, on its `Track`: filled as
   far as it is, sweeping where no share is known, red where it failed, amber where it waits for the person.

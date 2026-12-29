@@ -65,7 +65,8 @@ impl App {
     }
 
     fn keep_a_while(&mut self, moved: Moved, from: From) {
-        let until = Instant::now() + KEPT_FOR;
+        let now = Instant::now();
+        let until = now + KEPT_FOR;
         let title = moved.tab.name().whole.clone();
 
         self.shut.push(Shut {
@@ -82,6 +83,7 @@ impl App {
 
             if let Some(message) = &mut self.message {
                 message.until = until;
+                message.drains_from = Some(now);
             }
         }
     }
@@ -136,7 +138,7 @@ impl App {
             return;
         };
 
-        if !matches!(news, News::Ended(_)) {
+        if !matches!(news, News::Ended { .. }) {
             let kept = &mut self.shut[place].news;
 
             if kept.len() < MOST_NEWS {

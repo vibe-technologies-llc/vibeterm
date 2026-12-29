@@ -1,12 +1,13 @@
 use std::{collections::BTreeMap, ops::Range};
 
-use unicode_width::UnicodeWidthChar;
-
 use crate::{
     More, Pen,
     cell::{BLANK, Cell, Span},
-    terminal::is_half_a_flag,
+    width::width_of,
 };
+
+const BLANKS: [Cell; 64] = [Cell::BLANK; 64];
+const FEW_CELLS: usize = 8;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Ended {
@@ -84,9 +85,12 @@ impl Marks {
     }
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub struct Row {
-    pub(crate) cells: Vec<Cell>,
+    cells: Vec<Cell>,
+    written: usize,
+    has_styles: bool,
+    has_other_letters: bool,
     pub(crate) more: BTreeMap<u16, More>,
     pub(crate) goes_on: bool,
     pub(crate) marks: Marks,
@@ -96,6 +100,9 @@ impl Clone for Row {
     fn clone(&self) -> Self {
         Self {
             cells: self.cells.clone(),
+            written: self.written,
+            has_styles: self.has_styles,
+            has_other_letters: self.has_other_letters,
             more: self.more.clone(),
             goes_on: self.goes_on,
             marks: self.marks,
@@ -103,17 +110,41 @@ impl Clone for Row {
     }
 
     fn clone_from(&mut self, other: &Self) {
-        self.cells.clone_from(&other.cells);
+        if self.cells.len() == other.cells.len() {
+            let differs = ..self.written.max(other.written);
+
+            self.cells[differs].copy_from_slice(&other.cells[differs]);
+        } else {
+            self.cells.clone_from(&other.cells);
+        }
+
+        self.written = other.written;
+        self.has_styles = other.has_styles;
+        self.has_other_letters = other.has_other_letters;
         self.more.clone_from(&other.more);
         self.goes_on = other.goes_on;
         self.marks = other.marks;
     }
 }
 
+impl PartialEq for Row {
+    fn eq(&self, other: &Self) -> bool {
+        self.cells == other.cells
+            && self.more == other.more
+            && self.goes_on == other.goes_on
+            && self.marks == other.marks
+    }
+}
+
+impl Eq for Row {}
+
 impl Row {
     pub fn blank(columns: usize) -> Self {
         Self {
             cells: vec![Cell::default(); columns],
+            written: 0,
+            has_styles: false,
+            has_other_letters: false,
             more: BTreeMap::new(),
             goes_on: false,
             marks: Marks::default(),
@@ -154,7 +185,7 @@ impl Row {
     }
 
     pub fn used(&self) -> usize {
-        self.cells
+        self.cells[..self.written]
             .iter()
             .rposition(|cell| !cell.is_blank())
             .map_or(0, |last| last + 1)
@@ -183,17 +214,87 @@ impl Row {
     }
 
     pub(crate) fn clear(&mut self, with: Cell) {
-        self.cells.fill(with);
-        self.more.clear();
+        if with.is_blank() {
+            if self.written < FEW_CELLS && !self.has_styles && !self.has_other_letters {
+                for cell in &mut self.cells[..self.written] {
+                    cell.letter = BLANK;
+                }
+            } else {
+                for part in self.cells[..self.written].chunks_mut(BLANKS.len()) {
+                    part.copy_from_slice(&BLANKS[..part.len()]);
+                }
+            }
+
+            self.written = 0;
+        } else {
+            self.cells.fill(with);
+            self.written = self.cells.len();
+        }
+
+        self.has_styles = !with.is_blank();
+        self.has_other_letters = false;
+
+        if !self.more.is_empty() {
+            self.more.clear();
+        }
+
         self.goes_on = false;
         self.marks = Marks::default();
+    }
+
+    pub(crate) fn empty(&mut self) {
+        self.cells.clear();
+        self.written = 0;
+        self.more.clear();
+    }
+
+    pub(crate) fn extend(&mut self, cells: impl Iterator<Item = Cell>) {
+        self.cells.extend(cells);
+        self.touch_any(self.cells.len());
+    }
+
+    pub(crate) fn put(&mut self, column: usize, cell: Cell) {
+        self.cells[column] = cell;
+        self.touch_any(column + 1);
+    }
+
+    pub(crate) fn cell_mut(&mut self, column: u16) -> Option<&mut Cell> {
+        let place = usize::from(column);
+
+        if place < self.cells.len() {
+            self.touch_any(place + 1);
+        }
+
+        self.cells.get_mut(place)
+    }
+
+    pub(crate) fn leave_for_the_next_row(&mut self, column: u16) {
+        self.fill(column..column + 1, Cell::default());
+        self.put(
+            usize::from(column),
+            Cell {
+                span: Span::LeftForTheNextRow,
+                ..Cell::default()
+            },
+        );
     }
 
     pub(crate) fn fill(&mut self, columns: Range<u16>, with: Cell) {
         self.part_wide_letters_at(columns.start);
         self.part_wide_letters_at(columns.end);
         self.forget_more_in(columns.clone());
-        self.cells[as_places(&columns)].fill(with);
+
+        let places = as_places(&columns);
+
+        if with.is_blank() && places.end >= self.written {
+            if places.start < self.written {
+                self.cells[places.start..self.written].fill(with);
+                self.written = places.start;
+            }
+        } else {
+            self.touch_any(places.end);
+            self.cells[places].fill(with);
+        }
     }
 
     pub(crate) fn fill_unprotected(&mut self, columns: Range<u16>, with: Cell) {
@@ -211,10 +312,22 @@ impl Row {
     pub(crate) fn write_plain(&mut self, column: u16, letters: &[u8], pen: &Pen) {
         let end = column + letters.len() as u16;
         let columns = column..end;
+        let is_plain = pen.is_plain();
+
+        if is_plain && !self.has_styles && !self.has_other_letters {
+            for (cell, letter) in self.cells[as_places(&columns)].iter_mut().zip(letters) {
+                cell.letter = char::from(*letter);
+            }
+
+            self.touch(usize::from(end));
+            return;
+        }
 
         self.part_wide_letters_at(column);
         self.part_wide_letters_at(end);
         self.forget_more_in(columns.clone());
+        self.touch(usize::from(end));
+        self.has_styles |= !is_plain;
 
         let mut cell = pen.cell(BLANK, Span::One);
 
@@ -236,6 +349,7 @@ impl Row {
         run: &str,
         end: u16,
         pen: &Pen,
+        is_alone: impl Fn(char) -> bool,
     ) -> (usize, u16) {
         self.part_wide_letters_at(column);
 
@@ -246,24 +360,21 @@ impl Row {
         let mut taken = 0;
 
         for letter in run.chars() {
-            let width = match letter {
-                ' '..='~' => 1,
-                _ if is_half_a_flag(letter) => break,
-
-                _ => match letter.width() {
-                    Some(width @ 1..=2) => width,
-                    _ => break,
-                },
+            let Some(width @ 1..=2) = width_of(letter) else {
+                break;
             };
 
-            if place + width > last {
+            if place + width > last || !is_alone(letter) {
                 break;
             }
 
-            self.cells[place] = Cell { letter, ..blank };
+            self.cells[place] = Cell {
+                letter,
+                span: if width == 2 { Span::Two } else { Span::One },
+                ..blank
+            };
 
             if width == 2 {
-                self.cells[place].span = Span::Two;
                 self.cells[place + 1] = Cell {
                     span: Span::SecondHalf,
                     ..blank
@@ -283,6 +394,9 @@ impl Row {
         }
 
         self.forget_more_in(column..place as u16);
+        self.touch(place);
+        self.has_styles |= !pen.is_plain();
+        self.has_other_letters = true;
         (taken, place as u16)
     }
 
@@ -292,6 +406,7 @@ impl Row {
         self.part_wide_letters_at(column);
         self.part_wide_letters_at(end);
         self.forget_more_in(column..end);
+        self.touch_any(usize::from(end));
 
         let first = usize::from(column);
 
@@ -312,9 +427,8 @@ impl Row {
     }
 
     pub(crate) fn join(&mut self, column: u16, letter: char, most: usize) {
-        let cell = &mut self.cells[usize::from(column)];
-
-        cell.has_more = true;
+        self.cells[usize::from(column)].has_more = true;
+        self.touch_any(usize::from(column) + 1);
 
         let more = self.more.entry(column).or_default();
 
@@ -330,6 +444,7 @@ impl Row {
         self.part_wide_letters_at(end - count);
         self.part_wide_letters_at(end);
 
+        self.touch_any(usize::from(end));
         self.cells[as_places(&(column..end))].rotate_right(usize::from(count));
         self.move_more(column..end, |place| {
             Some(place + count).filter(|place| *place < end)
@@ -344,6 +459,7 @@ impl Row {
         self.part_wide_letters_at(column + count);
         self.part_wide_letters_at(end);
 
+        self.touch_any(usize::from(end));
         self.cells[as_places(&(column..end))].rotate_left(usize::from(count));
         self.move_more(column..end, |place| {
             place.checked_sub(count).filter(|place| *place >= column)
@@ -358,12 +474,14 @@ impl Row {
         }
 
         self.cells.resize(columns, Cell::default());
+        self.written = self.written.min(columns);
     }
 
     pub(crate) fn swap_columns(&mut self, other: &mut Self, columns: Range<u16>) {
         for row in [&mut *self, &mut *other] {
             row.part_wide_letters_at(columns.start);
             row.part_wide_letters_at(columns.end);
+            row.touch_any(usize::from(columns.end));
         }
 
         let places = as_places(&columns);
@@ -386,7 +504,26 @@ impl Row {
 
     pub(crate) fn keep_more(&mut self, column: u16, more: More) {
         self.cells[usize::from(column)].has_more = true;
+        self.touch_any(usize::from(column) + 1);
         self.more.insert(column, more);
+    }
+
+    pub(crate) fn has_styles(&self) -> bool {
+        self.has_styles
+    }
+
+    pub(crate) fn has_other_letters(&self) -> bool {
+        self.has_other_letters
+    }
+
+    fn touch(&mut self, end: usize) {
+        self.written = self.written.max(end);
+    }
+
+    fn touch_any(&mut self, end: usize) {
+        self.touch(end);
+        self.has_styles = true;
+        self.has_other_letters = true;
     }
 
     fn forget_more_in(&mut self, columns: Range<u16>) {
@@ -439,7 +576,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::Row;
-    use crate::{Cell, Link, Pen, Span};
+    use crate::{Cell, Colour, Link, Pen, Span, history::History};
 
     const COLUMNS: u16 = 8;
 
@@ -536,5 +673,39 @@ mod tests {
         row.resize(4);
 
         assert_eq!(row.text_in(0..4), "abc ");
+    }
+
+    #[test]
+    fn every_cell_past_the_written_ones_is_blank() {
+        let red = Cell::blank_on(Colour::Indexed(1));
+        let steps: [fn(&mut Row, Cell); 9] = [
+            |row, _| row.write_plain(2, b"abc", &Pen::default()),
+            |row, _| row.write(5, '漢', true, &Pen::default()),
+            |row, red| row.insert(1, 2, COLUMNS, red),
+            |row, _| row.delete(0, 3, COLUMNS, Cell::default()),
+            |row, red| row.delete(0, 1, 5, red),
+            |row, _| row.fill(3..COLUMNS, Cell::default()),
+            |row, red| row.fill(6..7, red),
+            |row, _| row.join(7, '\u{301}', 8),
+            |row, _| row.clear(Cell::default()),
+        ];
+
+        for first in 0..steps.len() {
+            let mut row = Row::blank(usize::from(COLUMNS));
+
+            for step in steps.iter().cycle().skip(first).take(steps.len()) {
+                step(&mut row, red);
+
+                let last = row.cells.iter().rposition(|cell| !cell.is_blank());
+
+                assert_eq!(row.used(), last.map_or(0, |last| last + 1));
+
+                let mut history = History::keeping(1);
+
+                history.push(&mut row.clone());
+
+                assert_eq!(history.row(0).unwrap().unpacked(row.cells.len()), row);
+            }
+        }
     }
 }

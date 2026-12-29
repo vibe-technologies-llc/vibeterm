@@ -27,7 +27,7 @@ paths:
 - **PNG and JPEG by pure Rust decoders**, told the most it may allocate before it begins.
 - **A picture named by a file is read only if it is a regular file**, never a device or a pipe, and never
   over the size allowed. A temporary file is deleted after only where the protocol lets one be: in a
-  temporary folder and named for it. An answer never says more than that it failed.
+  temporary folder and named for it. Shared memory is deleted only when it was just written and holds the picture it was said to. An answer never says more than that it failed.
 - **A budget for each session**, in the `Store` and again on the GPU. The picture unseen for longest goes
   first.
 

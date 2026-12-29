@@ -1,7 +1,6 @@
 use std::{fmt, sync::Arc};
 
-use vibeterm_config::Design;
-use vibeterm_ui::{ChromeLook, Closed, Landing, PaneId, Rect, Tab, TabId, Tabs};
+use vibeterm_ui::{Closed, Landing, PaneId, Rect, Tab, TabId, Tabs};
 use vibeterm_wayland::{Carried, Dragged, Hung, States};
 
 use super::{App, Open};
@@ -104,13 +103,13 @@ impl App {
                 is_pulled: true,
                 ..grip
             });
-            self.move_under(grip.tab, x, y);
+            self.move_under(grip.tab, x);
         }
     }
 
-    fn move_under(&mut self, tab: TabId, x: f32, y: f32) {
+    fn move_under(&mut self, tab: TabId, x: f32) {
         if let Some(chrome) = &self.layout.chrome {
-            self.tabs.move_to(tab, chrome.place_for(tab, x, y));
+            self.tabs.move_to(tab, chrome.place_for(tab, x));
             self.is_stale = true;
         }
     }
@@ -122,23 +121,17 @@ impl App {
             .and_then(|guest| Some((guest.tab.id, self.guest_at?)));
 
         let held = match self.pointer.pulled() {
-            Some(grip) => Some((
-                grip.tab,
-                (
-                    self.pointer.x - grip.within.0,
-                    self.pointer.y - grip.within.1,
-                ),
-            )),
+            Some(grip) => Some((grip.tab, self.pointer.x - grip.within.0)),
 
-            None => guest.and_then(|(tab, (x, y))| {
+            None => guest.and_then(|(tab, (x, _))| {
                 let rect = self.rect_of(tab)?;
 
-                Some((tab, (x - rect.width / 2.0, y - rect.height / 2.0)))
+                Some((tab, x - rect.width / 2.0))
             }),
         };
 
-        if let Some((chrome, (tab, at))) = self.layout.chrome.as_mut().zip(held) {
-            chrome.hold(tab, at);
+        if let Some((chrome, (tab, left))) = self.layout.chrome.as_mut().zip(held) {
+            chrome.hold(tab, left);
         }
     }
 
@@ -229,10 +222,7 @@ impl App {
             &self.measure,
             self.cell,
             &self.dress.arranged(false),
-            ChromeLook {
-                is_reached: true,
-                ..extent.chrome_look()
-            },
+            extent.chrome_look(),
         );
         let rect = alone
             .chrome
@@ -399,7 +389,7 @@ impl App {
                 .layout
                 .chrome
                 .as_ref()
-                .map_or(0, |chrome| chrome.place_for(tab, x, y));
+                .map_or(0, |chrome| chrome.place_for(tab, x));
 
             if self.guest.is_none() {
                 self.house.tell(dragging.holder, News::IsHidden(true));
@@ -412,7 +402,7 @@ impl App {
             self.lay_out();
         }
 
-        self.move_under(tab, x, y);
+        self.move_under(tab, x);
         self.is_opened_by_a_drag(true);
     }
 
@@ -450,10 +440,6 @@ impl App {
     }
 
     fn is_opened_by_a_drag(&mut self, is_open: bool) {
-        if self.design() == Design::Hairline && self.pointer.is_at_the_chrome != is_open {
-            self.is_stale = true;
-        }
-
         self.pointer.is_at_the_chrome = is_open;
     }
 
@@ -552,10 +538,8 @@ impl App {
             }
         }
 
-        self.close_the_settings_in_the_way();
         self.focus_pane(pane);
         self.after_a_change_of_tab();
-        self.tell_the_tabs();
         self.is_stale = true;
     }
 }

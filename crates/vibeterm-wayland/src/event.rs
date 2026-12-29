@@ -78,6 +78,7 @@ pub enum Pointed {
         down: f64,
         is_smooth: bool,
     },
+    Lifted,
     Left,
 }
 

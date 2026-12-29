@@ -101,6 +101,15 @@ pub struct Cell {
 }
 
 impl Cell {
+    pub const BLANK: Self = Self {
+        letter: BLANK,
+        foreground: Colour::Default,
+        background: Colour::Default,
+        attributes: Attributes(0),
+        span: Span::One,
+        has_more: false,
+    };
+
     pub fn blank_on(background: Colour) -> Self {
         Self {
             background,
@@ -115,18 +124,11 @@ impl Cell {
 
 impl Default for Cell {
     fn default() -> Self {
-        Self {
-            letter: BLANK,
-            foreground: Colour::Default,
-            background: Colour::Default,
-            attributes: Attributes::default(),
-            span: Span::One,
-            has_more: false,
-        }
+        Self::BLANK
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Hash, PartialEq, Eq)]
 pub struct Link {
     pub id: Option<String>,
     pub address: String,
@@ -149,6 +151,10 @@ pub struct Pen {
 }
 
 impl Pen {
+    pub fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
+
     pub fn writes_more(&self) -> bool {
         self.link.is_some() || self.underline != Colour::Default
     }

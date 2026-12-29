@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use vibeterm_config::CursorMotion;
+use vibeterm_config::{CursorMotion, CursorSpeed};
 use vibeterm_render::CursorPath;
 
 const LONGEST_STEP: f32 = 0.05;
@@ -11,6 +11,7 @@ const A_SMALL_STEP: f32 = 2.0;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Motions {
     pub cursor: CursorMotion,
+    pub speed: CursorSpeed,
     pub scrolls: bool,
     pub is_still: bool,
 }
@@ -36,6 +37,7 @@ impl CursorGlide {
         to: (f32, f32),
         a_cell: f32,
         motion: CursorMotion,
+        speed: CursorSpeed,
         now: Instant,
     ) -> Option<CursorPath> {
         let (head_in, tail_in) = match motion {
@@ -70,7 +72,7 @@ impl CursorGlide {
             now.saturating_duration_since(last)
                 .as_secs_f32()
                 .min(LONGEST_STEP)
-        });
+        }) * speed.factor();
 
         going.head = nearer(going.head, to, step, head_in);
         going.tail = nearer(going.tail, to, step, tail_in);
@@ -109,7 +111,7 @@ fn nearer(from: (f32, f32), to: (f32, f32), step: f32, settles_in: f32) -> (f32,
 mod tests {
     use std::time::{Duration, Instant};
 
-    use vibeterm_config::CursorMotion;
+    use vibeterm_config::{CursorMotion, CursorSpeed};
 
     use super::CursorGlide;
 
@@ -120,7 +122,13 @@ mod tests {
         let mut glide = CursorGlide::default();
 
         assert_eq!(
-            glide.go_to((50.0, 20.0), 10.0, CursorMotion::Glide, Instant::now()),
+            glide.go_to(
+                (50.0, 20.0),
+                10.0,
+                CursorMotion::Glide,
+                CursorSpeed::Normal,
+                Instant::now()
+            ),
             None
         );
     }
@@ -130,7 +138,13 @@ mod tests {
         let mut glide = CursorGlide::default();
         let start = Instant::now();
 
-        glide.go_to((0.0, 0.0), 10.0, CursorMotion::Glide, start);
+        glide.go_to(
+            (0.0, 0.0),
+            10.0,
+            CursorMotion::Glide,
+            CursorSpeed::Normal,
+            start,
+        );
 
         let mut last = f32::MAX;
         let mut frames = 0;
@@ -139,6 +153,7 @@ mod tests {
             (200.0, 0.0),
             10.0,
             CursorMotion::Glide,
+            CursorSpeed::Normal,
             start + frames * FRAME,
         ) {
             let left = path.head.0.abs();
@@ -157,10 +172,22 @@ mod tests {
         let mut glide = CursorGlide::default();
         let start = Instant::now();
 
-        glide.go_to((0.0, 0.0), 10.0, CursorMotion::Trail, start);
+        glide.go_to(
+            (0.0, 0.0),
+            10.0,
+            CursorMotion::Trail,
+            CursorSpeed::Normal,
+            start,
+        );
 
         let path = glide
-            .go_to((200.0, 40.0), 10.0, CursorMotion::Trail, start + FRAME)
+            .go_to(
+                (200.0, 40.0),
+                10.0,
+                CursorMotion::Trail,
+                CursorSpeed::Normal,
+                start + FRAME,
+            )
             .unwrap();
 
         assert_eq!(path.head, (0.0, 0.0));
@@ -172,18 +199,36 @@ mod tests {
         let mut glide = CursorGlide::default();
         let start = Instant::now();
 
-        glide.go_to((0.0, 0.0), 10.0, CursorMotion::Glide, start);
+        glide.go_to(
+            (0.0, 0.0),
+            10.0,
+            CursorMotion::Glide,
+            CursorSpeed::Normal,
+            start,
+        );
 
         for (frame, x) in [(1, 10.0), (2, 30.0), (3, 20.0)] {
             assert_eq!(
-                glide.go_to((x, 0.0), 10.0, CursorMotion::Glide, start + frame * FRAME),
+                glide.go_to(
+                    (x, 0.0),
+                    10.0,
+                    CursorMotion::Glide,
+                    CursorSpeed::Normal,
+                    start + frame * FRAME
+                ),
                 None
             );
         }
 
         assert!(
             glide
-                .go_to((0.0, 20.0), 10.0, CursorMotion::Glide, start + 4 * FRAME)
+                .go_to(
+                    (0.0, 20.0),
+                    10.0,
+                    CursorMotion::Glide,
+                    CursorSpeed::Normal,
+                    start + 4 * FRAME
+                )
                 .is_some()
         );
     }
@@ -193,11 +238,60 @@ mod tests {
         let mut glide = CursorGlide::default();
         let now = Instant::now();
 
-        glide.go_to((0.0, 0.0), 10.0, CursorMotion::None, now);
+        glide.go_to(
+            (0.0, 0.0),
+            10.0,
+            CursorMotion::None,
+            CursorSpeed::Normal,
+            now,
+        );
 
         assert_eq!(
-            glide.go_to((90.0, 0.0), 10.0, CursorMotion::None, now),
+            glide.go_to(
+                (90.0, 0.0),
+                10.0,
+                CursorMotion::None,
+                CursorSpeed::Normal,
+                now
+            ),
             None
+        );
+    }
+
+    #[test]
+    fn a_faster_cursor_is_there_sooner() {
+        let frames_at = |speed: CursorSpeed| {
+            let mut glide = CursorGlide::default();
+            let start = Instant::now();
+
+            glide.go_to((0.0, 0.0), 10.0, CursorMotion::Trail, speed, start);
+
+            (0..)
+                .take_while(|frame| {
+                    glide
+                        .go_to(
+                            (900.0, 0.0),
+                            10.0,
+                            CursorMotion::Trail,
+                            speed,
+                            start + *frame * FRAME,
+                        )
+                        .is_some()
+                })
+                .count()
+        };
+
+        let frames = [
+            CursorSpeed::Slow,
+            CursorSpeed::Normal,
+            CursorSpeed::Fast,
+            CursorSpeed::Fastest,
+        ]
+        .map(frames_at);
+
+        assert!(
+            frames.is_sorted_by(|slower, faster| slower > faster),
+            "{frames:?}"
         );
     }
 }

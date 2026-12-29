@@ -1,11 +1,16 @@
+mod by_letters;
 mod carrying;
 mod closing;
+mod flick;
 mod keyboard;
+mod marking;
 mod measuring;
 mod palette;
 mod panes;
 mod pointer;
+mod reaching;
 mod settings;
+mod speaking;
 mod tabs;
 mod watched;
 
@@ -26,15 +31,16 @@ use closing::Shut;
 use measuring::Measuring;
 use palette::Choice;
 use pointer::Pointer;
-use vibeterm_config::{Action, Chord, Config, Design};
+use vibeterm_config::{Action, Chord, Config, PasteWarning};
 use vibeterm_core::{CellSize, GridSize, Key, Modifiers};
-use vibeterm_font::{Fonts, Hinting, Lettering, Prose, Typeface};
+use vibeterm_font::{Fonts, Hinting, Lettering, Prose, Styles, Typeface, Weights, pixels_of};
 use vibeterm_pty::Program;
 use vibeterm_render::{Hand, Marks, interface_measure, metrics_at};
 use vibeterm_theme::Theme;
 use vibeterm_ui::{
-    ChromeLook, Cover, Landing, Mark, Measure, Message, Palette, PaneId, Panel, Question, Room,
-    Scrollbar, Search, Sketch, TabId, Tabs, Track, Wear, Working, draw_what_is_pulled,
+    CARD_RADIUS, ChromeLook, Landing, Mark, Measure, Message, Palette, PaneId, Panel, Question,
+    Rect, Room, Scrollbar, Search, Secret, Seen, Sketch, TabId, Tabs, Tiled, Tiles, Track, Wear,
+    Working, draw_what_is_pulled,
 };
 use vibeterm_vk::Wanted;
 use vibeterm_vt::{Colours, Event as Said};
@@ -45,20 +51,24 @@ use vibeterm_wayland::{
 use watched::Watched;
 
 use crate::{
-    APP_ID,
+    aloud::Voice,
+    app_id,
+    beginning::Making,
     desktop::Notice,
-    doctor::PIXELS_A_POINT,
-    drawing::{Artist, draw, instance_in_the_making},
+    drawing::{Artist, draw},
     error::Result,
     house::{Address, Dragging, Environment, House, Opening, WindowId},
     layout::{Arranged, Extent, Layout, Place},
     loaded::{Loaded, in_a_line},
     motion::Motions,
-    news::{Herald, News, Pressed},
+    news::{Asked, Herald, News, Pressed},
+    remote::Connection,
+    seeking::{Seeker, Sought, Thing, Wanted as Sees},
     shell::Shell,
-    stage::{Frame, OnScreen, Stage, Writing},
+    stage::{Fade, Frame, OnScreen, Stage, Writing},
 };
 
+const A_FRAME_OF_A_FADE: Duration = Duration::from_millis(16);
 const NAME: &str = "vibeterm";
 const SETTLES_IN: Duration = Duration::from_millis(60);
 const LONGEST_FAREWELL: Duration = Duration::from_secs(1);
@@ -77,6 +87,17 @@ struct Open {
     pointer: Option<PointerShape>,
     watched: Watched,
     waited_for_by: Option<UnixStream>,
+    connection: Option<Connection>,
+    connected_from: Option<PathBuf>,
+    is_lost: bool,
+    secret: Option<Secret>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Asking {
+    Close(Closing),
+    Paste { pane: PaneId, text: String },
+    Connect(Connection),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +105,12 @@ enum Closing {
     Tab(TabId),
     Pane(PaneId),
     Window,
+}
+
+struct Fading {
+    wear: Wear,
+    colours: Arc<Colours>,
+    began: Instant,
 }
 
 struct Dress {
@@ -99,6 +126,11 @@ struct Dress {
     zoom: f32,
     tried: Option<String>,
     hinting: Hinting,
+}
+
+struct Worn {
+    dress: Dress,
+    faults: Vec<String>,
 }
 
 struct App {
@@ -137,15 +169,20 @@ struct App {
     guest_at: Option<(f32, f32)>,
     landing: Option<Landing>,
     landed: Option<Landing>,
+    fading: Option<Fading>,
 
     pointer: Pointer,
     held: Modifiers,
     swallowed: Vec<Key>,
     composing: String,
-    question: Option<Question<Closing>>,
+    typed_at: Option<Rect>,
+    question: Option<Question<Asking>>,
     search: Option<Search>,
     palette: Option<Palette<Choice>>,
     panel: Option<Box<Panel>>,
+    labels: Option<by_letters::Labelling>,
+    seeker: Seeker,
+    hosts: Vec<String>,
     message: Option<Message>,
     size_told: Option<Message>,
     size_known: Option<Measured>,
@@ -158,38 +195,59 @@ struct App {
     resized_at: Option<Instant>,
     settles_at: Option<Instant>,
     looks_after_at: Option<Instant>,
-    ticks_at: Option<Instant>,
     measuring: Option<Measuring>,
+    voice: Option<Voice>,
+    speaks_at: Option<Instant>,
+    spoke_at: Option<Instant>,
     failure: Option<crate::error::Error>,
     is_over: bool,
 }
 
 pub fn run(house: &Arc<House>, id: WindowId, mut opening: Opening) -> Result<()> {
-    let instance = opening
-        .instance
-        .take()
-        .unwrap_or_else(instance_in_the_making);
+    let making = opening.making.take().unwrap_or_else(Making::begun);
     let is_measuring = opening.is_measuring;
     let is_carried = opening.hung.is_some();
     let loaded = Loaded::from(&house.places);
     let window = Window::open(
         &house.wire,
         vibeterm_wayland::Opening {
-            app_id: APP_ID,
+            app_id: app_id(),
             title: NAME,
             token: opening.token.take(),
             hung: opening.hung.take(),
         },
     )?;
-    let (herald, news) = Herald::to(window.waker());
 
-    let mut app = App::new(Arc::clone(house), id, opening, loaded, window, herald, news)?;
+    if is_measuring && !window.can_tell_the_time() {
+        return Err(crate::error::Error::CannotTellTheTime);
+    }
+
+    let (herald, news) = Herald::to(window.waker());
+    let wanted = Wanted {
+        named: loaded
+            .config
+            .as_ref()
+            .and_then(|config| config.window.gpu.clone()),
+        compositors: window.main_device(),
+    };
+
+    making.go_on_with(window.canvas(), wanted.clone());
+
+    let mut faults = loaded.faults.clone();
+
+    let dress = match Dress::of(loaded, &house.fonts, &mut faults) {
+        Ok(dress) => dress,
+
+        Err(error) => {
+            drop(making);
+            return Err(error);
+        }
+    };
+    let worn = Worn { dress, faults };
+
+    let mut app = App::new(Arc::clone(house), id, opening, worn, window, herald, news);
 
     if is_measuring {
-        if !app.window.can_tell_the_time() {
-            return Err(crate::error::Error::CannotTellTheTime);
-        }
-
         app.program = Some(Measuring::what_echoes());
         app.measuring = Some(Measuring::new());
     }
@@ -211,16 +269,13 @@ pub fn run(house: &Arc<House>, id: WindowId, mut opening: Opening) -> Result<()>
     let artist = Artist {
         canvas: app.window.canvas(),
         fonts: Arc::clone(&house.fonts),
-        wanted: Wanted {
-            named: app.dress.config.window.gpu.clone(),
-            compositors: app.window.main_device(),
-        },
+        wanted,
         stage: Arc::clone(&app.stage),
         herald: app.herald.clone(),
         wants_the_time: is_measuring,
     };
 
-    let is_drawn = draw(artist, instance);
+    let is_drawn = draw(artist, making);
     let ended = app.go_on();
 
     app.send_the_guest_away();
@@ -293,7 +348,6 @@ impl Dress {
 
     fn arranged(&self, has_the_panel: bool) -> Arranged {
         Arranged {
-            design: self.config.window.design,
             padding: self.config.window.padding,
             has_marks: self.config.terminal.command_marks,
             has_the_panel,
@@ -303,6 +357,7 @@ impl Dress {
     fn motions(&self) -> Motions {
         Motions {
             cursor: self.config.cursor.motion,
+            speed: self.config.cursor.speed,
             scrolls: self.config.terminal.smooth_scrolling,
             is_still: self.is_still,
         }
@@ -318,18 +373,28 @@ impl Dress {
     }
 }
 
+impl Fading {
+    fn share(&self, now: Instant) -> f32 {
+        const LASTS: Duration = Duration::from_millis(260);
+
+        let gone = now.saturating_duration_since(self.began).as_secs_f32() / LASTS.as_secs_f32();
+        let gone = gone.min(1.0);
+
+        gone * gone * (3.0 - 2.0 * gone)
+    }
+}
+
 impl App {
     fn new(
         house: Arc<House>,
         id: WindowId,
         opening: Opening,
-        loaded: Loaded,
+        worn: Worn,
         window: Window,
         herald: Herald,
         news: Receiver<News>,
-    ) -> Result<Self> {
-        let mut faults = loaded.faults.clone();
-
+    ) -> Self {
+        let Worn { mut dress, faults } = worn;
         let Opening {
             program,
             folder,
@@ -339,7 +404,6 @@ impl App {
             waited_for_by,
             ..
         } = opening;
-        let mut dress = Dress::of(loaded, &house.fonts, &mut faults)?;
 
         if let Some(moved) = &moved {
             dress.zoom = moved.zoom;
@@ -372,9 +436,12 @@ impl App {
             None => Tabs::with_one(NAME.to_owned()),
         };
 
+        let seeker = Seeker::telling(herald.clone());
+
+        seeker.ask(Sees::Hosts);
         window.set_least_size(LEAST_WIDTH, LEAST_HEIGHT);
 
-        Ok(Self {
+        Self {
             layout: Layout::of(
                 &extent,
                 &tabs,
@@ -393,8 +460,10 @@ impl App {
             size_known: None,
             on_the_taskbar: None,
             looks_after_at: None,
-            ticks_at: None,
             panel: None,
+            labels: None,
+            seeker,
+            hosts: Vec::new(),
             message: (!faults.is_empty()).then(|| Message::new(&faults.join("\n"), Instant::now())),
             program,
             first_folder: folder,
@@ -406,6 +475,7 @@ impl App {
             guest_at: None,
             landing: None,
             landed: None,
+            fading: None,
             shut: Vec::new(),
             told_the_focus: None,
             house,
@@ -428,6 +498,7 @@ impl App {
             held: Modifiers::NONE,
             swallowed: Vec::new(),
             composing: String::new(),
+            typed_at: None,
             question: None,
             search: None,
             palette: None,
@@ -438,9 +509,12 @@ impl App {
             resized_at: None,
             settles_at: None,
             measuring: None,
+            voice: None,
+            speaks_at: None,
+            spoke_at: None,
             failure: None,
             is_over: false,
-        })
+        }
     }
 
     fn go_on(&mut self) -> Result<()> {
@@ -497,10 +571,13 @@ impl App {
             self.message.as_ref().map(|message| message.until),
             self.size_told.as_ref().map(|told| told.until),
             self.looks_after_at,
-            self.ticks_at,
+            self.fading
+                .as_ref()
+                .map(|_| Instant::now() + A_FRAME_OF_A_FADE),
             self.pointer.scrolls_at,
             self.first_to_go(),
             self.measuring.as_ref().map(Measuring::next_at),
+            self.speaks_at,
         ]
         .into_iter()
         .flatten()
@@ -508,6 +585,10 @@ impl App {
     }
 
     fn pass_the_time(&mut self, now: Instant) {
+        if self.fading.is_some() {
+            self.is_stale = true;
+        }
+
         if self.settles_at.is_some_and(|settles| settles <= now) {
             self.settles_at = None;
             self.fit_the_shells();
@@ -522,9 +603,9 @@ impl App {
 
         self.let_go_of_what_is_shut(now);
         self.look_after_the_programs(now);
-        self.tick(now);
         self.scroll_while_selecting(now);
         self.type_to_measure(now);
+        self.speak(now);
     }
 
     fn take(&mut self, event: Event) {
@@ -535,7 +616,8 @@ impl App {
 
             Event::Seen => {
                 self.stage.seen();
-                self.house.learn_the_fonts(&self.dress.typeface);
+                self.house.learn_the_fonts();
+                self.find_a_voice();
             }
 
             Event::Presented { nanoseconds } => self.take_presented(nanoseconds),
@@ -581,6 +663,10 @@ impl App {
         self.is_focused = is_focused;
         self.is_stale = true;
 
+        if let Some(voice) = &mut self.voice {
+            voice.focus(is_focused);
+        }
+
         if is_focused {
             let focused = self.tabs.focused().id;
 
@@ -592,8 +678,11 @@ impl App {
 
     fn take_arrived(&mut self, arrived: Arrived) {
         match arrived.from {
-            Source::Pasted(_) | Source::Dropped => self.paste(&arrived.text),
+            Source::Pasted(_) => {}
+            Source::Dropped { x, y } => self.focus_what_is_under(f64::from(x), f64::from(y)),
         }
+
+        self.paste(&arrived.text);
     }
 
     fn hear(&mut self, news: News) {
@@ -618,6 +707,10 @@ impl App {
                 self.is_stale = true;
             }
 
+            News::IsHeard(is_heard) => self.hear_who_listens(is_heard),
+            News::HasChanged => self.speak_before_long(),
+            News::AskedFor(id) => self.do_what_was_asked_aloud(id),
+
             News::HasGone(tab) => {
                 if self.is_a_guest(tab) {
                     self.landed = None;
@@ -626,7 +719,9 @@ impl App {
             }
 
             News::Said { pane, event } => self.hear_a_program(pane, event),
-            News::Ended(pane) => self.end_the_pane(pane),
+            News::Ended { pane, code } => self.take_an_end(pane, code),
+            News::Asks { pane, asked } => self.take_a_secrets_prompt(pane, asked),
+            News::Sought(sought) => self.take_what_is_sought(*sought),
             News::Saved(loaded) => self.take_settings(*loaded),
             News::Pressed(pressed) => self.go_to_a_notice(pressed),
 
@@ -664,8 +759,6 @@ impl App {
         match event {
             Said::Titled(title) => {
                 self.name(pane, title);
-
-                self.tell_the_tab(pane);
             }
 
             Said::Rang => self.call_for_a_look(pane),
@@ -742,15 +835,13 @@ impl App {
             self.is_stale = true;
         }
 
-        self.tell_the_tab(pane);
-
         if !self.is_focused {
             self.window.ask_for_attention();
         }
     }
 
     fn go_to_a_notice(&mut self, pressed: Pressed) {
-        self.give_the_terminal_the_keys();
+        self.close_the_settings();
         self.focus_pane(pressed.pane);
 
         if let Some(token) = pressed.token {
@@ -850,10 +941,24 @@ impl App {
         self.point();
 
         let extent = self.extent;
-        let radius = extent.radius(self.design());
+        let radius = extent.radius();
 
         let is_opaque = !extent.is_see_through
             || radius == 0.0 && self.dress.config.window.opacity.of_one() >= 1.0;
+
+        let now = Instant::now();
+
+        self.fading.take_if(|fading| fading.share(now) >= 1.0);
+
+        let fade = self.fading.as_ref().map(|fading| Fade {
+            from: Arc::clone(&fading.colours),
+            share: fading.share(now),
+        });
+
+        let (shapes, typed_at) = self.shapes(now);
+
+        self.typed_at = typed_at;
+        self.place_composing();
 
         let frame = Frame {
             size: extent.whole(),
@@ -867,12 +972,11 @@ impl App {
                 is_opaque: is_opaque && extent.margins().is_empty(),
             },
             window: extent.window(),
-            design: self.design(),
             is_hidden: self.is_hidden,
             radius,
             shadow: extent.shadow(),
             opacity: self.dress.config.window.opacity.of_one(),
-            wear: self.dress.wear,
+            wear: self.worn(now),
             measure: self.measure.clone(),
             selection: self.dress.theme.selection,
             writing: Writing {
@@ -880,12 +984,14 @@ impl App {
                 hand: self.dress.hand(extent.factor()),
             },
             screens: self.on_screen(),
+            tiles: self.tiles(),
+            fade,
             is_focused: self.is_focused
                 && self.question.is_none()
                 && self.palette.is_none()
-                && !self.has_the_panel_the_keys(),
+                && !self.panel.is_some(),
             motions: self.dress.motions(),
-            shapes: self.shapes(),
+            shapes,
         };
 
         self.stage.show(frame, self.is_urgent);
@@ -893,33 +999,10 @@ impl App {
         self.is_urgent = false;
     }
 
-    fn design(&self) -> Design {
-        self.dress.config.window.design
-    }
-
     fn chrome_look(&self) -> ChromeLook {
-        let cover = if let Some(question) = &self.question {
-            Some(Cover::Question(match question.means {
-                Closing::Tab(tab) => Some(tab),
-                Closing::Pane(_) | Closing::Window => None,
-            }))
-        } else if self.palette.is_some() {
-            Some(Cover::Palette)
-        } else if self.panel.is_some() {
-            Some(Cover::Settings)
-        } else if self.search.is_some() {
-            Some(Cover::Search)
-        } else {
-            self.message
-                .as_ref()
-                .or(self.size_told.as_ref())
-                .map(|_| Cover::Message)
-        };
-
         ChromeLook {
-            is_reached: self.pointer.is_at_the_chrome,
-            is_named: self.held.has(Modifiers::ALT) && self.design() == Design::Island,
-            cover,
+            has_the_settings: self.panel.is_some(),
+            has_cards: self.has_cards(),
             ..self.extent.chrome_look()
         }
     }
@@ -927,24 +1010,23 @@ impl App {
     fn scrollbar(&self, place: &Place) -> Scrollbar {
         let padding = self.measure.of(f32::from(self.dress.config.window.padding));
 
-        let mut scrollbar = Scrollbar::of(
-            place.pane,
-            self.design(),
-            place.body,
-            padding,
-            &self.measure,
-        );
+        let corner = if self.layout.has_cards() {
+            self.measure.of(CARD_RADIUS / 2.0)
+        } else {
+            0.0
+        };
+        let within = Rect {
+            height: (place.body.height - corner).max(1.0),
+            ..place.body
+        };
+        let mut scrollbar = Scrollbar::of(place.pane, within, padding, &self.measure);
 
         scrollbar.is_pointed = self.pointer.is_at_the_scrollbar && self.aimed() == place.pane;
         scrollbar
     }
 
-    fn is_covered(&self) -> bool {
-        self.panel.is_some() && Panel::covers_the_terminal(self.design())
-    }
-
     fn on_screen(&self) -> Vec<OnScreen> {
-        if self.is_covered() {
+        if self.panel.is_some() {
             return Vec::new();
         }
 
@@ -957,7 +1039,6 @@ impl App {
 
     fn pane_on_screen(&self, place: &Place) -> Option<OnScreen> {
         let window = self.extent.window();
-        let design = self.design();
         let terminal = &self.dress.config.terminal;
         let has_the_keys = place.pane == self.focused_pane();
 
@@ -971,13 +1052,12 @@ impl App {
                 .pane(place.pane)
                 .filter(|_| terminal.progress_bar)
                 .map_or(Working::Not, |pane| pane.working),
-            track: Track::of(design, place.body, &self.measure),
+            track: Track::of(place.body, &self.measure),
             scrollbar: self.scrollbar(place),
             marks: terminal.command_marks.then_some(Marks {
-                design,
                 margin: self.layout.margin,
             }),
-            composing: if has_the_keys {
+            composing: if has_the_keys && !self.is_typing_in_the_interface() {
                 self.composing.clone()
             } else {
                 String::new()
@@ -985,40 +1065,100 @@ impl App {
             pointed: self
                 .pointer
                 .link
-                .clone()
-                .filter(|_| self.aimed() == place.pane),
+                .as_ref()
+                .filter(|_| self.aimed() == place.pane)
+                .map(|thing| thing.link.clone())
+                .or_else(|| self.links_labelled(place.pane)),
+            cells: place.cells,
+            labels: self.labels_on(place.pane),
+            secret: self
+                .open
+                .get(&place.pane)
+                .and_then(|open| open.secret.clone())
+                .filter(|_| terminal.password_prompt),
         })
     }
 
-    fn shapes(&self) -> Vec<vibeterm_ui::Shape> {
-        let mut sketch = Sketch::new(&self.dress.wear, &self.measure);
-        let chrome = self.layout.chrome.as_ref();
-        let room = self.room_beside_the_panel();
+    fn worn(&self, now: Instant) -> Wear {
+        let mut wear = self.dress.wear;
 
-        if !self.is_covered() {
+        if self.dress.config.window.opacity.of_one() < 1.0 {
+            wear.floor = wear.ground;
+        }
+
+        self.fading.as_ref().map_or(wear, |fading| {
+            fading.wear.on_the_way_to(&wear, fading.share(now))
+        })
+    }
+
+    fn tiles(&self) -> Tiles {
+        let tab = self.tabs.focused();
+
+        if self.panel.is_some() {
+            return Tiles {
+                seen: Seen::Settings,
+                panes: Vec::new(),
+                filler: None,
+                pulled: None,
+                has_cards: false,
+                is_held: false,
+            };
+        }
+
+        let panes = &self.layout.parted.panes;
+        let landed = self.as_if_landed();
+        let place_of = |pane: PaneId, laid: Rect| {
+            landed
+                .iter()
+                .flat_map(|landed| &landed.parted.panes)
+                .find(|(landed, _)| *landed == pane)
+                .map_or(laid, |(_, rect)| *rect)
+        };
+
+        Tiles {
+            seen: Seen::Tab(tab.id, self.tabs.focused_place()),
+            panes: panes
+                .iter()
+                .map(|(pane, laid)| Tiled {
+                    pane: *pane,
+                    laid: *laid,
+                    to: place_of(*pane, *laid),
+                    is_lit: self.is_focused && *pane == self.focused_pane(),
+                })
+                .collect(),
+            filler: tab.is_filled_by_one.then(|| tab.focused()),
+            pulled: self.pointer.pulled_pane().map(|pull| pull.pane),
+            has_cards: self.has_cards(),
+            is_held: self.pointer.is_pulling_a_divider(),
+        }
+    }
+
+    fn shapes(&self, now: Instant) -> (Vec<vibeterm_ui::Shape>, Option<Rect>) {
+        let wear = self.worn(now);
+        let mut sketch = Sketch {
+            composing: &self.composing,
+            ..Sketch::new(&wear, &self.measure)
+        };
+        let chrome = self.layout.chrome.as_ref();
+        let room = self.layout.room;
+
+        if self.panel.is_none() {
+            let landed = self.as_if_landed();
+            let moves_there_itself = landed.is_some() && self.pointer.pulled_pane().is_some();
+            let lands_on = landed.map(|landed| landed.at).or_else(|| self.lands_on());
+
             self.panes_drawn().draw(&mut sketch);
 
-            if let Some(landing) = self.landing {
-                landing.draw(self.design(), &self.layout.parted.panes, &mut sketch);
+            if let Some(rect) = lands_on.filter(|_| !moves_there_itself) {
+                Landing::draw(rect, &mut sketch);
             }
         }
 
         if let Some(chrome) = chrome {
-            let chord = self
-                .dress
-                .config
-                .keys
-                .of(Action::WaitingTab)
-                .first()
-                .map(ToString::to_string)
-                .unwrap_or_default();
-
             chrome.draw(
                 &self.tabs,
-                self.layout.window,
                 self.pointer.over_the_chrome,
                 self.chrome_look(),
-                &chord,
                 &mut sketch,
             );
         }
@@ -1032,17 +1172,17 @@ impl App {
         }
 
         if let Some(message) = self.message.as_ref().or(self.size_told.as_ref()) {
-            let is_alone = self.panel.is_none()
-                && self.search.is_none()
-                && self.palette.is_none()
-                && self.question.is_none();
-            let mut room = room.opposite(chrome, self.tabs.the_one_that_waits());
-
-            if !is_alone {
-                room.design = Design::Beside;
-            }
-
             message.draw(&room, &mut sketch);
+        }
+
+        if self.message.is_none()
+            && let Some(address) = self.address_pointed_at()
+        {
+            Message::new(address, Instant::now()).draw(&room, &mut sketch);
+        }
+
+        if self.message.is_none() && self.is_marking() {
+            marking::draw_the_keys(&room, &mut sketch);
         }
 
         if let Some(palette) = &self.palette {
@@ -1057,25 +1197,19 @@ impl App {
             draw_what_is_pulled(
                 &self.title_of(pull.pane),
                 (self.pointer.x, self.pointer.y),
-                self.design(),
                 self.layout.window,
                 &mut sketch,
             );
         }
 
-        sketch.shapes
-    }
-
-    fn room_beside_the_panel(&self) -> Room {
-        let mut room = self.layout.room;
-
-        room.body = self.layout.body;
-        room
+        (sketch.shapes, sketch.typed_at)
     }
 
     fn room_to_ask_in(&self) -> Room {
-        let about = match self.question.as_ref().map(|question| question.means) {
-            Some(Closing::Tab(tab)) => Some(tab),
+        let about = match self.question.as_ref().map(|question| &question.means) {
+            Some(Asking::Close(Closing::Tab(tab))) => Some(*tab),
+            Some(Asking::Paste { pane, .. }) => self.tabs.tab_of(*pane),
+            Some(Asking::Connect(_)) => Some(self.tabs.focused().id),
             _ => None,
         };
 
@@ -1134,7 +1268,7 @@ pub fn lettering(
         |spacing: vibeterm_config::Spacing| (f32::from(spacing.pixels()) * scale).round() as i32;
 
     Lettering {
-        pixels: font.size.points() * PIXELS_A_POINT * zoom * scale,
+        pixels: pixels_of(font.size.points() * zoom, scale),
         hinting: match font.hinting {
             vibeterm_config::Hinting::Desktop => of_the_desktop,
             vibeterm_config::Hinting::None => Hinting::None,
@@ -1161,14 +1295,42 @@ fn bound(config: &Config) -> Vec<(Chord, Action)> {
 }
 
 fn typeface_of(config: &Config, fonts: &Fonts, faults: &mut Vec<String>) -> Result<Typeface> {
-    if let Some(family) = &config.font.family {
-        match fonts.family(family) {
-            Ok(typeface) => return Ok(typeface),
-            Err(error) => faults.push(in_a_line(&error)),
-        }
-    }
+    let font = &config.font;
+    let styles = Styles {
+        bold: font.bold.clone(),
+        italic: font.italic.clone(),
+        bold_italic: font.bold_italic.clone(),
+        weights: Weights {
+            plain: font.weight.weight(),
+            bold: font.bold_weight.weight(),
+        },
+    };
 
-    Ok(fonts.monospace()?)
+    let missing = styles
+        .families()
+        .chain(font.fallback.as_slice().iter().map(String::as_str))
+        .filter(|family| !fonts.has(family));
+
+    faults.extend(missing.map(|family| {
+        in_a_line(&vibeterm_font::Error::FamilyMissing {
+            family: family.to_owned(),
+        })
+    }));
+
+    let chosen = font.family.as_ref().and_then(|family| {
+        fonts
+            .family_in(family, &styles)
+            .map_err(|error| faults.push(in_a_line(&error)))
+            .ok()
+    });
+    let typeface = match chosen {
+        Some(typeface) => typeface,
+        None => fonts.monospace_in(&styles)?,
+    };
+
+    Ok(typeface
+        .falling_back_on(font.fallback.as_slice())
+        .with_features(font.features.as_slice()))
 }
 
 pub fn interface_of(

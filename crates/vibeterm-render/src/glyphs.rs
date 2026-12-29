@@ -224,10 +224,11 @@ impl Glyphs {
     }
 
     fn set_elsewhere(&mut self, cluster: &str, manner: Manner, room: Room) -> Set {
+        let fallback = Arc::clone(self.typesetter.typeface().fallback());
         let mut set_by_another = |cluster: &str| {
             let face = self
                 .fonts
-                .covering(cluster, manner, room == Room::TwoCells)?;
+                .covering(cluster, manner, room == Room::TwoCells, &fallback)?;
             let symbol =
                 symbol_in(cluster).filter(|_| room != Room::TwoCells && !face.is_coloured());
 

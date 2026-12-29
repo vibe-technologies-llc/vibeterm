@@ -1,6 +1,6 @@
 use vibeterm_core::Rgb;
 use vibeterm_render::CursorPath;
-use vibeterm_ui::{Design, Gaps, Rect, Shape, Tint};
+use vibeterm_ui::{Gaps, Rect, Shape, Tint};
 use vibeterm_vt::{By, Point};
 
 use crate::Stand;
@@ -159,7 +159,7 @@ fn a_cursor_on_its_way_is_smeared_between_where_it_was_and_where_it_is() {
 }
 
 #[test]
-fn in_every_design_a_failed_command_is_marked_beside_its_prompt_and_nowhere_in_its_text() {
+fn a_failed_command_is_marked_beside_its_prompt_and_nowhere_in_its_text() {
     let Some(mut stand) = Stand::found() else {
         return;
     };
@@ -174,23 +174,19 @@ fn in_every_design_a_failed_command_is_marked_beside_its_prompt_and_nowhere_in_i
     let height = stand.cell.height.get() as usize;
     let inset = crate::INSET as usize;
 
-    for design in Design::ALL {
-        stand.design = design;
+    let marked = stand.draw(&[]);
+    let differs = |x: usize, y: usize| marked[y * width + x] != bare[y * width + x];
+    let in_the_margin = (inset..inset + height)
+        .flat_map(|y| (0..inset).map(move |x| (x, y)))
+        .filter(|(x, y)| differs(*x, *y))
+        .count();
+    let in_the_text = (inset..inset + height)
+        .flat_map(|y| (inset..width / 2).map(move |x| (x, y)))
+        .filter(|(x, y)| differs(*x, *y))
+        .count();
 
-        let marked = stand.draw(&[]);
-        let differs = |x: usize, y: usize| marked[y * width + x] != bare[y * width + x];
-        let in_the_margin = (inset..inset + height)
-            .flat_map(|y| (0..inset).map(move |x| (x, y)))
-            .filter(|(x, y)| differs(*x, *y))
-            .count();
-        let in_the_text = (inset..inset + height)
-            .flat_map(|y| (inset..width / 2).map(move |x| (x, y)))
-            .filter(|(x, y)| differs(*x, *y))
-            .count();
-
-        assert!(in_the_margin > 8, "{design:?}: {in_the_margin}");
-        assert_eq!(in_the_text, 0, "{design:?}");
-    }
+    assert!(in_the_margin > 8, "{in_the_margin}");
+    assert_eq!(in_the_text, 0);
 }
 
 #[test]
@@ -220,4 +216,77 @@ fn a_light_is_brightest_in_its_middle_and_keeps_its_gaps() {
     assert_eq!(segments[row + 3][0], 255);
     assert!(segments[row + 8][0] < 60);
     assert_eq!(segments[row + 9][0], 255);
+}
+
+#[test]
+fn a_screen_on_its_way_is_shown_moved_and_only_where_there_is_room_for_it() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+
+    stand.write(b"\x1b[?25l\x1b[41m    \x1b[0m\x1b[1;4H\x1b[2;1H\x1b[41m    ");
+
+    let still = stand.draw(&[]);
+    let ground = stand.terminal.colours().background;
+    let red = stand.middle_of(&still, 0, 1);
+    let cell = stand.cell;
+
+    assert_ne!(red, ground);
+
+    stand.moved = (3.0 * cell.width.get() as f32, 0.0);
+    stand.shown = Some(Rect::new(
+        0.0,
+        0.0,
+        stand.size.0 as f32,
+        crate::INSET + cell.height.get() as f32,
+    ));
+
+    let moving = stand.draw(&[]);
+
+    assert_eq!(stand.middle_of(&moving, 0, 1), ground);
+    assert_eq!(stand.middle_of(&moving, 0, 5), red);
+    assert_eq!(stand.middle_of(&moving, 1, 5), ground);
+
+    stand.moved = (0.0, 0.0);
+    stand.shown = None;
+    stand.veil = 0.5;
+
+    let veiled = stand.draw(&[]);
+
+    assert_ne!(stand.middle_of(&veiled, 0, 1), red);
+    assert_ne!(stand.middle_of(&veiled, 0, 1), ground);
+}
+
+#[test]
+fn a_card_has_round_corners_on_the_floor_and_an_edge_lit_where_the_keys_go() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+    let wear = stand.wear;
+    let width = stand.size.0;
+
+    let card = Rect::new(4.0, 4.0, width as f32 - 8.0, stand.size.1 as f32 - 8.0);
+    let at = |pixels: &[[u8; 4]], x: u32, y: u32| {
+        let [red, green, blue, _] = pixels[(y * width + x) as usize];
+
+        Rgb::new(red, green, blue)
+    };
+
+    stand.write(b"\x1b[?25l");
+    stand.carded = 1.0;
+    stand.shown = Some(card);
+
+    let resting = stand.draw(&[]);
+
+    assert_eq!(at(&resting, 1, 1), wear.floor);
+    assert_eq!(at(&resting, 5, 5), wear.floor);
+    assert_eq!(at(&resting, width / 2, 4), wear.line);
+    assert_eq!(at(&resting, width / 2, 8), wear.ground);
+
+    stand.lit = 1.0;
+
+    let lit = stand.draw(&[]);
+
+    assert_eq!(at(&lit, width / 2, 4), wear.accent);
+    assert_eq!(at(&lit, 5, 5), wear.floor);
 }

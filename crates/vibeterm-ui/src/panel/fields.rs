@@ -1,6 +1,6 @@
 use vibeterm_config::{
-    Action, Chord, Config, CursorMotion, CursorShape, Design, Hinting, Length, Said, Spacing,
-    Themes, WheelLines,
+    Action, Chord, Config, CursorMotion, CursorShape, CursorSpeed, Hinting, Length, PasteWarning,
+    Said, Spacing, Themes, Thickness, WheelLines,
 };
 use vibeterm_theme::{Appearance, Theme};
 
@@ -16,7 +16,6 @@ pub enum Control {
         turned: Said,
     },
     Choice(Vec<(&'static str, Said)>, usize),
-    Designs(Design),
     Number {
         value: f64,
         least: f64,
@@ -44,13 +43,6 @@ pub struct Field {
     pub unless_said: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Text,
-    Number,
-    Truth,
-}
-
 impl Control {
     fn switch(is_on: bool) -> Self {
         Self::Switch {
@@ -63,7 +55,6 @@ impl Control {
         match self {
             Self::Switch { is_on, .. } => if *is_on { "on" } else { "off" }.to_owned(),
             Self::Choice(options, chosen) => options[*chosen].0.to_lowercase(),
-            Self::Designs(design) => design.name().to_owned(),
             Self::Pick(_, chosen) => chosen.clone(),
             Self::Text(text, unless_said) if text.is_empty() => (*unless_said).to_owned(),
             Self::Text(text, _) => text.clone(),
@@ -113,16 +104,6 @@ impl Control {
                 (next != *chosen).then(|| options[next].1.clone())
             }
 
-            Self::Designs(chosen) => {
-                let place = Design::ALL
-                    .iter()
-                    .position(|design| design == chosen)
-                    .unwrap_or(0);
-                let next = one_beside(place, Design::ALL.len(), by);
-
-                (next != place).then(|| Said::Text(Design::ALL[next].name().to_owned()))
-            }
-
             _ => None,
         }
     }
@@ -157,77 +138,6 @@ impl Control {
 }
 
 impl Field {
-    pub fn takes(&self) -> String {
-        match &self.control {
-            Control::Switch { .. } => "true, false".to_owned(),
-            Control::Designs(_) => Design::ALL.map(Design::name).join(", "),
-            Control::Pick(..) => "a font installed".to_owned(),
-            Control::Text(..) => "any text".to_owned(),
-            Control::Chords(_) => "one chord or several".to_owned(),
-            Control::Themes(_) => "a name below".to_owned(),
-
-            Control::Choice(options, _) => options
-                .iter()
-                .map(|(name, _)| name.to_lowercase())
-                .collect::<Vec<String>>()
-                .join(", "),
-
-            Control::Number { least, most, .. } => format!("{least} to {}", grouped(*most)),
-        }
-    }
-
-    pub fn as_written(&self, told: &Told<'_>) -> (String, Kind) {
-        let quoted = |text: &str| format!("\"{text}\"");
-
-        match &self.control {
-            Control::Switch { is_on, .. } => (is_on.to_string(), Kind::Truth),
-
-            Control::Choice(..) | Control::Designs(_) => {
-                (quoted(&self.control.shown()), Kind::Text)
-            }
-
-            Control::Pick(_, chosen) => (quoted(chosen), Kind::Text),
-            Control::Text(text, _) => (quoted(text), Kind::Text),
-
-            Control::Number {
-                value, is_whole, ..
-            } => (
-                if *is_whole || value.fract() == 0.0 && *value > 1.0 {
-                    format!("{value:.0}")
-                } else {
-                    format!("{value}")
-                },
-                Kind::Number,
-            ),
-
-            Control::Chords(chords) => {
-                let quoted: Vec<String> = chords
-                    .iter()
-                    .map(|chord| quoted(&chord.to_string()))
-                    .collect();
-
-                (
-                    match quoted.as_slice() {
-                        [one] => one.clone(),
-                        several => format!("[{}]", several.join(", ")),
-                    },
-                    Kind::Text,
-                )
-            }
-
-            Control::Themes(_) => (
-                match &told.config.theme {
-                    Themes::ByTheDesktop { dark, light } => {
-                        format!("{{ dark = \"{dark}\", light = \"{light}\" }}")
-                    }
-
-                    themes => quoted(themes.named(told.is_dark)),
-                },
-                Kind::Text,
-            ),
-        }
-    }
-
     pub fn answers_to(&self, words: &str) -> bool {
         let options = match &self.control {
             Control::Choice(options, _) => options
@@ -235,7 +145,6 @@ impl Field {
                 .map(|(name, _)| *name)
                 .collect::<Vec<&str>>()
                 .join(" "),
-            Control::Designs(_) => Design::ALL.map(Design::name).join(" "),
             Control::Chords(_) => self.control.shown(),
             _ => String::new(),
         };
@@ -364,16 +273,6 @@ fn appearance(told: &Told<'_>) -> Vec<Field> {
         },
         field(
             section,
-            "window.design",
-            "Design",
-            "Where the tabs are, and how the settings open",
-            (
-                Control::Designs(config.window.design),
-                Control::Designs(made.window.design),
-            ),
-        ),
-        field(
-            section,
             "window.opacity",
             "Opacity",
             "How solid the window is",
@@ -385,7 +284,7 @@ fn appearance(told: &Told<'_>) -> Vec<Field> {
                 section,
                 "theme",
                 "Theme",
-                "Ctrl+C copies one to change it",
+                "A click wears it; Ctrl+C copies one to change it",
                 (themes.clone(), themes),
             )
         },
@@ -416,14 +315,33 @@ fn font(told: &Told<'_>) -> Vec<Field> {
                 .unwrap_or_else(|| "Inter".to_owned()),
         )
     };
+    let as_the_family = |chosen: &Option<String>| {
+        Control::Pick(
+            told.families.to_vec(),
+            chosen.clone().unwrap_or_else(|| "As the family".to_owned()),
+        )
+    };
+    let weight = |weight: Thickness| {
+        counted(
+            f64::from(weight.weight()),
+            f64::from(Thickness::LEAST),
+            f64::from(Thickness::MOST),
+            50.0,
+            "",
+        )
+    };
+    let features =
+        |config: &Config| Control::Text(config.font.features.clone().into(), "The font's own");
+    let fallback =
+        |config: &Config| Control::Text(config.font.fallback.clone().into(), "The desktop's");
     let size = |config: &Config| Control::Number {
         value: f64::from(config.font.size.points()),
-        least: 4.0,
-        most: 72.0,
+        least: 6.0,
+        most: 36.0,
         step: 0.5,
         unit: "pt",
         is_whole: false,
-        is_slid: false,
+        is_slid: true,
     };
     let hinting = |config: &Config| {
         named(
@@ -441,31 +359,10 @@ fn font(told: &Told<'_>) -> Vec<Field> {
     vec![
         field(
             section,
-            "font.family",
-            "Family",
-            "The font of the terminal",
-            (family(config), family(&made)),
-        ),
-        field(
-            section,
-            "font.interface",
-            "Interface",
-            "The font of tabs and settings",
-            (interface(config), interface(&made)),
-        ),
-        field(
-            section,
             "font.size",
             "Size",
             "In points",
             (size(config), size(&made)),
-        ),
-        field(
-            section,
-            "font.hinting",
-            "Hinting",
-            "How firmly letters are fitted to the pixels",
-            (hinting(config), hinting(&made)),
         ),
         field(
             section,
@@ -497,6 +394,82 @@ fn font(told: &Told<'_>) -> Vec<Field> {
                 Control::switch(made.font.ligatures),
             ),
         ),
+        field(
+            section,
+            "font.features",
+            "Features",
+            "Of the font, such as zero, ss01 or -calt",
+            (features(config), features(&made)),
+        ),
+        field(
+            section,
+            "font.weight",
+            "Weight",
+            "400 is regular, less is lighter",
+            (weight(config.font.weight), weight(made.font.weight)),
+        ),
+        field(
+            section,
+            "font.bold-weight",
+            "Bold weight",
+            "Of what a program writes bold",
+            (
+                weight(config.font.bold_weight),
+                weight(made.font.bold_weight),
+            ),
+        ),
+        field(
+            section,
+            "font.bold",
+            "Bold",
+            "Another family for bold text",
+            (as_the_family(&config.font.bold), as_the_family(&None)),
+        ),
+        field(
+            section,
+            "font.italic",
+            "Italic",
+            "Another family for italic text",
+            (as_the_family(&config.font.italic), as_the_family(&None)),
+        ),
+        field(
+            section,
+            "font.bold-italic",
+            "Bold italic",
+            "Another family for both at once",
+            (
+                as_the_family(&config.font.bold_italic),
+                as_the_family(&None),
+            ),
+        ),
+        field(
+            section,
+            "font.fallback",
+            "Fallback",
+            "Families tried first for what the font lacks",
+            (fallback(config), fallback(&made)),
+        ),
+        field(
+            section,
+            "font.hinting",
+            "Hinting",
+            "Fitted to the pixels",
+            (hinting(config), hinting(&made)),
+        ),
+        field(
+            section,
+            "font.interface",
+            "Interface",
+            "The font of tabs and settings",
+            (interface(config), interface(&made)),
+        ),
+        field(
+            section,
+            "font.family",
+            "Family",
+            "The font of the terminal",
+            (family(config), family(&made)),
+        ),
     ]
 }
 
@@ -520,6 +493,17 @@ fn cursor(config: &Config) -> Vec<Field> {
                 CursorMotion::None => 0,
                 CursorMotion::Glide => 1,
                 CursorMotion::Trail => 2,
+            },
+        )
+    };
+    let speed = |config: &Config| {
+        named(
+            &["Slow", "Normal", "Fast", "Fastest"],
+            match config.cursor.speed {
+                CursorSpeed::Slow => 0,
+                CursorSpeed::Normal => 1,
+                CursorSpeed::Fast => 2,
+                CursorSpeed::Fastest => 3,
             },
         )
     };
@@ -548,6 +532,13 @@ fn cursor(config: &Config) -> Vec<Field> {
             "Motion",
             "How it gets to where it goes",
             (motion(config), motion(&made)),
+        ),
+        field(
+            section,
+            "cursor.speed",
+            "Speed",
+            "How fast it glides or draws its trail in",
+            (speed(config), speed(&made)),
         ),
     ]
 }
@@ -615,6 +606,22 @@ fn terminal(config: &Config) -> Vec<Field> {
             Control::switch(of(&Config::default())),
         )
     };
+    let editor = |config: &Config| {
+        Control::Text(
+            config.terminal.editor.clone().unwrap_or_default(),
+            "$VISUAL or $EDITOR",
+        )
+    };
+    let warning = |config: &Config| {
+        named(
+            &["Never", "Risky", "Lines"],
+            match config.terminal.paste_warning {
+                PasteWarning::Never => 0,
+                PasteWarning::Risky => 1,
+                PasteWarning::Lines => 2,
+            },
+        )
+    };
     let kept = |config: &Config| {
         counted(
             config.terminal.scrollback_lines as f64,
@@ -653,6 +660,13 @@ fn terminal(config: &Config) -> Vec<Field> {
         ),
         field(
             section,
+            "terminal.editor",
+            "Editor",
+            "Opens a path pressed with Ctrl, at its line",
+            (editor(config), editor(&made)),
+        ),
+        field(
+            section,
             "terminal.scrollback-lines",
             "Scrollback",
             "Lines kept once they leave the screen",
@@ -671,6 +685,27 @@ fn terminal(config: &Config) -> Vec<Field> {
             "Ask before closing",
             "Where something still runs",
             switches(|config| config.terminal.asks_before_closing),
+        ),
+        field(
+            section,
+            "terminal.paste-warning",
+            "Warn before pasting",
+            "What would run at once, or any several lines",
+            (warning(config), warning(&made)),
+        ),
+        field(
+            section,
+            "terminal.click-moves-cursor",
+            "Click moves the cursor",
+            "In the line typed at a prompt",
+            switches(|config| config.terminal.click_moves_cursor),
+        ),
+        field(
+            section,
+            "terminal.password-prompt",
+            "Password prompt",
+            "Draw sudo's with a lock and a dot a letter",
+            switches(|config| config.terminal.password_prompt),
         ),
         field(
             section,
@@ -699,6 +734,13 @@ fn terminal(config: &Config) -> Vec<Field> {
             "Command marks",
             "Beside a prompt, how its command went",
             switches(|config| config.terminal.command_marks),
+        ),
+        field(
+            section,
+            "terminal.shell-marks",
+            "Shell marks",
+            "Teach bash and zsh to say where prompts are",
+            switches(|config| config.terminal.shell_marks),
         ),
         field(
             section,
@@ -754,7 +796,8 @@ const fn group_of(action: Action) -> &'static str {
         | Action::TabSeven
         | Action::TabEight
         | Action::LastTab
-        | Action::WaitingTab => GROUPS[0],
+        | Action::WaitingTab
+        | Action::TabThere => GROUPS[0],
 
         Action::Search
         | Action::ScrollUp
@@ -769,7 +812,14 @@ const fn group_of(action: Action) -> &'static str {
         | Action::SelectOutput
         | Action::ClearScrollback => GROUPS[1],
 
-        Action::Copy | Action::Paste | Action::PasteSelection | Action::SelectAll => GROUPS[2],
+        Action::Copy
+        | Action::Paste
+        | Action::PasteSelection
+        | Action::SelectAll
+        | Action::SelectByKeys
+        | Action::OpenByLetters
+        | Action::CopyByLetters => GROUPS[2],
+
         _ => GROUPS[3],
     }
 }

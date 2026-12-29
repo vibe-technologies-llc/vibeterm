@@ -1,4 +1,7 @@
-use std::env;
+use std::{
+    env,
+    sync::mpsc::{Receiver, channel},
+};
 
 use kbvm::{
     Components, GroupIndex, Keycode, Keysym, ModifierMask,
@@ -47,12 +50,83 @@ impl DiagnosticHandler for Silent {
     fn handle(&mut self, _: Diagnostic) {}
 }
 
+pub type SetTo = fn(Box<dyn FnOnce() + Send>);
+
+#[derive(Clone, Copy, Debug)]
+pub struct Weights {
+    pub pressed: u32,
+    pub latched: u32,
+    pub locked: u32,
+    pub group: u32,
+}
+
+#[derive(Debug)]
+pub struct Keys {
+    pub set_to: SetTo,
+    reading: Option<Receiver<Option<Keyboard>>>,
+    read: Option<Keyboard>,
+    held: Option<Weights>,
+}
+
 #[derive(Debug)]
 pub struct Keyboard {
     table: LookupTable,
     masks: Masks,
     held: Components,
     compose: Option<(ComposeTable, State)>,
+}
+
+impl Keys {
+    pub fn read_by(set_to: SetTo) -> Self {
+        Self {
+            set_to,
+            reading: None,
+            read: None,
+            held: None,
+        }
+    }
+
+    pub fn begin_to_read(&mut self, keymap: Vec<u8>) {
+        self.read = None;
+
+        let (read, reading) = channel();
+
+        self.reading = Some(reading);
+        (self.set_to)(Box::new(move || {
+            let _ = read.send(Keyboard::read(&keymap));
+        }));
+    }
+
+    pub fn once_read(&mut self) -> Option<&mut Keyboard> {
+        if let Some(reading) = self.reading.take() {
+            self.read = reading.recv().ok().flatten();
+
+            if let (Some(keyboard), Some(held)) = (&mut self.read, self.held) {
+                keyboard.hold(held);
+            }
+        }
+
+        self.read.as_mut()
+    }
+
+    pub fn hold(&mut self, held: Weights) -> Option<Modifiers> {
+        self.held = Some(held);
+
+        if self.reading.is_some() && held.pressed | held.latched == 0 {
+            return None;
+        }
+
+        let keyboard = self.once_read()?;
+
+        keyboard.hold(held);
+        Some(keyboard.modifiers())
+    }
+
+    pub fn forget_what_is_composed(&mut self) {
+        if let Some(keyboard) = &mut self.read {
+            keyboard.forget_what_is_composed();
+        }
+    }
 }
 
 impl Keyboard {
@@ -81,7 +155,14 @@ impl Keyboard {
         })
     }
 
-    pub fn hold(&mut self, pressed: u32, latched: u32, locked: u32, group: u32) {
+    fn hold(&mut self, held: Weights) {
+        let Weights {
+            pressed,
+            latched,
+            locked,
+            group,
+        } = held;
+
         self.held.mods_pressed = ModifierMask(pressed);
         self.held.mods_latched = ModifierMask(latched);
         self.held.mods_locked = ModifierMask(locked);
@@ -327,7 +408,7 @@ mod tests {
     use kbvm::xkb::{Context, rmlvo::Group};
     use vibeterm_core::{Key, KeyEvent, Keypad, Modifiers, Stroke};
 
-    use super::{CONTROL, Keyboard, NUM_LOCK_UNLESS_SAID, SHIFT, Silent};
+    use super::{CONTROL, Keyboard, Keys, NUM_LOCK_UNLESS_SAID, SHIFT, Silent, Weights};
 
     const ENTER: u32 = 28;
     const A: u32 = 30;
@@ -336,6 +417,10 @@ mod tests {
     const KEYPAD_FOUR: u32 = 75;
 
     fn keyboard(layout: &str, variant: &str) -> Option<Keyboard> {
+        Keyboard::read(&keymap(layout, variant)?)
+    }
+
+    fn keymap(layout: &str, variant: &str) -> Option<Vec<u8>> {
         let context = Context::default();
         let groups = [Group { layout, variant }];
 
@@ -343,11 +428,40 @@ mod tests {
 
         keymap.keys().next()?;
 
-        Keyboard::read(format!("{}", keymap.format()).as_bytes())
+        Some(format!("{}", keymap.format()).into_bytes())
+    }
+
+    fn held(pressed: u32, latched: u32, locked: u32, group: u32) -> Weights {
+        Weights {
+            pressed,
+            latched,
+            locked,
+            group,
+        }
     }
 
     fn pressed(keyboard: &mut Keyboard, code: u32) -> Option<KeyEvent> {
         keyboard.stroked(code, Stroke::Press)
+    }
+
+    #[test]
+    fn what_was_held_while_the_keymap_was_read_holds_for_the_first_key() {
+        let Some(keymap) = keymap("us", "") else {
+            return;
+        };
+        let mut keys = Keys::read_by(|read| read());
+
+        keys.begin_to_read(keymap);
+
+        assert_eq!(keys.hold(held(0, 0, NUM_LOCK_UNLESS_SAID, 0)), None);
+
+        let four = keys
+            .once_read()
+            .unwrap()
+            .stroked(KEYPAD_FOUR, Stroke::Press);
+
+        assert_eq!(four.unwrap().text, "4");
+        assert_eq!(keys.hold(held(SHIFT, 0, 0, 0)), Some(Modifiers::SHIFT));
     }
 
     #[test]
@@ -358,11 +472,11 @@ mod tests {
 
         let plain = pressed(&mut keyboard, A).unwrap();
 
-        keyboard.hold(SHIFT, 0, 0, 0);
+        keyboard.hold(held(SHIFT, 0, 0, 0));
 
         let shifted = pressed(&mut keyboard, A).unwrap();
 
-        keyboard.hold(CONTROL, 0, 0, 0);
+        keyboard.hold(held(CONTROL, 0, 0, 0));
 
         let held = pressed(&mut keyboard, C).unwrap();
 
@@ -400,7 +514,7 @@ mod tests {
             Key::Keypad(Keypad::Left)
         );
 
-        keyboard.hold(0, 0, NUM_LOCK_UNLESS_SAID, 0);
+        keyboard.hold(held(0, 0, NUM_LOCK_UNLESS_SAID, 0));
 
         let digit = pressed(&mut keyboard, KEYPAD_FOUR).unwrap();
 

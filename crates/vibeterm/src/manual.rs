@@ -2,7 +2,15 @@ use toml::Value;
 use vibeterm_config::{Action, Config};
 
 const PAGE: &str = include_str!("../../../packaging/vibeterm-config.5");
-const LEFT_OUT_UNLESS_SAID: [&str; 3] = ["family", "gpu", "shell"];
+const LEFT_OUT_UNLESS_SAID: [&str; 7] = [
+    "family",
+    "bold",
+    "italic",
+    "bold-italic",
+    "gpu",
+    "shell",
+    "editor",
+];
 
 fn is_on_the_page(name: &str) -> bool {
     let written = name.replace('-', "\\-");

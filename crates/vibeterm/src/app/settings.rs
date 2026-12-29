@@ -1,10 +1,11 @@
-use std::fs;
+use std::{fs, sync::Arc, time::Instant};
 
-use vibeterm_config::{Change, Config, Said, Settings};
+use vibeterm_config::{Change, Config, Font, FontSize, Hinting, Said, Settings, Spacing};
 use vibeterm_core::KeyEvent;
-use vibeterm_ui::{Around, Asked, Panel, Told, Wear};
+use vibeterm_ui::{Around, Asked, Panel, Told, Wear, mixed};
+use vibeterm_vt::Colours;
 
-use super::{App, bound, chosen, interface_of, typeface_of};
+use super::{App, Fading, bound, chosen, interface_of, typeface_of};
 use crate::loaded::{Loaded, in_a_line};
 
 impl App {
@@ -30,21 +31,14 @@ impl App {
     pub(super) fn open_settings(&mut self) {
         self.leave_the_palette();
 
-        if self.has_the_panel_the_keys() {
+        if self.panel.is_some() {
             self.close_the_settings();
             return;
         }
 
-        if self.panel.is_none() {
-            self.leave_the_search();
-            self.panel = Some(Box::new(Panel::for_a(self.design())));
-            self.lay_out();
-        }
-
-        if let Some(panel) = &mut self.panel {
-            panel.take_the_keys();
-        }
-
+        self.leave_the_search();
+        self.panel = Some(Box::default());
+        self.lay_out();
         self.pointer.forget();
         self.is_stale = true;
         self.is_urgent = true;
@@ -55,30 +49,9 @@ impl App {
             return;
         }
 
+        self.lay_out();
         self.is_stale = true;
         self.is_urgent = true;
-        self.try_on(None);
-    }
-
-    pub(super) fn has_the_panel_the_keys(&self) -> bool {
-        self.panel
-            .as_ref()
-            .is_some_and(|panel| panel.has_the_keys())
-    }
-
-    pub(super) fn give_the_terminal_the_keys(&mut self) {
-        self.close_the_settings_in_the_way();
-
-        if let Some(panel) = &mut self.panel {
-            panel.give_the_keys_back();
-            self.is_stale = true;
-        }
-    }
-
-    pub(super) fn close_the_settings_in_the_way(&mut self) {
-        if self.design() != vibeterm_config::Design::Beside {
-            self.close_the_settings();
-        }
     }
 
     pub(super) fn with_the_panel<R>(
@@ -98,16 +71,6 @@ impl App {
 
         self.do_what_is_asked(asked.unwrap_or_default());
         self.point();
-    }
-
-    pub(super) fn wear_what_is_tried(&mut self) {
-        let tried = self
-            .panel
-            .as_ref()
-            .and_then(|panel| panel.tries(&self.around()))
-            .map(str::to_owned);
-
-        self.try_on(tried);
     }
 
     pub(super) fn try_on(&mut self, tried: Option<String>) {
@@ -135,7 +98,17 @@ impl App {
         let before = std::mem::replace(&mut self.dress.config, config);
         let config = &self.dress.config;
 
-        if before.font.family != config.font.family {
+        let of_the_typeface = |font: &Font| Font {
+            interface: None,
+            size: FontSize::default(),
+            hinting: Hinting::default(),
+            letter_spacing: Spacing::default(),
+            line_spacing: Spacing::default(),
+            ligatures: false,
+            ..font.clone()
+        };
+
+        if of_the_typeface(&before.font) != of_the_typeface(&config.font) {
             match typeface_of(config, &self.house.fonts, faults) {
                 Ok(typeface) => self.dress.typeface = typeface,
                 Err(error) => faults.push(in_a_line(&error)),
@@ -158,7 +131,6 @@ impl App {
         let has_new_length = before.terminal.scrollback_lines != config.terminal.scrollback_lines;
         let lines = config.terminal.scrollback_lines;
         let blinks = config.cursor.blink;
-        let has_new_design = before.window.design != config.window.design;
         let shape = self.cursor_shape();
 
         for open in self.open.values() {
@@ -179,16 +151,6 @@ impl App {
 
         self.dress_in_the_theme(faults);
         self.is_stale = true;
-
-        if has_new_design {
-            self.is_urgent = true;
-            self.pointer.is_at_the_chrome = false;
-            self.tell_the_tabs();
-            self.lay_out();
-            self.with_the_panel(Panel::wear_another_design);
-            self.wear_what_is_tried();
-            self.point();
-        }
     }
 
     pub(super) fn wear_the_theme(&mut self) {
@@ -215,6 +177,18 @@ impl App {
             return;
         }
 
+        if !self.dress.is_still && !self.is_hidden {
+            let now = Instant::now();
+
+            self.fading = Some(Fading {
+                wear: self.worn(now),
+                colours: Arc::new(self.colours_shown(now)),
+                began: now,
+            });
+        }
+
+        let dress = &mut self.dress;
+
         dress.wear = Wear::of(&theme);
         dress.theme = theme;
 
@@ -227,6 +201,18 @@ impl App {
         self.is_stale = true;
     }
 
+    fn colours_shown(&self, now: Instant) -> Colours {
+        let mut colours = self.dress.colours();
+
+        if let Some(fading) = &self.fading {
+            let left = 1.0 - fading.share(now);
+
+            colours.mixed_into(&fading.colours, |to, from| mixed(to, from, left));
+        }
+
+        colours
+    }
+
     pub(super) fn do_what_is_asked(&mut self, asked: Vec<Asked>) {
         self.is_stale = true;
 
@@ -234,12 +220,9 @@ impl App {
             match asked {
                 Asked::Change(change) => self.make(&change),
                 Asked::CopyTheme(name) => self.copy_theme(&name),
-
                 Asked::Leave => self.close_the_settings(),
             }
         }
-
-        self.wear_what_is_tried();
     }
 
     pub(super) fn make(&mut self, change: &Change) {

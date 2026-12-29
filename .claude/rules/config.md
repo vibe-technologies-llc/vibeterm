@@ -24,11 +24,17 @@ paths:
 - **A key nobody knows is told of** (`Stranger`), with the line it is on, and changes nothing.
 - **The panel writes one key at a time** (`Change`), keeping the comments, the order and the unknown keys of
   the file, through a file beside it that takes its place whole. A symbolic link is followed.
-- **The design is a setting like another** (`window.design`), so the file, the panel and a saved change switch
-  it alike.
 - **A light and a dark theme may be named together** (`Themes`), following the desktop through its settings
   portal, and programs that asked are told of the change.
 - **A chord may send text of one's own** (`Sent`), which goes before any action.
+- **What takes a list may be written in a line** (`Features`, `Families`), so that the panel can set it.
+- **An editor is a program and its arguments**, parted at spaces and started without a shell; a path is put in whole after
+  that (`Spot`). Only text by a known name (`WRITTEN`) and what begins as its
+  kind does (`ONLY_LOOKED_AT`) goes to the desktop, which may go by either; of any
+  other its folder is opened, since Wine and its like take what a list of dangerous ones forgets.
+- **ssh is started with nothing it was not told of** (`Connection`): an address gives a user, a host and a port of plain letters,
+  after a `--`, and is asked about first. A connection made again keeps the options on a list, leaves out what it carried, and
+  refuses any that runs a command. Nothing is installed on a host.
 - **A font's family is known however its words are parted**, since programs spell them differently.
 - **A key of an action replaces its chords**, and a chord given to one action is taken from the defaults of
   the others.

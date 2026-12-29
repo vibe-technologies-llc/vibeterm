@@ -3,13 +3,34 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vibeterm_vt::{By, LinkSeen, Point, Scroll, Terminal, View};
+use vibeterm_vt::{By, Edge, LinkSeen, Point, Scroll, Step, Terminal, View};
 
 use crate::{CELL, sized, terminal};
 
 const SECONDS_VARIABLE: &str = "VIBETERM_RANDOM_SECONDS";
 const LEAST_ROUNDS: u64 = 300;
-const SAID: [&str; 46] = [
+const STEPS: [Step; 16] = [
+    Step::Left,
+    Step::Right,
+    Step::Up,
+    Step::Down,
+    Step::WordLeft,
+    Step::WordRight,
+    Step::LineStart,
+    Step::LineEnd,
+    Step::HalfAPageUp,
+    Step::HalfAPageDown,
+    Step::PageUp,
+    Step::PageDown,
+    Step::Top,
+    Step::Bottom,
+    Step::PromptBefore,
+    Step::PromptAfter,
+];
+const SAID: [&str; 49] = [
+    "\x1b]133;A\x07",
+    "\x1b]133;C\x07",
+    " src/a.rs:3:4) 'b c' https://d.e ",
     "\x1b[",
     "\x1b]",
     "\x1bP",
@@ -112,7 +133,7 @@ fn use_it(terminal: &mut Terminal, view: &mut View, random: &mut Random) {
     let (from, to) = (point(), point());
     let link: Option<LinkSeen> = terminal.link_at(from.line, from.column);
 
-    match random.below(8) {
+    match random.below(12) {
         0 => terminal.resize(
             sized(1 + random.below(60) as u16, 1 + random.below(20) as u16),
             CELL,
@@ -131,7 +152,21 @@ fn use_it(terminal: &mut Terminal, view: &mut View, random: &mut Random) {
         }
 
         6 => terminal.keep_lines(random.below(100)),
+        7 => terminal.begin_marking(),
+        8 => terminal.pick([By::Letter, By::Line, By::Block][random.below(3)]),
+        9 => terminal.step_the_marker(STEPS[random.below(STEPS.len())], random.below(2) == 0),
+        10 => terminal.go_to_the_other_end(),
         _ => terminal.stop_searching(),
+    }
+
+    terminal.paths_at(from.line, from.column);
+    terminal.reach(Edge {
+        line: to.line,
+        column: to.column,
+    });
+
+    if random.below(8) == 0 {
+        terminal.everything_found();
     }
 
     terminal.selected_text();

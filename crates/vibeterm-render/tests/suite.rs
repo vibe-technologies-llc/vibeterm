@@ -10,7 +10,7 @@ use vibeterm_core::{CellSize, GridSize, Rgb};
 use vibeterm_font::{Fonts, Lettering, Prose};
 use vibeterm_render::{CursorLook, CursorPath, Hand, Marks, Renderer, Scene, Screen};
 use vibeterm_theme::{Catalog, DEFAULT};
-use vibeterm_ui::{Design, Rect, Shape, Wear};
+use vibeterm_ui::{Rect, Shape, Wear};
 use vibeterm_vk::{Instance, Painted, Painter, Wanted};
 use vibeterm_vt::{Colours, CursorShape, Settings, Terminal, View};
 
@@ -28,7 +28,11 @@ struct Stand {
     cell: CellSize,
     size: (u32, u32),
     cursor_path: Option<CursorPath>,
-    design: Design,
+    shown: Option<Rect>,
+    moved: (f32, f32),
+    veil: f32,
+    lit: f32,
+    carded: f32,
 }
 
 impl Stand {
@@ -94,7 +98,11 @@ impl Stand {
             selection: theme.selection,
             cell,
             cursor_path: None,
-            design: Design::Beside,
+            shown: None,
+            moved: (0.0, 0.0),
+            veil: 0.0,
+            lit: 0.0,
+            carded: 0.0,
             size: (
                 pixels.width + 2 * INSET as u32,
                 pixels.height + 2 * INSET as u32,
@@ -117,7 +125,6 @@ impl Stand {
     }
 
     fn draw(&mut self, shapes: &[Shape]) -> Vec<[u8; 4]> {
-        self.view.follows_commands = self.design == Design::Hairline;
         self.terminal.look(&mut self.view, None);
 
         let whole = Rect::new(0.0, 0.0, self.size.0 as f32, self.size.1 as f32);
@@ -129,18 +136,21 @@ impl Stand {
                 radius: 0.0,
                 shadow: 0.0,
                 opacity: 1.0,
+                carded: self.carded,
                 wear: &self.wear,
                 selection: self.selection,
                 screens: &[Screen {
                     view: &self.view,
                     on: whole.inset(INSET),
                     within: whole,
+                    shown: self.shown.unwrap_or(whole),
+                    moved: self.moved,
+                    veil: self.veil,
+                    lit: self.lit,
+                    is_over: false,
                     cursor: CursorLook::Solid,
                     cursor_path: self.cursor_path,
-                    marks: Some(Marks {
-                        design: self.design,
-                        margin: INSET,
-                    }),
+                    marks: Some(Marks { margin: INSET }),
                     composing: "",
                 }],
                 shapes,

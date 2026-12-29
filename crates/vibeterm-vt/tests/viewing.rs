@@ -271,6 +271,69 @@ fn a_finger_moves_the_lines_by_less_than_one() {
 }
 
 #[test]
+fn a_flick_goes_on_ever_slower_and_rests_where_it_was_going() {
+    let mut terminal = numbered();
+
+    let mut view = View::new(terminal.size(), CELL);
+    let start = Instant::now();
+
+    terminal.coast(40.0, start);
+
+    let mut seen: Vec<f32> = Vec::new();
+
+    for frame in 0..200 {
+        view.glides_at = Some(start + frame * Duration::from_millis(16));
+        terminal.look(&mut view, None);
+        seen.push(view.lines_above);
+    }
+
+    let steps: Vec<f32> = seen.windows(2).map(|two| two[1] - two[0]).collect();
+
+    assert_eq!(seen[0], 0.0);
+    assert!(steps.iter().all(|step| *step >= 0.0));
+    assert!(steps[1] > 0.5 && steps[1] > steps[20] && steps[20] > steps[40]);
+    assert!((12.0..13.5).contains(&seen[199]), "{}", seen[199]);
+    assert!(!view.is_moving);
+}
+
+#[test]
+fn a_flick_ends_at_the_top_and_wherever_it_is_halted() {
+    let mut terminal = numbered();
+
+    let mut view = View::new(terminal.size(), CELL);
+    let start = Instant::now();
+
+    let mut at = |terminal: &mut Terminal, milliseconds: u64| {
+        view.glides_at = Some(start + Duration::from_millis(milliseconds));
+        terminal.look(&mut view, None);
+        (view.lines_above, view.is_moving)
+    };
+
+    terminal.coast(60.0, start);
+
+    let (halfway, is_moving) = at(&mut terminal, 160);
+
+    assert!(is_moving && halfway > 5.0);
+
+    terminal.halt(start + Duration::from_millis(160));
+
+    let (halted, is_moving) = at(&mut terminal, 400);
+
+    assert!((halted - halfway).abs() < 0.1 && !is_moving);
+
+    terminal.coast(4000.0, start);
+
+    let (top, is_moving) = at(&mut terminal, 200);
+
+    assert_eq!(top, terminal.lines_kept() as f32);
+    assert!(!is_moving);
+
+    terminal.show_the_end();
+
+    assert_eq!(at(&mut terminal, 210), (0.0, false));
+}
+
+#[test]
 fn what_one_window_looked_at_is_whole_in_the_next_and_in_the_first_again() {
     let mut terminal = fed(8, 4, "one\r\ntwo");
 

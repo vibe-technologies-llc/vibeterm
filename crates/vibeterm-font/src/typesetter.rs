@@ -27,6 +27,12 @@ pub struct Lettering {
     pub line_spacing: i32,
 }
 
+pub fn pixels_of(points: f32, scale: f32) -> f32 {
+    const PIXELS_A_POINT: f32 = 96.0 / 72.0;
+
+    points * PIXELS_A_POINT * scale
+}
+
 impl Lettering {
     pub fn of(pixels: f32) -> Self {
         Self {
@@ -99,6 +105,10 @@ impl Typesetter {
 
     pub fn metrics(&self) -> Metrics {
         self.metrics
+    }
+
+    pub fn typeface(&self) -> &Typeface {
+        &self.typeface
     }
 
     pub fn family(&self) -> &str {
@@ -250,6 +260,7 @@ impl Typesetter {
             .builder(face.font())
             .size(pixels)
             .variations(face.variations())
+            .features(self.typeface.features.iter().copied())
             .build();
 
         shaper.add_str(run);
@@ -293,7 +304,9 @@ impl Typesetter {
         let font = face.font();
         let mut letters = cluster.chars();
 
-        if let (Some(letter), None) = (letters.next(), letters.next()) {
+        if let (Some(letter), None) = (letters.next(), letters.next())
+            && self.typeface.features.is_empty()
+        {
             let glyph = font.charmap().map(letter);
             let coords: Vec<_> = font
                 .variations()
@@ -320,6 +333,7 @@ impl Typesetter {
             .builder(font)
             .size(pixels)
             .variations(face.variations())
+            .features(self.typeface.features.iter().copied())
             .build();
         let mut pieces = Vec::new();
         let mut advance = 0.0;
@@ -632,6 +646,30 @@ mod tests {
     }
 
     #[test]
+    fn a_feature_asked_for_changes_a_letter_set_alone() {
+        let fonts = Fonts::installed();
+        let changed = fonts.monospace_families().into_iter().any(|family| {
+            let typeface = fonts.family(family).unwrap();
+            let mut plain = Typesetter::new(typeface.clone(), Lettering::of(32.0));
+
+            [*b"zero", *b"ss01", *b"cv01"].into_iter().any(|feature| {
+                let mut asked = Typesetter::new(
+                    typeface.clone().with_features(&[(feature, 1)]),
+                    Lettering::of(32.0),
+                );
+
+                ["0", "a", "g"].into_iter().any(|letter| {
+                    plain.set(letter, Manner::Plain, 1) != asked.set(letter, Manner::Plain, 1)
+                })
+            })
+        });
+
+        assert!(
+            changed || env::var_os("VIBETERM_FONT_TESTS").is_none_or(|said| said != "required")
+        );
+    }
+
+    #[test]
     fn a_letter_is_set_within_its_cell_and_a_space_is_blank() {
         let fonts = Fonts::installed();
         let Some(mut typesetter) = typesetter(&fonts, 20.0) else {
@@ -662,7 +700,7 @@ mod tests {
             return;
         };
         let width = typesetter.metrics().cell.width.get();
-        let Some(face) = fonts.covering("⏺", Manner::Plain, false) else {
+        let Some(face) = fonts.covering("⏺", Manner::Plain, false, &[]) else {
             return;
         };
 
@@ -696,7 +734,7 @@ mod tests {
         assert!(accented.top < plain.top);
 
         for emoji in ["🚀", "🇫🇷", "👩\u{200d}🚀"] {
-            let Some(face) = fonts.covering(emoji, Manner::Plain, true) else {
+            let Some(face) = fonts.covering(emoji, Manner::Plain, true, &[]) else {
                 return;
             };
             let Set::Glyph(glyph) = typesetter.set_in(&face, emoji, 2) else {

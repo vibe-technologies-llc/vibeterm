@@ -1,12 +1,12 @@
 use std::{env, os::unix::net::UnixStream, path::PathBuf, sync::Arc};
 
 use vibeterm_core::GridSize;
-use vibeterm_pty::Program;
+use vibeterm_pty::{Program, environment_of_the_host};
 use vibeterm_ui::{Closed, Name, Pane, PaneId, Question, Tab, TabId};
 use vibeterm_vt::{CursorShape, Settings};
 
-use super::{App, Closing, NAME, Open};
-use crate::{error::Result, house::Opening, shell::Shell};
+use super::{App, Asking, Closing, NAME, Open};
+use crate::{error::Result, house::Opening, remote::Connection, shell::Shell};
 
 impl App {
     pub(super) fn start_the_first(&mut self) -> Result<()> {
@@ -22,10 +22,34 @@ impl App {
     }
 
     pub(super) fn usual_program(&self) -> Program {
-        self.dress.config.terminal.shell.clone().map_or_else(
-            || Program::shell_of_this_person(self.environment.as_deref()),
+        let environment = environment_of_the_host()
+            .map(Vec::as_slice)
+            .or(self.environment.as_deref());
+        let terminal = &self.dress.config.terminal;
+
+        let shell = terminal.shell.clone().map_or_else(
+            || Program::shell_of_this_person(environment),
             Program::shell,
-        )
+        );
+
+        let Some(scripts) = &self.house.places.shells else {
+            return shell;
+        };
+
+        if !terminal.shell_marks {
+            return shell;
+        }
+
+        shell
+            .clone()
+            .marking_its_prompts(scripts, environment)
+            .unwrap_or_else(|error| {
+                tracing::warn!(
+                    error = &error as &dyn std::error::Error,
+                    "the shell will not mark its prompts"
+                );
+                shell
+            })
     }
 
     pub(super) fn started(
@@ -83,10 +107,13 @@ impl App {
                 pointer: None,
                 watched: super::Watched::default(),
                 waited_for_by,
+                connection: None,
+                connected_from: None,
+                is_lost: false,
+                secret: None,
             },
         );
         self.name(pane, String::new());
-        self.tell_the_tab(pane);
         self.is_stale = true;
     }
 
@@ -101,13 +128,19 @@ impl App {
             return;
         };
         let shell = &open.shell;
+
         let title = if title.trim().is_empty() {
-            shell.program.clone()
+            open.connection.as_ref().map_or_else(
+                || shell.program.clone(),
+                |connection| format!("ssh {connection}"),
+            )
         } else {
             title
         };
 
-        let folder = shell.folder(&self.host);
+        let folder = shell
+            .folder(&self.host)
+            .filter(|_| open.connection.is_none());
         let folder = folder.as_deref().and_then(|folder| {
             if env::home_dir().is_some_and(|home| home == folder) {
                 Some("~")
@@ -125,8 +158,13 @@ impl App {
     }
 
     pub(super) fn open_tab(&mut self) {
-        let folder = self.shell().and_then(|shell| shell.folder(&self.host));
         let program = self.usual_program();
+
+        self.open_tab_with(&program, None);
+    }
+
+    pub(super) fn open_tab_with(&mut self, program: &Program, connection: Option<Connection>) {
+        let folder = self.shell().and_then(|shell| shell.folder(&self.host));
         let before = self.tabs.focused().id;
         let opened = Tab::of(Pane::new(NAME.to_owned()));
         let pane = opened.focused();
@@ -134,9 +172,9 @@ impl App {
 
         self.lay_out();
 
-        match self.started(pane, &program, folder) {
+        match self.started(pane, program, folder.clone()) {
             Ok(shell) => {
-                self.keep(pane, shell, None);
+                self.keep_connected(pane, shell, connection, folder);
                 self.after_a_change_of_tab();
             }
 
@@ -194,7 +232,6 @@ impl App {
     }
 
     fn make_way_for_a_question(&mut self) {
-        self.close_the_settings_in_the_way();
         self.leave_the_palette();
         self.leave_the_search();
     }
@@ -212,7 +249,6 @@ impl App {
     pub(super) fn focus_the_one_that_waits(&mut self) {
         match self.tabs.the_pane_that_waits() {
             Some(pane) => {
-                self.close_the_settings_in_the_way();
                 self.focus_pane(pane);
             }
 
@@ -221,9 +257,11 @@ impl App {
     }
 
     pub(super) fn after_a_change_of_tab(&mut self) {
+        self.close_the_settings();
         self.leave_the_palette();
         self.leave_the_search();
         self.composing.clear();
+        self.labels = None;
         self.pointer.forget();
         self.resized_at = None;
         self.is_stale = true;
@@ -290,16 +328,29 @@ impl App {
         };
 
         if running.is_empty() || !self.dress.config.terminal.asks_before_closing {
-            self.do_what_was_asked(means);
+            self.close_what_was_asked(means);
             return;
         }
 
         self.make_way_for_a_question();
-        self.question = Some(Question::new(asked.to_owned(), about, "Close", means));
+        self.question = Some(Question::new(
+            asked.to_owned(),
+            about,
+            "Close",
+            Asking::Close(means),
+        ));
         self.is_stale = true;
     }
 
-    pub(super) fn do_what_was_asked(&mut self, means: Closing) {
+    pub(super) fn do_what_was_asked(&mut self, means: Asking) {
+        match means {
+            Asking::Close(closing) => self.close_what_was_asked(closing),
+            Asking::Paste { pane, text } => self.paste_in(pane, &text),
+            Asking::Connect(connection) => self.connect(connection, None),
+        }
+    }
+
+    fn close_what_was_asked(&mut self, means: Closing) {
         match means {
             Closing::Tab(tab) => self.shut_tab(tab),
             Closing::Pane(pane) => self.shut_pane(pane),
@@ -325,7 +376,11 @@ impl App {
         if self
             .question
             .as_ref()
-            .is_some_and(|question| question.means == Closing::Pane(pane))
+            .is_some_and(|question| match &question.means {
+                Asking::Close(closing) => *closing == Closing::Pane(pane),
+                Asking::Paste { pane: into, .. } => *into == pane,
+                Asking::Connect(_) => false,
+            })
         {
             self.question = None;
         }
@@ -335,7 +390,7 @@ impl App {
         if self
             .question
             .as_ref()
-            .is_some_and(|question| question.means == Closing::Tab(tab))
+            .is_some_and(|question| question.means == Asking::Close(Closing::Tab(tab)))
         {
             self.question = None;
         }

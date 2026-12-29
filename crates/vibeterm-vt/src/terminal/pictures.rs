@@ -421,6 +421,10 @@ impl Terminal {
     }
 
     pub(super) fn forget_what_left_the_history(&mut self) {
+        if self.placements.is_empty() && self.selection.is_none() {
+            return;
+        }
+
         let first = self.history.first_line();
 
         self.placements.retain(|placement| {

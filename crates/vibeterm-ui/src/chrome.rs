@@ -1,21 +1,15 @@
 mod beside;
-mod hairline;
-mod island;
-mod ledger;
-mod rail;
 
-use vibeterm_config::Design;
+pub(crate) use beside::draw_name;
 use vibeterm_core::Rgb;
 
-pub use self::island::{draw_island, island_of, leave_island};
 use crate::{
-    Along, Coming, Entrance, Glider, Icon, Ink, Measure, Moving, Rect, Shape, Sketch, State, Tab,
-    TabId, Tabs, Tint, Wear, mixed,
+    Coming, Entrance, Icon, Ink, Measure, Moving, Rect, Sketch, State, Tab, TabId, Tabs, Tint,
+    Wear, mixed,
 };
 
 const ICON: f32 = 14.0;
 const STATE: f32 = 16.0;
-const COMES_FROM: f32 = 10.0;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Part {
@@ -23,19 +17,11 @@ pub enum Part {
     CloseTab(TabId),
     OpenTab,
     Settings,
+    LeaveSettings,
     Minimize,
     Maximize,
     Close,
     Empty,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Cover {
-    Settings,
-    Search,
-    Palette,
-    Message,
-    Question(Option<TabId>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -44,9 +30,8 @@ pub struct ChromeLook {
     pub can_maximize: bool,
     pub is_maximized: bool,
     pub is_active: bool,
-    pub is_reached: bool,
-    pub is_named: bool,
-    pub cover: Option<Cover>,
+    pub has_the_settings: bool,
+    pub has_cards: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,13 +43,12 @@ struct Placed {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chrome {
-    pub design: Design,
     pub whole: Rect,
     pub body: Rect,
-    pub gap: Option<Rect>,
     strip: Rect,
     tabs: Vec<Placed>,
     parts: Vec<(Part, Rect)>,
+    settings: Option<Rect>,
     held: Option<TabId>,
 }
 
@@ -73,14 +57,20 @@ struct Seen<'a> {
     tabs: &'a Tabs,
     pointed: Option<Part>,
     look: ChromeLook,
-    window: Rect,
-    chord: &'a str,
     held: Option<TabId>,
 }
 
 impl Seen<'_> {
     fn is_focused(&self, tab: &Tab) -> bool {
-        self.held.unwrap_or(self.tabs.focused().id) == tab.id
+        !self.look.has_the_settings && self.held.unwrap_or(self.tabs.focused().id) == tab.id
+    }
+
+    fn ground(&self, wear: &Wear) -> Rgb {
+        if self.look.has_cards {
+            wear.floor
+        } else {
+            wear.ground
+        }
     }
 
     fn is_pointed(&self, tab: &Tab) -> bool {
@@ -89,30 +79,12 @@ impl Seen<'_> {
 }
 
 impl Chrome {
-    pub fn laid_out(
-        design: Design,
-        tabs: &Tabs,
-        window: Rect,
-        measure: &Measure,
-        look: ChromeLook,
-    ) -> Self {
-        match design {
-            Design::Rail => rail::laid_out(tabs, window, measure, look),
-            Design::Hairline => hairline::laid_out(tabs, window, measure, look),
-            Design::Beside => beside::laid_out(tabs, window, measure, look),
-            Design::Ledger => ledger::laid_out(tabs, window, measure, look),
-            Design::Island => island::laid_out(tabs, window, measure, look),
-        }
+    pub fn laid_out(tabs: &Tabs, window: Rect, measure: &Measure, look: ChromeLook) -> Self {
+        beside::laid_out(tabs, window, measure, look)
     }
 
-    pub fn room_taken(design: Design, terminal: f32, measure: &Measure) -> (f32, f32) {
-        match design {
-            Design::Rail => (rail::width_beside(terminal, measure), 0.0),
-            Design::Hairline => (0.0, measure.of(hairline::HEIGHT)),
-            Design::Beside => (0.0, beside::height(measure)),
-            Design::Ledger => (0.0, ledger::height(measure)),
-            Design::Island => (0.0, measure.of(island::HEIGHT)),
-        }
+    pub fn height(measure: &Measure) -> f32 {
+        beside::height(measure)
     }
 
     pub fn part_at(&self, x: f32, y: f32) -> Option<Part> {
@@ -140,43 +112,27 @@ impl Chrome {
         })
     }
 
-    pub fn place_for(&self, tab: TabId, x: f32, y: f32) -> usize {
+    pub fn place_for(&self, tab: TabId, x: f32) -> usize {
         let others = || self.tabs.iter().filter(|placed| placed.id != tab);
 
         others()
-            .position(|Placed { rect, .. }| {
-                if self.design == Design::Rail {
-                    y < rect.y + rect.height / 2.0
-                } else {
-                    x < rect.x + rect.width / 2.0
-                }
-            })
+            .position(|Placed { rect, .. }| x < rect.x + rect.width / 2.0)
             .unwrap_or_else(|| others().count())
     }
 
-    pub fn hold(&mut self, tab: TabId, at: (f32, f32)) {
+    pub fn hold(&mut self, tab: TabId, left: f32) {
         let strip = self.strip;
-        let is_down = self.design == Design::Rail;
 
         let Some(placed) = self.tabs.iter_mut().find(|placed| placed.id == tab) else {
             return;
         };
         let rect = placed.rect;
+        let farthest = (strip.right() - rect.width).max(strip.x);
 
-        let (x, y) = if is_down {
-            let lowest = (strip.bottom() - rect.height).max(strip.y);
+        let x = left.clamp(strip.x, farthest).round();
 
-            (rect.x, at.1.clamp(strip.y, lowest).round())
-        } else {
-            let farthest = (strip.right() - rect.width).max(strip.x);
-
-            (at.0.clamp(strip.x, farthest).round(), rect.y)
-        };
-
-        placed.rect = Rect { x, y, ..rect };
-        placed.closing = placed
-            .closing
-            .map(|closing| closing.moved(x - rect.x, y - rect.y));
+        placed.rect = Rect { x, ..rect };
+        placed.closing = placed.closing.map(|closing| closing.moved(x - rect.x, 0.0));
         self.held = Some(tab);
     }
 
@@ -188,13 +144,14 @@ impl Chrome {
         &self,
         seen: &Seen<'_>,
         on: &mut Sketch<'_>,
-        lens: impl Fn(&Placed, &mut Sketch<'_>),
+        lens: impl Fn(Rect, bool, &mut Sketch<'_>),
         draw: impl Fn(usize, &Tab, &Placed, &mut Sketch<'_>),
     ) {
         let focused = self
             .placed(seen.tabs)
             .find(|(tab, _)| seen.is_focused(tab))
-            .map(|(_, placed)| placed);
+            .map(|(_, placed)| (placed.rect, self.is_held(placed)))
+            .or(self.settings.map(|settings| (settings, false)));
         let draw_all = |is_held: bool, on: &mut Sketch<'_>| {
             for (place, (tab, placed)) in self.placed(seen.tabs).enumerate() {
                 if self.is_held(placed) == is_held {
@@ -209,25 +166,22 @@ impl Chrome {
             draw_all(false, on);
         }
 
-        if let Some(placed) = focused {
-            lens(placed, on);
+        if let Some((rect, is_held)) = focused {
+            lens(rect, is_held, on);
         }
 
         draw_all(self.held.is_some(), on);
     }
 
     fn carry(&self, placed: &Placed, on: &mut Sketch<'_>) {
-        let from = if self.design == Design::Rail {
-            (0.0, -on.of(COMES_FROM))
-        } else {
-            (-on.of(COMES_FROM), 0.0)
-        };
         let is_held = self.is_held(placed);
         let at = (placed.rect.x, placed.rect.y);
 
         on.come(Coming {
             is_held,
-            ..Coming::from(Entrance::Tab(placed.id), from).at(at)
+            ..Coming::from(Entrance::Tab(placed.id), (0.0, 0.0))
+                .at(at)
+                .unfolding(placed.rect.width)
         });
     }
 
@@ -245,31 +199,15 @@ impl Chrome {
             .map(|(_, rect)| *rect)
     }
 
-    pub fn draw(
-        &self,
-        tabs: &Tabs,
-        window: Rect,
-        pointed: Option<Part>,
-        look: ChromeLook,
-        chord: &str,
-        on: &mut Sketch<'_>,
-    ) {
+    pub fn draw(&self, tabs: &Tabs, pointed: Option<Part>, look: ChromeLook, on: &mut Sketch<'_>) {
         let seen = Seen {
             tabs,
             pointed,
             look,
-            window,
-            chord,
             held: self.held,
         };
 
-        match self.design {
-            Design::Rail => rail::draw(self, &seen, on),
-            Design::Hairline => hairline::draw(self, &seen, on),
-            Design::Beside => beside::draw(self, &seen, on),
-            Design::Ledger => ledger::draw(self, &seen, on),
-            Design::Island => island::draw(self, &seen, on),
-        }
+        beside::draw(self, &seen, on);
     }
 
     fn placed<'a>(&'a self, tabs: &'a Tabs) -> impl Iterator<Item = (&'a Tab, &'a Placed)> {
@@ -281,19 +219,20 @@ impl Chrome {
         })
     }
 
-    fn held_last<'a>(&'a self, tabs: &'a Tabs) -> impl Iterator<Item = (&'a Tab, &'a Placed)> {
-        let of = move |is_held: bool| {
-            self.placed(tabs)
-                .filter(move |(_, placed)| self.is_held(placed) == is_held)
-        };
-
-        of(false).chain(of(true))
-    }
-
     fn draw_buttons(&self, radius: f32, ground: Rgb, seen: &Seen<'_>, on: &mut Sketch<'_>) {
         for (part, rect) in &self.parts {
-            if !matches!(part, Part::Tab(_)) {
+            if !matches!(part, Part::Tab(_) | Part::LeaveSettings) {
+                if *part == Part::OpenTab {
+                    let at = (rect.x, rect.y);
+
+                    on.come(Coming::from(Entrance::OpenTab, (0.0, 0.0)).at(at));
+                }
+
                 draw_button(*part, *rect, radius, ground, seen, on);
+
+                if *part == Part::OpenTab {
+                    on.entered();
+                }
             }
         }
     }
@@ -340,12 +279,9 @@ fn draw_button(
     on: &mut Sketch<'_>,
 ) {
     let wear = *on.wear;
-    let is_pressed = part == Part::Settings && seen.look.cover == Some(Cover::Settings);
-
-    let (behind, colour) = match (is_pressed, seen.pointed == Some(part), part) {
-        (true, ..) => (wear.accent, wear.on_accent),
-        (_, true, Part::Close) => (wear.danger, wear.bar),
-        (_, true, _) => (wear.lifted, wear.text),
+    let (behind, colour) = match (seen.pointed == Some(part), part) {
+        (true, Part::Close) => (wear.danger, wear.bar),
+        (true, _) => (wear.lifted, wear.text),
         _ => (ground, wear.faint),
     };
     let icon = match part {
@@ -387,30 +323,12 @@ pub(crate) fn draw_state(state: State, at: Rect, behind: Rgb, on: &mut Sketch<'_
     }
 }
 
-fn draw_closing(tab: &Tab, closing: Rect, behind: Rgb, seen: &Seen<'_>, on: &mut Sketch<'_>) {
-    let is_pointed = seen.pointed == Some(Part::CloseTab(tab.id));
+fn draw_closing(part: Part, closing: Rect, behind: Rgb, seen: &Seen<'_>, on: &mut Sketch<'_>) {
+    let is_pointed = seen.pointed == Some(part);
     let behind = if is_pointed { on.wear.off } else { behind };
 
-    on.glow(
-        Part::CloseTab(tab.id),
-        closing,
-        behind,
-        on.of(5.0),
-        is_pointed,
-    );
+    on.glow(part, closing, behind, on.of(5.0), is_pointed);
     on.icon_within(closing, 11.0, Icon::Close, on.wear.text, behind);
-}
-
-fn lens(rect: Rect, radius: f32, along: Along, colour: Rgb, is_held: bool, on: &mut Sketch<'_>) {
-    on.moving(Moving::Gliding {
-        who: Glider::Lens,
-        along,
-        rect,
-        tint: Tint::solid(colour),
-        radius,
-        lifted: None,
-        is_held,
-    });
 }
 
 fn colour_of(state: State, wear: &Wear) -> Rgb {
@@ -433,20 +351,11 @@ fn scrolled_to_show(focused: (f32, f32), shown: f32, whole: f32) -> f32 {
         .clamp(0.0, (whole - shown).max(0.0))
 }
 
-fn sweep(rect: Rect, colour: Rgb, radius: f32, on: &mut Sketch<'_>) {
-    on.shapes.push(Shape::Moving(Moving::Sweep {
-        rect,
-        tint: Tint::solid(colour),
-        radius,
-    }));
-}
-
 #[cfg(test)]
 mod tests {
-    use vibeterm_config::Design;
     use vibeterm_theme::Catalog;
 
-    use super::{Chrome, ChromeLook, Cover, Part};
+    use super::{Chrome, ChromeLook, Part};
     use crate::{Measure, Pane, Rect, Shape, Sketch, Tab, TabId, Tabs, Wear, Working};
 
     const WINDOW: Rect = Rect::new(0.0, 0.0, 1140.0, 680.0);
@@ -455,9 +364,8 @@ mod tests {
         can_maximize: true,
         is_maximized: false,
         is_active: true,
-        is_reached: true,
-        is_named: false,
-        cover: None,
+        has_the_settings: false,
+        has_cards: false,
     };
 
     fn measure() -> Measure {
@@ -484,8 +392,8 @@ mod tests {
         tabs
     }
 
-    fn chrome(design: Design, tabs: &Tabs, window: Rect, look: ChromeLook) -> Chrome {
-        Chrome::laid_out(design, tabs, window, &measure(), look)
+    fn chrome(tabs: &Tabs, window: Rect, look: ChromeLook) -> Chrome {
+        Chrome::laid_out(tabs, window, &measure(), look)
     }
 
     fn middle_of(rect: Rect) -> (f32, f32) {
@@ -493,122 +401,123 @@ mod tests {
     }
 
     #[test]
-    fn in_every_design_each_part_is_found_where_it_is() {
-        for design in Design::ALL {
-            let tabs = many(3);
-            let chrome = chrome(design, &tabs, WINDOW, LOOK);
+    fn each_part_is_found_where_it_is() {
+        let tabs = many(3);
+        let chrome = chrome(&tabs, WINDOW, LOOK);
 
-            for wanted in [
-                Part::OpenTab,
-                Part::Settings,
-                Part::Minimize,
-                Part::Maximize,
-                Part::Close,
-            ] {
-                let (x, y) = middle_of(chrome.part_rect(wanted).unwrap());
+        for wanted in [
+            Part::OpenTab,
+            Part::Settings,
+            Part::Minimize,
+            Part::Maximize,
+            Part::Close,
+        ] {
+            let (x, y) = middle_of(chrome.part_rect(wanted).unwrap());
 
-                assert_eq!(chrome.part_at(x, y), Some(wanted), "{design:?}");
-            }
+            assert_eq!(chrome.part_at(x, y), Some(wanted));
+        }
 
-            for tab in tabs.open() {
-                let rect = chrome.tab_rect(tab.id).unwrap();
+        for tab in tabs.open() {
+            let rect = chrome.tab_rect(tab.id).unwrap();
 
-                assert_eq!(
-                    chrome.part_at(rect.x + 3.0, rect.y + rect.height / 2.0),
-                    Some(Part::Tab(tab.id)),
-                    "{design:?}"
+            assert_eq!(
+                chrome.part_at(rect.x + 3.0, rect.y + rect.height / 2.0),
+                Some(Part::Tab(tab.id))
+            );
+        }
+
+        assert_eq!(chrome.part_at(400.0, 300.0), None);
+    }
+
+    #[test]
+    fn the_settings_are_a_tab_of_their_own_that_is_left_by_its_end() {
+        let tabs = many(3);
+        let look = ChromeLook {
+            has_the_settings: true,
+            ..LOOK
+        };
+
+        for width in [320.0, 700.0, 1140.0] {
+            let chrome = chrome(&tabs, Rect { width, ..WINDOW }, look);
+            let settings = chrome.settings.unwrap();
+            let (x, y) = middle_of(chrome.part_rect(Part::LeaveSettings).unwrap());
+            let close = chrome.part_rect(Part::Settings).unwrap();
+
+            assert_eq!(chrome.part_at(x, y), Some(Part::LeaveSettings));
+            assert!(settings.x >= chrome.strip.right() && settings.right() < close.x);
+        }
+
+        assert_eq!(chrome(&tabs, WINDOW, LOOK).settings, None);
+    }
+
+    #[test]
+    fn there_is_room_to_move_the_window_by() {
+        for count in [1, 6, 40] {
+            let chrome = chrome(&many(count), WINDOW, LOOK);
+
+            let empty = (0..1140)
+                .flat_map(|x| (0..680).step_by(3).map(move |y| (x as f32, y as f32)))
+                .filter(|(x, y)| chrome.part_at(*x, *y) == Some(Part::Empty))
+                .count();
+
+            assert!(empty > 150, "{count}: {empty}");
+        }
+    }
+
+    #[test]
+    fn the_focused_tab_is_in_sight_however_many_there_are() {
+        for count in [1, 6, 40] {
+            let mut tabs = many(count);
+
+            for _ in 0..count {
+                tabs.focus_the_next();
+
+                let chrome = chrome(&tabs, WINDOW, LOOK);
+                let rect = chrome
+                    .tabs
+                    .iter()
+                    .find(|placed| placed.id == tabs.focused().id)
+                    .unwrap()
+                    .rect;
+
+                assert!(rect.x >= chrome.strip.x - 0.5, "{count} {rect:?}");
+                assert!(rect.y >= chrome.strip.y - 0.5, "{count} {rect:?}");
+                assert!(
+                    rect.right() <= chrome.strip.right() + 0.5,
+                    "{count} {rect:?} {:?}",
+                    chrome.strip
+                );
+                assert!(
+                    rect.bottom() <= chrome.strip.bottom() + 0.5,
+                    "{count} {rect:?} {:?}",
+                    chrome.strip
                 );
             }
-
-            assert_eq!(chrome.part_at(400.0, 300.0), None, "{design:?}");
         }
     }
 
     #[test]
-    fn in_every_design_there_is_room_to_move_the_window_by() {
-        for design in Design::ALL {
-            for count in [1, 6, 40] {
-                let chrome = chrome(design, &many(count), WINDOW, LOOK);
+    fn a_tab_held_stays_in_the_strip_and_takes_the_place_it_is_over() {
+        let mut tabs = many(3);
 
-                let empty = (0..1140)
-                    .flat_map(|x| (0..680).step_by(3).map(move |y| (x as f32, y as f32)))
-                    .filter(|(x, y)| chrome.part_at(*x, *y) == Some(Part::Empty))
-                    .count();
+        let ids: Vec<_> = tabs.open().iter().map(|tab| tab.id).collect();
 
-                assert!(empty > 150, "{design:?} with {count}: {empty}");
-            }
-        }
-    }
+        tabs.focus(ids[0]);
 
-    #[test]
-    fn in_every_design_the_focused_tab_is_in_sight_however_many_there_are() {
-        for design in Design::ALL {
-            for count in [1, 6, 40] {
-                let mut tabs = many(count);
+        let mut chrome = chrome(&tabs, WINDOW, LOOK);
 
-                for _ in 0..count {
-                    tabs.focus_the_next();
+        let (first, _) = middle_of(chrome.tab_rect(ids[0]).unwrap());
+        let last = chrome.tab_rect(ids[2]).unwrap().right() - 1.0;
 
-                    let chrome = chrome(design, &tabs, WINDOW, LOOK);
-                    let rect = chrome
-                        .tabs
-                        .iter()
-                        .find(|placed| placed.id == tabs.focused().id)
-                        .unwrap()
-                        .rect;
+        assert_eq!(chrome.place_for(ids[0], first), 0);
+        assert_eq!(chrome.place_for(ids[0], last), 2);
 
-                    assert!(
-                        rect.x >= chrome.strip.x - 0.5,
-                        "{design:?} {count} {rect:?}"
-                    );
-                    assert!(
-                        rect.y >= chrome.strip.y - 0.5,
-                        "{design:?} {count} {rect:?}"
-                    );
-                    assert!(
-                        rect.right() <= chrome.strip.right() + 0.5,
-                        "{design:?} {count} {rect:?} {:?}",
-                        chrome.strip
-                    );
-                    assert!(
-                        rect.bottom() <= chrome.strip.bottom() + 0.5,
-                        "{design:?} {count} {rect:?} {:?}",
-                        chrome.strip
-                    );
-                }
-            }
-        }
-    }
+        chrome.hold(ids[0], 9000.0);
 
-    #[test]
-    fn in_every_design_a_tab_held_stays_in_the_strip_and_takes_the_place_it_is_over() {
-        for design in Design::ALL {
-            let mut tabs = many(3);
+        let held = chrome.tabs[0].rect;
 
-            let ids: Vec<_> = tabs.open().iter().map(|tab| tab.id).collect();
-            let look = ChromeLook {
-                is_named: true,
-                ..LOOK
-            };
-
-            tabs.focus(ids[0]);
-
-            let mut chrome = chrome(design, &tabs, WINDOW, look);
-
-            let (first_x, first_y) = middle_of(chrome.tab_rect(ids[0]).unwrap());
-            let last = chrome.tab_rect(ids[2]).unwrap();
-            let (last_x, last_y) = (last.right() - 1.0, last.bottom() - 1.0);
-
-            assert_eq!(chrome.place_for(ids[0], first_x, first_y), 0, "{design:?}");
-            assert_eq!(chrome.place_for(ids[0], last_x, last_y), 2, "{design:?}");
-
-            chrome.hold(ids[0], (9000.0, 9000.0));
-
-            let held = chrome.tabs[0].rect;
-
-            assert!(held.right() <= chrome.strip.right() + 1.0, "{design:?}");
-            assert!(held.bottom() <= chrome.strip.bottom() + 1.0, "{design:?}");
-        }
+        assert!(held.right() <= chrome.strip.right() + 1.0);
+        assert!(held.bottom() <= chrome.strip.bottom() + 1.0);
     }
 
     #[test]
@@ -618,33 +527,21 @@ mod tests {
             ..LOOK
         };
 
-        for design in Design::ALL {
-            let chrome = chrome(design, &many(1), WINDOW, look);
+        let chrome = chrome(&many(1), WINDOW, look);
 
-            assert_eq!(chrome.part_rect(Part::Minimize), None);
-        }
+        assert_eq!(chrome.part_rect(Part::Minimize), None);
     }
 
     #[test]
     fn the_terminal_never_lies_under_what_is_always_there() {
-        for design in Design::ALL {
-            for width in [320.0, 700.0, 1140.0, 2400.0] {
-                let window = Rect { width, ..WINDOW };
-                let look = ChromeLook {
-                    is_reached: false,
-                    ..LOOK
-                };
+        for width in [320.0, 700.0, 1140.0, 2400.0] {
+            let window = Rect { width, ..WINDOW };
+            let chrome = chrome(&many(4), window, LOOK);
+            let shared = chrome.body.shared_with(&chrome.whole);
 
-                let chrome = chrome(design, &many(4), window, look);
-                let shared = chrome.body.shared_with(&chrome.whole);
-
-                assert!(
-                    shared.width * shared.height < 1.0 || design == Design::Hairline,
-                    "{design:?} {width}"
-                );
-                assert!(chrome.body.width > 150.0, "{design:?} {width}");
-                assert!(chrome.body.right() <= width);
-            }
+            assert!(shared.width * shared.height < 1.0, "{width}");
+            assert!(chrome.body.width > 150.0, "{width}");
+            assert!(chrome.body.right() <= width);
         }
     }
 
@@ -663,34 +560,30 @@ mod tests {
         pane_of(&mut tabs, waiting).working = Working::Waiting;
         tabs.focus(focused);
 
-        for design in Design::ALL {
-            let chrome = Chrome::laid_out(design, &tabs, WINDOW, &measure, LOOK);
-            let mut sketch = Sketch::new(&wear, &measure);
+        let chrome = Chrome::laid_out(&tabs, WINDOW, &measure, LOOK);
+        let mut sketch = Sketch::new(&wear, &measure);
 
-            chrome.draw(&tabs, WINDOW, None, LOOK, "ctrl+shift+j", &mut sketch);
+        chrome.draw(&tabs, None, LOOK, &mut sketch);
 
-            let written: Vec<&str> = sketch
-                .shapes
-                .iter()
-                .filter_map(|shape| match shape {
-                    Shape::Text { text, .. } => Some(text.as_str()),
-                    _ => None,
-                })
-                .collect();
+        let written: Vec<&str> = sketch
+            .shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                Shape::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
 
-            assert!(
-                written.iter().all(|text| !text.contains('…')),
-                "{design:?}: {written:?}"
-            );
+        assert!(
+            written.iter().all(|text| !text.contains('…')),
+            "{written:?}"
+        );
 
-            if design != Design::Hairline {
-                assert!(written.contains(&"?"), "{design:?}: {written:?}");
-            }
-        }
+        assert!(written.contains(&"?"), "{written:?}");
     }
 
     #[test]
-    fn every_design_draws_every_state_within_the_window() {
+    fn every_state_is_drawn_within_the_window() {
         let catalog = Catalog::shipped();
         let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
         let measure = measure();
@@ -706,51 +599,28 @@ mod tests {
         ];
 
         for (id, working) in ids.iter().zip(states) {
-            let tab = pane_of(&mut tabs, *id);
-
-            tab.working = working;
-            tab.says = "Asks to run something with a rather long name".to_owned();
-            tab.time = "38s".to_owned();
-            tab.pulse = Some([4; crate::PULSES]);
-            tab.has_just_called = true;
+            pane_of(&mut tabs, *id).working = working;
         }
 
-        for design in Design::ALL {
-            for width in [320.0, 700.0, 1140.0] {
-                for cover in [
-                    None,
-                    Some(Cover::Settings),
-                    Some(Cover::Search),
-                    Some(Cover::Palette),
-                    Some(Cover::Message),
-                    Some(Cover::Question(Some(ids[2]))),
-                    Some(Cover::Question(None)),
-                ] {
-                    let look = ChromeLook { cover, ..LOOK };
-                    let window = Rect { width, ..WINDOW };
+        for width in [320.0, 700.0, 1140.0] {
+            for has_the_settings in [false, true] {
+                let look = ChromeLook {
+                    has_the_settings,
+                    ..LOOK
+                };
+                let window = Rect { width, ..WINDOW };
 
-                    let chrome = chrome(design, &tabs, window, look);
+                let chrome = chrome(&tabs, window, look);
 
-                    let mut sketch = Sketch::new(&wear, &measure);
+                let mut sketch = Sketch::new(&wear, &measure);
 
-                    chrome.draw(
-                        &tabs,
-                        window,
-                        Some(Part::Tab(ids[1])),
-                        look,
-                        "ctrl+shift+j",
-                        &mut sketch,
-                    );
+                chrome.draw(&tabs, Some(Part::Tab(ids[1])), look, &mut sketch);
 
-                    assert!(!sketch.shapes.is_empty());
+                assert!(!sketch.shapes.is_empty());
 
-                    for shape in &sketch.shapes {
-                        if let Shape::Text { x, text, .. } = shape {
-                            assert!(
-                                *x < width && !text.contains('\n'),
-                                "{design:?} {width} {text}"
-                            );
-                        }
+                for shape in &sketch.shapes {
+                    if let Shape::Text { x, text, .. } = shape {
+                        assert!(*x < width && !text.contains('\n'), "{width} {text}");
                     }
                 }
             }

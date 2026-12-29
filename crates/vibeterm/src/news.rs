@@ -4,12 +4,14 @@ use vibeterm_ui::{PaneId, TabId};
 use vibeterm_vt::Event;
 use vibeterm_wayland::Waker;
 
-use crate::{app::Moved, error::Error, house::WindowId, loaded::Loaded};
+use crate::{app::Moved, error::Error, house::WindowId, loaded::Loaded, seeking::Sought};
 
 #[derive(Debug)]
 pub enum News {
     Said { pane: PaneId, event: Event },
-    Ended(PaneId),
+    Ended { pane: PaneId, code: Option<i32> },
+    Asks { pane: PaneId, asked: Option<Asked> },
+    Sought(Box<Sought>),
     Saved(Box<Loaded>),
     IsDark(bool),
     IsStill(bool),
@@ -20,15 +22,28 @@ pub enum News {
     HasGone(TabId),
     CameIn(Box<Moved>),
     IsHidden(bool),
+    IsHeard(bool),
+    HasChanged,
+    AskedFor(u64),
 }
 
 impl News {
     pub fn pane(&self) -> Option<PaneId> {
         match self {
-            Self::Said { pane, .. } | Self::Ended(pane) => Some(*pane),
+            Self::Said { pane, .. } | Self::Ended { pane, .. } | Self::Asks { pane, .. } => {
+                Some(*pane)
+            }
+
             _ => None,
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    pub by: String,
+    pub said: String,
+    pub line: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -13,6 +13,16 @@ pub struct Colours {
 }
 
 impl Colours {
+    pub fn mixed_into(&mut self, other: &Self, mix: impl Fn(Rgb, Rgb) -> Rgb) {
+        self.foreground = mix(self.foreground, other.foreground);
+        self.background = mix(self.background, other.background);
+        self.cursor = mix(self.cursor, other.cursor);
+
+        for (colour, other) in self.indexed.iter_mut().zip(&other.indexed) {
+            *colour = mix(*colour, *other);
+        }
+    }
+
     pub fn is_dark(&self) -> bool {
         let Rgb { red, green, blue } = self.background;
 

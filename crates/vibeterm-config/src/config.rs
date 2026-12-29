@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
 use crate::{
-    Error, FontSize, Keys, Length, Opacity, Result, Sent, Spacing, Stranger, Themes, WheelLines,
+    Error, Families, Features, FontSize, Keys, Length, Opacity, Result, Sent, Spacing, Stranger,
+    Themes, Thickness, WheelLines,
     migration::{MIGRATIONS, brought_up_to_date, newest},
 };
 
@@ -28,16 +29,23 @@ pub struct Config {
     pub send: Sent,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Font {
     pub family: Option<String>,
+    pub bold: Option<String>,
+    pub italic: Option<String>,
+    pub bold_italic: Option<String>,
+    pub fallback: Families,
     pub interface: Option<String>,
     pub size: FontSize,
+    pub weight: Thickness,
+    pub bold_weight: Thickness,
     pub hinting: Hinting,
     pub letter_spacing: Spacing,
     pub line_spacing: Spacing,
     pub ligatures: bool,
+    pub features: Features,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -51,41 +59,9 @@ pub enum Hinting {
     Strong,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Design {
-    Rail,
-    Hairline,
-    #[default]
-    Beside,
-    Ledger,
-    Island,
-}
-
-impl Design {
-    pub const ALL: [Self; 5] = [
-        Self::Rail,
-        Self::Hairline,
-        Self::Beside,
-        Self::Ledger,
-        Self::Island,
-    ];
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Rail => "rail",
-            Self::Hairline => "hairline",
-            Self::Beside => "beside",
-            Self::Ledger => "ledger",
-            Self::Island => "island",
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Window {
-    pub design: Design,
     pub columns: Length,
     pub lines: Length,
     pub padding: u16,
@@ -99,6 +75,7 @@ pub struct Cursor {
     pub shape: CursorShape,
     pub blink: bool,
     pub motion: CursorMotion,
+    pub speed: CursorSpeed,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -112,6 +89,16 @@ pub enum CursorMotion {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
+pub enum CursorSpeed {
+    Slow,
+    #[default]
+    Normal,
+    Fast,
+    Fastest,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum CursorShape {
     #[default]
     Block,
@@ -119,18 +106,43 @@ pub enum CursorShape {
     Underline,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PasteWarning {
+    Never,
+    #[default]
+    Risky,
+    Lines,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Terminal {
     pub scrollback_lines: usize,
     pub shell: Option<PathBuf>,
+    pub editor: Option<String>,
     pub copy_on_select: bool,
     pub asks_before_closing: bool,
+    pub paste_warning: PasteWarning,
+    pub click_moves_cursor: bool,
+    pub password_prompt: bool,
     pub smooth_scrolling: bool,
     pub wheel_lines: WheelLines,
     pub progress_bar: bool,
     pub command_marks: bool,
+    pub shell_marks: bool,
     pub notify_after: u32,
+}
+
+impl CursorSpeed {
+    pub const fn factor(self) -> f32 {
+        match self {
+            Self::Slow => 0.45,
+            Self::Normal => 1.0,
+            Self::Fast => 1.8,
+            Self::Fastest => 3.0,
+        }
+    }
 }
 
 impl Default for Config {
@@ -148,10 +160,30 @@ impl Default for Config {
     }
 }
 
+impl Default for Font {
+    fn default() -> Self {
+        Self {
+            family: None,
+            bold: None,
+            italic: None,
+            bold_italic: None,
+            fallback: Families::default(),
+            interface: None,
+            size: FontSize::default(),
+            weight: Thickness::REGULAR,
+            bold_weight: Thickness::BOLD,
+            hinting: Hinting::default(),
+            letter_spacing: Spacing::default(),
+            line_spacing: Spacing::default(),
+            ligatures: false,
+            features: Features::default(),
+        }
+    }
+}
+
 impl Default for Window {
     fn default() -> Self {
         Self {
-            design: Design::default(),
             columns: Length::COLUMNS,
             lines: Length::LINES,
             padding: DEFAULT_PADDING,
@@ -166,12 +198,17 @@ impl Default for Terminal {
         Self {
             scrollback_lines: DEFAULT_SCROLLBACK,
             shell: None,
+            editor: None,
             copy_on_select: false,
             asks_before_closing: true,
+            paste_warning: PasteWarning::default(),
+            click_moves_cursor: true,
+            password_prompt: true,
             smooth_scrolling: true,
             wheel_lines: WheelLines::default(),
             progress_bar: true,
             command_marks: true,
+            shell_marks: true,
             notify_after: DEFAULT_NOTIFY_AFTER,
         }
     }
@@ -225,7 +262,7 @@ mod tests {
 
     use vibeterm_core::{Key, KeyEvent, Modifiers};
 
-    use super::{Config, CursorShape, Design, Hinting, Settings};
+    use super::{Config, CursorShape, Hinting, Settings};
     use crate::Error;
 
     fn parsed(text: &str) -> crate::Result<Config> {
@@ -285,6 +322,35 @@ mod tests {
     }
 
     #[test]
+    fn features_and_families_are_said_in_a_line_or_a_list() {
+        let line =
+            parsed("[font]\nfeatures = \"zero, ss01 -calt cv02=3\"\nfallback = \"A B, C\"\n")
+                .unwrap()
+                .font;
+        let list = parsed(
+            "[font]\nfeatures = [\"+zero\", \"ss01\", \"-calt\", \"cv02=3\"]\nfallback = [\"A B\", \"C\"]\n",
+        )
+        .unwrap()
+        .font;
+
+        assert_eq!(line, list);
+        assert_eq!(
+            line.features.as_slice(),
+            [(*b"zero", 1), (*b"ss01", 1), (*b"calt", 0), (*b"cv02", 3)]
+        );
+        assert_eq!(line.fallback.as_slice(), ["A B", "C"]);
+
+        for wrong in ["toolong", "ss1", "ss01=x", "-ss01=2", "ss01=70000"] {
+            assert!(
+                parsed(&format!("[font]\nfeatures = \"{wrong}\"\n")).is_err(),
+                "{wrong}"
+            );
+        }
+
+        assert!(parsed("[font]\nweight = 50\n").is_err());
+    }
+
+    #[test]
     fn a_window_and_its_font_are_set_as_other_terminals_set_theirs() {
         let config = parsed(
             "[window]\ncolumns = 100\nlines = 26\n[font]\nsize = 14\nline-spacing = 1\nhinting = \"strong\"\n",
@@ -295,15 +361,6 @@ mod tests {
         assert_eq!(config.window.lines.cells().get(), 26);
         assert_eq!(config.font.line_spacing.pixels(), 1);
         assert_eq!(config.font.hinting, Hinting::Strong);
-    }
-
-    #[test]
-    fn every_design_is_read_by_the_name_it_goes_by() {
-        for design in Design::ALL {
-            let config = parsed(&format!("[window]\ndesign = \"{}\"\n", design.name())).unwrap();
-
-            assert_eq!(config.window.design, design);
-        }
     }
 
     #[test]

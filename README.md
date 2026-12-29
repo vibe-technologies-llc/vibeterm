@@ -17,8 +17,9 @@ A terminal for Wayland, drawn with Vulkan and built for low latency.
 - **It shows what is at work.** A bar along the top for progress, a mark on the tab of an agent that waits for
   you, and a notification when long work ends unwatched.
 - **Smooth, where you want it.** Scrolling glides and the cursor can trail; typing never waits for either.
-- **Yours.** Five designs of the whole interface to switch between, settings that show each change at once
-  beside a plain settings file, and themes that are small TOML files.
+- **For everyone.** Screen readers hear the terminal, the tabs and the settings, and input methods compose where you type.
+- **Yours.** A settings page that shows a font and its size before you choose them, a plain settings file
+  beside it, and themes that are small TOML files.
 
 It runs on Linux under Wayland, and nowhere else.
 
@@ -41,7 +42,7 @@ cargo run --release              # a window
 cargo run --release -- doctor    # what the compositor, the GPU and the fonts offer
 ```
 
-Recipes for Arch, Fedora, Debian and a plain tarball are in [`packaging/`](packaging).
+Recipes for Arch, Fedora, Debian, Flatpak and a plain tarball are in [`packaging/`](packaging).
 
 ## Use
 
@@ -68,6 +69,9 @@ windows share one process, and a second launch opens a window in the first; `--a
 | `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Alt+1` to `Alt+9` | go between tabs |
 | `Ctrl+Shift+J` | go to the tab that waits for you |
 | `Ctrl+Shift+C`, `Ctrl+Shift+V` | copy, paste |
+| `Ctrl+Shift+Space` | select with the keyboard: arrows or `hjkl`, `Shift` or `v` to select, `Enter` to copy |
+| `Ctrl+Shift+G`, `Ctrl+Shift+Y` | open, copy a link, a path or a commit by the letters shown on it |
+| `Ctrl+Shift+S` | open a tab on the host the `ssh` of this one is on |
 | `Ctrl+Shift+F` | search the scrollback |
 | `Shift+PageUp`, `Shift+Home` | scroll back |
 | `Ctrl+Shift+Left`, `Ctrl+Shift+Right` | go to the prompt before, after |
@@ -76,27 +80,33 @@ windows share one process, and a second launch opens a window in the first; `--a
 | `Ctrl++`, `Ctrl+-`, `Ctrl+0` | the size of the text |
 | `Ctrl+,` | the settings, where every key can be changed |
 
-`Ctrl` and a click opens a link. `Shift` keeps the mouse from a program that asked for it. `Alt` selects a
+`Ctrl` and a click opens a link, or a path in your editor at the line written after it. A click in the line you are
+typing puts the cursor there. `Shift` keeps the mouse from a program that asked for it. `Alt` selects a
 block.
 
 Going between prompts, copying output and the marks beside prompts need a shell that says where its prompts
-are (OSC 133). fish does unasked.
+are (OSC 133). fish does by itself, and vibeterm teaches bash and zsh as it starts them, without touching their
+files; `shell-marks = false` leaves them alone.
+
+### What is asked, and what is never done
+
+- **A paste that would run at once, or hides characters, is shown before it goes anywhere.**
+- **A path is given to your editor as it is, never to a shell**, and only if it is there. Of a file that might
+  run as a program, only the folder is opened.
+- **ssh is yours.** The hosts of `~/.ssh/config` are found by `Ctrl+Shift+P`. A link to a host asks first and can
+  name nothing but a user, a host and a port. Nothing is copied to a host or run on it, and no password is seen or
+  kept. A second tab to the same host leaves out forwarded ports and agents, and refuses to repeat an option that
+  runs a command. A connection that fails keeps its tab, and `Enter` tries again.
+- **A program on another host cannot name files on yours**, for pictures or for paths.
+- **The prompt of `sudo` is drawn with a lock and a dot for each letter**, and only where the kernel says the program
+  asking runs as root. What you type goes to it alone; vibeterm keeps the count, not the letters.
 
 ## Settings
 
 `Ctrl+,` opens them. They are kept in `~/.config/vibeterm/config.toml`, which is taken up as soon as it is
 saved; whatever it leaves out keeps its default. `man vibeterm-config` lists every key.
 
-Typing in the settings finds one by its name, and striking a chord finds what it does. How everything looks
-is the first of them, `design`:
-
-| Design | Tabs | Settings |
-|---|---|---|
-| `rail` | a column at the right that says what each tab is doing | in place of the terminal |
-| `hairline` | a thin line above, which opens under the pointer | a palette to type in |
-| `beside` | a strip above | beside the terminal, which shows each change |
-| `ledger` | numbered cells along the bottom | a table of the file's own keys |
-| `island` | one floating shape that turns into whatever is asked | tiles with a picture of each choice |
+Typing in the settings finds one by its name, and striking a chord finds what it does.
 
 ```toml
 theme = "vibe-dark"
@@ -107,6 +117,8 @@ interface = "Inter"       # tabs and settings
 size = 12
 hinting = "desktop"       # or none, slight, full, strong
 ligatures = false
+features = "zero, ss01"
+weight = 400
 line-spacing = 0
 
 [window]
@@ -123,6 +135,7 @@ open-tab = ["ctrl+shift+t", "ctrl+shift+enter"]
 
 [terminal]
 scrollback-lines = 10000
+editor = "nvim"           # or "code", or "ed {path}:{line}"
 smooth-scrolling = true
 
 [send]

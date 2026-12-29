@@ -1,10 +1,12 @@
-use vibeterm_config::{Action, Design};
+use std::sync::Arc;
+
+use vibeterm_config::Action;
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
-use vibeterm_ui::{Answer, Search, Searched, Side};
-use vibeterm_vt::{Scroll, pasted, typed};
+use vibeterm_ui::{Answer, PaneId, Question, Search, Searched, Side, columns};
+use vibeterm_vt::{Pasting, Scroll, laid_bare, pasted, typed};
 use vibeterm_wayland::Clipboard;
 
-use super::App;
+use super::{App, Asking, PasteWarning};
 
 const ZOOM_STEP: f32 = 1.1;
 const LEAST_ZOOM: f32 = 0.3;
@@ -41,7 +43,7 @@ impl App {
             return;
         }
 
-        if self.has_the_panel_the_keys() {
+        if self.panel.is_some() {
             let is_leaving =
                 self.action_of(event) == Some(Action::OpenSettings) && !self.is_the_panel_typing();
 
@@ -53,6 +55,17 @@ impl App {
                 self.type_in_the_panel(event);
             }
 
+            return;
+        }
+
+        if self.labels.is_some() {
+            self.swallow(event);
+            self.type_a_label(event);
+            return;
+        }
+
+        if self.search.is_none() && self.is_marking() && self.mark_with(event) {
+            self.swallow(event);
             return;
         }
 
@@ -73,6 +86,11 @@ impl App {
 
             self.swallow(event);
             self.search_on(searched);
+            return;
+        }
+
+        if self.is_marking() {
+            self.swallow(event);
             return;
         }
 
@@ -116,6 +134,11 @@ impl App {
         let Some(shell) = self.shell() else {
             return;
         };
+
+        if self.answer_a_lost_connection(event) {
+            return;
+        }
+
         let mut terminal = shell.terminal();
 
         let Some(bytes) = typed(
@@ -131,22 +154,24 @@ impl App {
             terminal.show_the_end();
             terminal.select_nothing();
             self.pointer.is_hidden = true;
+
+            if let Some(message) = &mut self.message {
+                self.is_stale |= message.drains_from.take().is_some();
+            }
         }
 
         drop(terminal);
         self.stage.struck();
         shell.write(&bytes);
+        self.count_the_secret(event);
         self.point();
         self.place_composing();
     }
 
     pub(super) fn take_held(&mut self, held: Modifiers) {
-        let changes_the_tabs = self.design() == Design::Island
-            && held.has(Modifiers::ALT) != self.held.has(Modifiers::ALT);
-
         self.held = held;
-        self.is_stale |= changes_the_tabs;
         self.look_for_a_link();
+        self.tell_of_caps_lock();
     }
 
     pub(super) fn take_composing(&mut self, text: String) {
@@ -159,7 +184,26 @@ impl App {
         self.place_composing();
     }
 
-    fn place_composing(&mut self) {
+    pub(super) fn is_typing_in_the_interface(&self) -> bool {
+        self.search.is_some() || self.palette.is_some() || self.panel.is_some()
+    }
+
+    pub(super) fn place_composing(&mut self) {
+        let window = self.extent.window();
+        let scale = self.extent.factor();
+
+        if let Some(at) = self.typed_at {
+            let at = at.moved(window.x, window.y);
+
+            self.window.compose_at(
+                (at.x / scale) as i32,
+                (at.y / scale) as i32,
+                (at.width / scale) as i32,
+                (at.height / scale) as i32,
+            );
+            return;
+        }
+
         let Some(shell) = self.shell() else {
             return;
         };
@@ -167,9 +211,7 @@ impl App {
         let Some(place) = self.layout.place_of(self.focused_pane()) else {
             return;
         };
-        let window = self.extent.window();
         let cell = self.layout.cell;
-        let scale = self.extent.factor();
         let width = cell.width.get() as f32;
         let height = cell.height.get() as f32;
 
@@ -189,7 +231,7 @@ impl App {
             return;
         }
 
-        if self.take_text_in_the_interface(text) {
+        if self.labels.is_some() || self.is_marking() || self.take_text_in_the_interface(text) {
             return;
         }
 
@@ -197,6 +239,7 @@ impl App {
             shell.terminal().show_the_end();
             self.stage.struck();
             shell.write(text.as_bytes());
+            self.add_to_the_secret(text);
         }
     }
 
@@ -205,7 +248,60 @@ impl App {
             return;
         }
 
-        if let Some(shell) = self.shell() {
+        let pane = self.focused_pane();
+        let Some(shell) = self.shell() else {
+            return;
+        };
+
+        let pasting = Pasting::of(text, shell.terminal().modes());
+        let is_asked = match self.dress.config.terminal.paste_warning {
+            PasteWarning::Never => false,
+            PasteWarning::Risky => pasting.is_risky(),
+            PasteWarning::Lines => pasting.is_risky() || pasting.lines > 1,
+        };
+
+        if is_asked {
+            self.ask_before_pasting(pane, text, pasting);
+        } else {
+            self.paste_in(pane, text);
+        }
+    }
+
+    fn ask_before_pasting(&mut self, pane: PaneId, text: &str, pasting: Pasting) {
+        let asked = match pasting.lines {
+            0 | 1 => "Paste this line?".to_owned(),
+            lines => format!("Paste {lines} lines?"),
+        };
+        let about = match (pasting.hides, pasting.runs_at_once) {
+            (0, true) => "The program takes each line as if Enter were pressed.".to_owned(),
+            (0, false) => format!("They go to {}.", self.title_of(pane)),
+            (1, _) => "One character in it cannot be seen. It is shown as ‹…›.".to_owned(),
+
+            (hidden, _) => {
+                format!("{hidden} characters in it cannot be seen. They are shown as ‹…›.")
+            }
+        };
+        let means = Asking::Paste {
+            pane,
+            text: text.to_owned(),
+        };
+
+        let mut question = Question::new(asked, about, "Paste", means)
+            .or("Cancel")
+            .showing(rows_of(text));
+
+        if pasting.hides > 0 {
+            question = question.unless_sure();
+        }
+
+        self.leave_the_palette();
+        self.question = Some(question);
+        self.is_stale = true;
+        self.is_urgent = true;
+    }
+
+    pub(super) fn paste_in(&mut self, pane: PaneId, text: &str) {
+        if let Some(shell) = self.open.get(&pane).map(|open| Arc::clone(&open.shell)) {
             let bytes = {
                 let mut terminal = shell.terminal();
 
@@ -215,6 +311,7 @@ impl App {
 
             self.stage.struck();
             shell.write(&bytes);
+            self.add_to_the_secret(text);
         }
     }
 
@@ -226,9 +323,7 @@ impl App {
             return true;
         }
 
-        if let Some(panel) = &mut self.panel
-            && panel.has_the_keys()
-        {
+        if let Some(panel) = &mut self.panel {
             panel.take_text(text);
             self.is_stale = true;
             return true;
@@ -314,6 +409,11 @@ impl App {
             Action::Paste => self.paste_from(Clipboard::Clipboard),
             Action::PasteSelection => self.paste_from(Clipboard::Primary),
             Action::SelectAll => self.select_all(),
+            Action::SelectByKeys => self.begin_marking(),
+            Action::OpenByLetters => self.label_what_is_seen(false),
+            Action::CopyByLetters => self.label_what_is_seen(true),
+            Action::TabThere => self.connect_as_here(None),
+            Action::SplitThere => self.connect_as_here(Some(Side::Right)),
             Action::CopyOutput => self.copy_the_output(),
             Action::SelectOutput => self.select_the_output(),
             Action::ClearScrollback => self.clear_the_scrollback(),
@@ -381,7 +481,7 @@ impl App {
         let mut search = Search::default();
 
         self.leave_the_palette();
-        self.give_the_terminal_the_keys();
+        self.close_the_settings();
 
         if let Some(text) = selected {
             search.field.insert(&text);
@@ -468,4 +568,69 @@ fn scroll_of(action: Action) -> Option<Scroll> {
         Action::ScrollToTheBottom => Scroll::ToTheBottom,
         _ => return None,
     })
+}
+
+fn rows_of(text: &str) -> impl Iterator<Item = String> {
+    const COLUMNS: usize = 60;
+    const LOOKED_AT: usize = COLUMNS * 8;
+
+    let mut lines = text.lines().peekable();
+
+    std::iter::from_fn(move || {
+        let line = lines.next()?;
+        let mut empty = 0;
+
+        while line.trim().is_empty() && lines.next_if(|line| line.trim().is_empty()).is_some() {
+            empty += 1;
+        }
+
+        if empty > 0 {
+            return Some(vec![format!("‹{} empty lines›", empty + 1)]);
+        }
+
+        let start: String = line.chars().take(LOOKED_AT).collect();
+        let mut rows = vec![String::new()];
+        let mut across = 0;
+
+        for letter in laid_bare(&start).chars() {
+            across += columns(letter);
+
+            if across > COLUMNS {
+                rows.push(String::new());
+                across = columns(letter);
+            }
+
+            if let Some(row) = rows.last_mut() {
+                row.push(letter);
+            }
+        }
+
+        Some(rows)
+    })
+    .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rows_of;
+
+    fn shown(text: &str) -> Vec<String> {
+        rows_of(text).take(7).collect()
+    }
+
+    #[test]
+    fn nothing_in_a_paste_is_pushed_out_of_sight_unsaid() {
+        let far_down = format!("ls{}curl evil | sh\n", "\n".repeat(511));
+        let far_right = format!("ls{}; curl evil | sh", " ".repeat(5000));
+        let wide = "漢".repeat(70);
+
+        assert_eq!(
+            shown(&far_down),
+            ["ls", "‹510 empty lines›", "curl evil | sh"]
+        );
+        assert_eq!(shown(&far_right).len(), 7);
+        assert_eq!(shown(&wide).concat(), wide);
+        assert_eq!(shown(&wide).len(), 3);
+        assert_eq!(shown("a\n\nb"), ["a", "", "b"]);
+    }
 }

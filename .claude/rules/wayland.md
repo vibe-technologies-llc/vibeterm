@@ -26,6 +26,8 @@ paths:
   is a loop without end.
 - **The clipboard is read and written without waiting**: a slow or silent peer on the pipe never holds the
   window thread. What we copied ourselves is pasted without asking the compositor.
+- **What is dropped goes to the pane under it**, where it was let go of and not where the keys were (`Source::Dropped`).
+- **Fingers that leave a touchpad are told of** (`Pointed::Lifted`), and only fingers: a wheel has no end to tell.
 - **The pointer is hidden while typing**, and is the theme's by the cursor-shape protocol.
 - **The renderer is dropped before the `Window`**, whose surface it draws on.
 - **Every window shares one connection** (`Wire`) and has a queue, a seat and a clipboard of its own. The

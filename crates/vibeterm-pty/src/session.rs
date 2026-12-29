@@ -3,10 +3,11 @@ use std::{
     ffi::OsString,
     fs, io,
     io::{Read, Write},
-    os::fd::{AsFd, OwnedFd},
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
     path::{Path, PathBuf},
     process::Child,
     sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
 };
 
 use parking_lot::Mutex;
@@ -15,14 +16,19 @@ use pty_process::{
     blocking::{Command, Pty},
 };
 use rustix::{
-    event::{EventfdFlags, PollFd, PollFlags, eventfd, poll},
+    event::{EventfdFlags, PollFd, PollFlags, Timespec, eventfd, poll},
     io::{Errno, ioctl_fionbio},
     process::{Pid, PidfdFlags, Signal, kill_process_group, pidfd_open},
     termios::tcgetpgrp,
 };
 use vibeterm_core::{CellSize, GridSize};
 
-use crate::{Error, Result, signals};
+use crate::{
+    Error, Result,
+    front::process_file,
+    sandbox::{is_sandboxed, start_on_the_host},
+    signals,
+};
 
 const SHELL_VARIABLE: &str = "SHELL";
 const SHELL_UNLESS_SAID: &str = "/bin/sh";
@@ -37,6 +43,7 @@ const SPOKEN: [(&str, &str); 4] = [
 pub struct Program {
     pub path: PathBuf,
     pub args: Vec<OsString>,
+    pub environment: Vec<(OsString, OsString)>,
 }
 
 impl Program {
@@ -59,6 +66,7 @@ impl Program {
         Self {
             path,
             args: Vec::new(),
+            environment: Vec::new(),
         }
     }
 }
@@ -87,6 +95,20 @@ impl Session {
         pty.resize(told(grid, cell))
             .map_err(|source| Error::Resize { source })?;
 
+        let folder = folder.filter(|folder| folder.is_dir());
+
+        if is_sandboxed() {
+            let child =
+                start_on_the_host(program, folder, &SPOKEN, &terminal).map_err(|source| {
+                    Error::Start {
+                        program: program.path.clone(),
+                        source: source.into(),
+                    }
+                })?;
+
+            return Self::with(pty, child);
+        }
+
         let mut command = Command::new(&program.path).args(&program.args);
 
         if let Some(environment) = environment {
@@ -97,10 +119,16 @@ impl Session {
 
         command = command
             .envs(SPOKEN)
+            .envs(
+                program
+                    .environment
+                    .iter()
+                    .map(|(name, value)| (name, value)),
+            )
             .env_remove("XDG_ACTIVATION_TOKEN")
             .env_remove("DESKTOP_STARTUP_ID");
 
-        if let Some(folder) = folder.filter(|folder| folder.is_dir()) {
+        if let Some(folder) = folder {
             command = command.current_dir(folder);
         }
 
@@ -111,6 +139,10 @@ impl Session {
             source,
         })?;
 
+        Self::with(pty, child)
+    }
+
+    fn with(pty: Pty, child: Child) -> Result<Self> {
         let leader = Pid::from_child(&child);
         let watch_error = |error: Errno| Error::Watch {
             source: error.into(),
@@ -235,6 +267,10 @@ impl Session {
         result
     }
 
+    pub(crate) fn terminal(&self) -> BorrowedFd<'_> {
+        self.pty.as_fd()
+    }
+
     pub fn running(&self) -> Option<String> {
         let foreground = tcgetpgrp(self.pty.as_fd()).ok()?;
 
@@ -248,6 +284,10 @@ impl Session {
     }
 
     pub fn folder(&self) -> Option<PathBuf> {
+        if is_sandboxed() {
+            return None;
+        }
+
         let foreground = tcgetpgrp(self.pty.as_fd()).unwrap_or(self.leader);
 
         [foreground, self.leader]
@@ -272,13 +312,19 @@ impl Session {
         let _ = self.child.lock().wait();
     }
 
+    pub fn code_it_ended_with(&self, within: Duration) -> Option<i32> {
+        let mut watched = [PollFd::new(&self.exited, PollFlags::IN)];
+        let within = Timespec::try_from(within).ok()?;
+
+        match poll(&mut watched, Some(&within)) {
+            Ok(1..) => self.child.lock().try_wait().ok()??.code(),
+            _ => None,
+        }
+    }
+
     fn wake(&self) {
         let _ = rustix::io::write(&self.woken, &1_u64.to_ne_bytes());
     }
-}
-
-fn process_file(process: Pid, file: &str) -> PathBuf {
-    PathBuf::from(format!("/proc/{}/{file}", process.as_raw_nonzero()))
 }
 
 fn is_the_end(error: &io::Error) -> bool {
@@ -327,6 +373,7 @@ mod tests {
         let program = Program {
             path: PathBuf::from("/bin/sh"),
             args: vec!["-c".into(), script.into()],
+            environment: Vec::new(),
         };
 
         Session::start(&program, None, None, GridSize::CLASSIC, CELL).unwrap()
@@ -372,10 +419,7 @@ mod tests {
 
     #[test]
     fn a_program_that_is_not_there_is_named() {
-        let nowhere = Program {
-            path: PathBuf::from("/nowhere/shell"),
-            args: Vec::new(),
-        };
+        let nowhere = Program::shell(PathBuf::from("/nowhere/shell"));
 
         assert!(matches!(
             Session::start(&nowhere, None, None, GridSize::CLASSIC, CELL).map(|_| ()),
@@ -418,6 +462,77 @@ mod tests {
         let session = started("trap 'echo heard; exit' INT; kill -INT $$; echo deaf");
 
         assert_eq!(all_it_wrote(&session), "heard\r\n");
+    }
+
+    #[test]
+    fn a_program_that_only_calls_itself_sudo_is_not_who_asks_for_a_password() {
+        let session = started(
+            "set -m; mkdir -p /tmp/vibeterm-$$; ln -s /bin/sh /tmp/vibeterm-$$/sudo; \
+             /tmp/vibeterm-$$/sudo -c 'stty -echo; echo ready; read word'; \
+             rm -r /tmp/vibeterm-$$",
+        );
+        let mut greeting = [0; 7];
+        let mut read = 0;
+
+        while read < greeting.len() {
+            read += session.read(&mut greeting[read..]).unwrap();
+        }
+
+        let in_front = session.all_in_front();
+
+        assert!(session.hides_what_is_typed());
+        assert_eq!(in_front[0].name, "sudo");
+        assert_eq!(in_front[0].arguments().unwrap()[1], "-c");
+        assert_eq!(session.who_may_ask_for_a_password(), None);
+        assert!(!session.leads_elsewhere());
+
+        session.write(b"\n").unwrap();
+        all_it_wrote(&session);
+    }
+
+    #[test]
+    fn a_program_that_leads_elsewhere_is_followed_through_a_script_and_another_session() {
+        let folder = std::env::temp_dir().join(format!("vibeterm-led-{}", std::process::id()));
+        let far = folder.join("ssh");
+
+        std::fs::create_dir_all(&folder).unwrap();
+        std::os::unix::fs::symlink("/bin/sleep", &far).unwrap();
+
+        let session = started(&format!(
+            "echo ready; setsid -w {} 5; echo over",
+            far.display()
+        ));
+        let begun = Instant::now();
+        let mut greeting = [0; 7];
+
+        session.read(&mut greeting).unwrap();
+
+        while !session.leads_elsewhere() && begun.elapsed() < Duration::from_secs(4) {
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        let is_led = session.leads_elsewhere();
+
+        session.hang_up();
+        std::fs::remove_dir_all(&folder).unwrap();
+
+        assert!(is_led);
+    }
+
+    #[test]
+    fn the_code_a_program_ended_with_is_known_once_it_has() {
+        let session = started("exit 255");
+
+        all_it_wrote(&session);
+
+        assert_eq!(
+            session.code_it_ended_with(Duration::from_secs(5)),
+            Some(255)
+        );
+        assert_eq!(
+            started("sleep 9").code_it_ended_with(Duration::from_millis(1)),
+            None
+        );
     }
 
     #[test]

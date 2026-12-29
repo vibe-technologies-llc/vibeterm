@@ -85,7 +85,7 @@ use crate::{
     Arrived, Can, Carried, Carrier, Clipboard, Configured, Dragged, Event, Pointed, PointerButton,
     Sides, States, Waker,
     carrying::{OfATab, kind_of_a_tab},
-    keyboard::Keyboard,
+    keyboard::{Keys, SetTo, Weights},
     transfer::{self, FILES, Source, TEXT},
     window::SCALE_ONE,
 };
@@ -109,7 +109,9 @@ struct Scrolled {
     steps_across: f64,
     steps_down: f64,
     is_smooth: bool,
+    is_by_a_finger: bool,
     has_moved: bool,
+    has_stopped: bool,
 }
 
 #[derive(Debug, Default)]
@@ -130,7 +132,7 @@ pub struct State {
     pub(crate) surface: Option<WlSurface>,
     pub(crate) activation: Option<XdgActivationV1>,
     pub(crate) keyboard: Option<WlKeyboard>,
-    pub(crate) keys: Option<Keyboard>,
+    pub(crate) keys: Keys,
     pub(crate) repeat: Option<Repeat>,
     pub(crate) every: Option<Duration>,
     pub(crate) delay: Duration,
@@ -165,6 +167,7 @@ pub struct State {
 struct Drop {
     offer: WlDataOffer,
     serial: u32,
+    at: (f64, f64),
     is_a_tab: bool,
     is_accepted: bool,
 }
@@ -192,13 +195,13 @@ impl AnyOffer {
 }
 
 impl State {
-    pub fn new(arrived: Sender<Arrived>, waker: Waker) -> Self {
+    pub fn new(arrived: Sender<Arrived>, waker: Waker, set_to: SetTo) -> Self {
         Self {
             events: Vec::new(),
             surface: None,
             activation: None,
             keyboard: None,
-            keys: None,
+            keys: Keys::read_by(set_to),
             repeat: None,
             every: None,
             delay: Duration::from_millis(600),
@@ -297,7 +300,7 @@ impl State {
     fn stroke(&mut self, code: u32, stroke: Stroke) {
         if let Some(event) = self
             .keys
-            .as_mut()
+            .once_read()
             .and_then(|keys| keys.stroked(code, stroke))
         {
             self.events.push(Event::Key(event));
@@ -563,7 +566,7 @@ impl Dispatch<WlKeyboard, ()> for State {
                         keymap.pop();
                     }
 
-                    state.keys = Keyboard::read(&keymap);
+                    state.keys.begin_to_read(keymap);
                 }
             }
 
@@ -584,10 +587,7 @@ impl Dispatch<WlKeyboard, ()> for State {
                 state.has_the_keys = false;
                 state.repeat = None;
 
-                if let Some(keys) = &mut state.keys {
-                    keys.forget_what_is_composed();
-                }
-
+                state.keys.forget_what_is_composed();
                 state.events.push(Event::Focused(false));
             }
 
@@ -608,7 +608,7 @@ impl Dispatch<WlKeyboard, ()> for State {
                     return;
                 }
 
-                let repeats = state.keys.as_ref().is_some_and(|keys| keys.repeats(key));
+                let repeats = state.keys.once_read().is_some_and(|keys| keys.repeats(key));
 
                 if repeats && state.every.is_some() {
                     state.repeat = Some(Repeat {
@@ -627,13 +627,14 @@ impl Dispatch<WlKeyboard, ()> for State {
                 mods_locked,
                 group,
             } => {
-                if let Some(keys) = &mut state.keys {
-                    keys.hold(mods_depressed, mods_latched, mods_locked, group);
-                }
+                let held = state.keys.hold(Weights {
+                    pressed: mods_depressed,
+                    latched: mods_latched,
+                    locked: mods_locked,
+                    group,
+                });
 
                 if state.has_the_keys {
-                    let held = state.keys.as_ref().map(Keyboard::modifiers);
-
                     state.serial = serial;
                     state.events.extend(held.map(Event::Held));
                 }
@@ -768,7 +769,13 @@ impl Dispatch<WlPointer, ()> for State {
             } => {
                 state.scrolled.is_smooth =
                     matches!(source, AxisSource::Finger | AxisSource::Continuous);
+                state.scrolled.is_by_a_finger = source == AxisSource::Finger;
             }
+
+            wl_pointer::Event::AxisStop {
+                axis: WEnum::Value(Axis::VerticalScroll),
+                ..
+            } => state.scrolled.has_stopped = true,
 
             wl_pointer::Event::Frame => state.scroll(),
             _ => {}
@@ -779,6 +786,10 @@ impl Dispatch<WlPointer, ()> for State {
 impl State {
     fn scroll(&mut self) {
         let scrolled = std::mem::take(&mut self.scrolled);
+
+        if scrolled.has_stopped && scrolled.is_by_a_finger {
+            self.events.push(Event::Pointer(Pointed::Lifted));
+        }
 
         if !scrolled.has_moved && scrolled.steps_across == 0.0 && scrolled.steps_down == 0.0 {
             return;
@@ -867,15 +878,22 @@ impl Dispatch<WlDataDevice, ()> for State {
                 state.drop = Some(Drop {
                     offer,
                     serial,
+                    at: (x, y),
                     is_a_tab,
                     is_accepted: false,
                 });
             }
 
-            wl_data_device::Event::Motion { x, y, .. }
-                if state.drop.as_ref().is_some_and(|drop| drop.is_a_tab) =>
-            {
-                state.events.push(Event::Dragged(Dragged::Over { x, y }));
+            wl_data_device::Event::Motion { x, y, .. } => {
+                let Some(drop) = &mut state.drop else {
+                    return;
+                };
+
+                drop.at = (x, y);
+
+                if drop.is_a_tab {
+                    state.events.push(Event::Dragged(Dragged::Over { x, y }));
+                }
             }
 
             wl_data_device::Event::Leave => {
@@ -902,6 +920,7 @@ impl State {
     fn take_the_drop(&mut self) {
         let Some(Drop {
             offer,
+            at: (x, y),
             is_a_tab,
             is_accepted,
             ..
@@ -937,7 +956,10 @@ impl State {
             transfer::receive(
                 from,
                 kind == FILES,
-                Source::Dropped,
+                Source::Dropped {
+                    x: x as i32,
+                    y: y as i32,
+                },
                 self.arrived.clone(),
                 self.waker.clone(),
             );

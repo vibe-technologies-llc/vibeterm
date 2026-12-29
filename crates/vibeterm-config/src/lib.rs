@@ -3,6 +3,7 @@ mod change;
 mod chord;
 mod config;
 mod error;
+mod features;
 mod font_size;
 mod keys;
 mod migration;
@@ -12,14 +13,15 @@ mod stranger;
 mod themes;
 
 pub use crate::{
-    bounded::{Length, Spacing, WheelLines},
+    bounded::{Length, Spacing, Thickness, WheelLines},
     change::{Change, Said},
     chord::Chord,
     config::{
-        Config, Cursor, CursorMotion, CursorShape, Design, Font, Hinting, Settings, Terminal,
-        Window,
+        Config, Cursor, CursorMotion, CursorShape, CursorSpeed, Font, Hinting, PasteWarning,
+        Settings, Terminal, Window,
     },
     error::{Error, Result},
+    features::{Families, Features},
     font_size::FontSize,
     keys::{Action, Chords, Keys},
     opacity::Opacity,

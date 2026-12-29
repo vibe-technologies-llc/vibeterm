@@ -16,6 +16,7 @@ struct Frame
     float2 window_size;
     float radius;
     float cell_width;
+    float2 moved;
 };
 
 static const uint FILL = 0;
@@ -221,7 +222,7 @@ Corner quad_corner(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIns
     float2 pixel = quad.at + quad.size * CORNERS[vertex];
     Corner corner;
 
-    corner.position = float4(pixel / frame.screen * 2.0 - 1.0, 0.0, 1.0);
+    corner.position = float4((pixel + frame.moved) / frame.screen * 2.0 - 1.0, 0.0, 1.0);
     corner.pixel = pixel;
     corner.quad = instance;
 
@@ -235,7 +236,7 @@ float4 quad_pixel(Corner corner) : SV_Target
     float2 pixel = corner.pixel;
     float2 within = pixel - quad.at;
     float4 colour = unpacked(quad.colour);
-    float shown = within_box(pixel, frame.window_at, frame.window_size, frame.radius);
+    float shown = within_box(pixel + frame.moved, frame.window_at, frame.window_size, frame.radius);
 
     if (quad.kind == FILL)
         shown *= colour.a * within_box(pixel, quad.at, quad.size, quad.extra);

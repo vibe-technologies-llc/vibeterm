@@ -1,5 +1,3 @@
-use vibeterm_config::Design;
-
 use crate::{Along, Glider, Measure, Moving, PaneId, Rect, Sketch, Tint};
 
 const REACH: f32 = 10.0;
@@ -19,12 +17,11 @@ pub struct Scrollbar {
     pub within: Rect,
     pub is_pointed: bool,
     pane: PaneId,
-    design: Design,
     is_beside_the_text: bool,
 }
 
 impl Scrollbar {
-    pub fn of(pane: PaneId, design: Design, body: Rect, margin: f32, measure: &Measure) -> Self {
+    pub fn of(pane: PaneId, body: Rect, margin: f32, measure: &Measure) -> Self {
         let width = measure.of(REACH);
 
         Self {
@@ -35,7 +32,6 @@ impl Scrollbar {
             },
             is_pointed: false,
             pane,
-            design,
             is_beside_the_text: margin >= measure.of(NARROWEST_MARGIN),
         }
     }
@@ -58,20 +54,8 @@ impl Scrollbar {
             return;
         }
 
-        let (width, wide, aside, opacity) = match self.design {
-            Design::Hairline => (2.0, 5.0, 0.0, 0.5),
-            Design::Ledger => (5.0, 9.0, 0.0, 0.3),
-            _ => (4.0, 7.0, 2.0, 0.3),
-        };
-        let tick = match self.design {
-            Design::Hairline => 5.0,
-            Design::Ledger => 9.0,
-            _ => 4.0,
-        };
-        let is_round = !matches!(self.design, Design::Hairline | Design::Ledger);
-
-        let width = on.of(if self.is_pointed { wide } else { width }).max(1.0);
-        let right = self.within.right() - on.of(aside);
+        let width = on.of(if self.is_pointed { 7.0 } else { 4.0 }).max(1.0);
+        let right = self.within.right() - on.of(2.0);
         let whole = (at.lines_kept + at.rows) as f32;
         let height = (self.within.height * at.rows as f32 / whole)
             .max(on.of(LEAST))
@@ -84,13 +68,12 @@ impl Scrollbar {
             who: Glider::Scrollbar(self.pane),
             along: Along::Across,
             rect: Rect::new(right - width, top.round(), width, height.round()),
-            tint: Tint::solid(on.wear.text).faded(if self.is_pointed { 0.55 } else { opacity }),
-            radius: if is_round { width / 2.0 } else { 0.0 },
-            lifted: None,
+            tint: Tint::solid(on.wear.text).faded(if self.is_pointed { 0.55 } else { 0.3 }),
+            radius: width / 2.0,
             is_held: false,
         });
 
-        let tick = on.of(tick);
+        let tick = on.of(4.0);
         let tall = on.of(2.0).max(1.0);
 
         for place in at.failed {
@@ -107,8 +90,6 @@ impl Scrollbar {
 
 #[cfg(test)]
 mod tests {
-    use vibeterm_config::Design;
-
     use super::Scrollbar;
     use crate::{Measure, PaneId, Rect};
 
@@ -118,13 +99,13 @@ mod tests {
         let measure = Measure::like(1.0, 8.0, 18.0);
 
         let pane = PaneId::another();
-        let bar = Scrollbar::of(pane, Design::Beside, body, 8.0, &measure);
+        let bar = Scrollbar::of(pane, body, 8.0, &measure);
 
         assert!(bar.is_at(795.0, 100.0));
         assert!(!bar.is_at(700.0, 100.0));
         assert_eq!(bar.lines_above_at(36.0, 1000, 20), 1000);
         assert_eq!(bar.lines_above_at(436.0, 1000, 20), 0);
         assert!((480..=520).contains(&bar.lines_above_at(236.0, 1000, 20)));
-        assert!(!Scrollbar::of(pane, Design::Beside, body, 0.0, &measure).is_at(795.0, 100.0));
+        assert!(!Scrollbar::of(pane, body, 0.0, &measure).is_at(795.0, 100.0));
     }
 }

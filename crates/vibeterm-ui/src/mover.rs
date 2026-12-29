@@ -1,8 +1,8 @@
 mod spring;
+mod tiling;
 
 use std::{
     collections::{HashMap, HashSet},
-    f32::consts::TAU,
     mem::{self, Discriminant, discriminant},
     ops::Range,
     time::{Duration, Instant},
@@ -10,29 +10,29 @@ use std::{
 
 use spring::GOES;
 pub use spring::{COMES, Spring};
-use vibeterm_config::{CursorMotion, Design};
+use tiling::Tiling;
+pub use tiling::{Seen, Tile, Tiled, Tiles};
+use vibeterm_config::CursorMotion;
 use vibeterm_core::Rgb;
 
-use crate::{Along, Coming, Entrance, Glider, Lifted, Moving, Rect, Shape, Size, Tint};
+use crate::{Along, Coming, Entrance, Glider, Moving, PaneId, Rect, Shape, Tint};
 
-const A_FRAME: Duration = Duration::from_millis(16);
 const A_STEP_AROUND: Duration = Duration::from_millis(300);
-const A_STEP_OF_THE_SPINNER: Duration = Duration::from_millis(110);
 const A_HOP: Duration = Duration::from_millis(1100);
-const THERE_AND_BACK: Duration = Duration::from_millis(2400);
 const LONGEST_STEP: f32 = 0.05;
 const FIRST_STEP: f32 = 0.008;
 const NEAR: f32 = 0.25;
 const NEARLY_THERE: f32 = 0.004;
-const GLOW: f32 = 0.2;
+const LIGHTS_UP: f32 = 54.0;
+const LEADS: f32 = 1.55;
+const FOLLOWS: f32 = 0.8;
+const DEEP: f32 = 1e5;
 const RESTING_SQUARE: f32 = 0.3;
-const SPINNER: [&str; 8] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stand {
     pub size: (u32, u32),
     pub scale: f32,
-    pub design: Design,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -64,11 +64,14 @@ struct Group {
     x: Spring,
     y: Spring,
     presence: Spring,
+    width: Option<Spring>,
+    left: f32,
+    waits: f32,
     from: (f32, f32),
     fades: bool,
     parent: Option<Entrance>,
     clip: Option<Rect>,
-    within: Option<Glider>,
+    moved: (f32, f32),
     drawn: Range<usize>,
 }
 
@@ -80,7 +83,9 @@ struct Leaving {
     drawn_at: f32,
     from: (f32, f32),
     clip: Option<Rect>,
-    within: Option<Glider>,
+    width: Option<Spring>,
+    left: f32,
+    moved: (f32, f32),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -89,6 +94,8 @@ struct Level {
     by: Offset,
     base: (f32, f32),
     start: usize,
+    clip: Option<Rect>,
+    outer: Option<Rect>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -105,6 +112,7 @@ pub struct Mover {
     stand: Option<Stand>,
     step: f32,
     snaps: bool,
+    tiling: Tiling,
     gliding: HashMap<Glider, Gliding>,
     glowing: HashMap<u64, Glowing>,
     groups: HashMap<Entrance, Group>,
@@ -112,7 +120,6 @@ pub struct Mover {
     leaving: Vec<Leaving>,
     hopping: Option<Spring>,
     clip: Option<Rect>,
-    outer: Option<Glider>,
     placed: Vec<Shape>,
     before: Vec<Shape>,
     wakes_at: Option<Instant>,
@@ -150,6 +157,16 @@ impl Offset {
                 *tint = self.tint(*tint);
             }
 
+            Shape::Named { rect, tint, .. } => {
+                *rect = self.rect(*rect);
+                *tint = self.tint(*tint);
+            }
+
+            Shape::Specimen { rect, opacity, .. } => {
+                *rect = self.rect(*rect);
+                *opacity *= self.opacity;
+            }
+
             Shape::ClipTo(rect) => *rect = rect.map(|rect| self.rect(rect)),
             Shape::Moving(_) => {}
         }
@@ -181,17 +198,19 @@ impl Mover {
         &self.placed
     }
 
-    pub fn place<'a>(
-        &mut self,
-        shapes: impl Iterator<Item = &'a Shape> + Clone,
-        moment: Moment,
-    ) -> Option<Instant> {
+    pub fn tile_of(&self, pane: PaneId) -> Option<Tile> {
+        self.tiling.tile_of(pane)
+    }
+
+    pub fn carded(&self) -> f32 {
+        self.tiling.carded()
+    }
+
+    pub fn begin(&mut self, tiles: &Tiles, moment: Moment) {
         let now = moment.now;
         let is_first = self.began.is_none();
-        let began = *self.began.get_or_insert(now);
 
-        mem::swap(&mut self.placed, &mut self.before);
-        self.placed.clear();
+        self.began.get_or_insert(now);
         self.step = self.last.take().map_or(FIRST_STEP, |last| {
             now.saturating_duration_since(last)
                 .as_secs_f32()
@@ -201,8 +220,26 @@ impl Mover {
             moment.is_still || is_first || self.stand.is_some_and(|stand| stand != moment.stand);
         self.stand = Some(moment.stand);
         self.wakes_at = None;
+
+        if self
+            .tiling
+            .settle(tiles, moment.stand.scale, self.step, self.snaps)
+        {
+            self.goes_on(now);
+        }
+    }
+
+    pub fn place<'a>(
+        &mut self,
+        shapes: impl Iterator<Item = &'a Shape> + Clone,
+        moment: Moment,
+    ) -> Option<Instant> {
+        let now = moment.now;
+        let began = *self.began.get_or_insert(now);
+
+        mem::swap(&mut self.placed, &mut self.before);
+        self.placed.clear();
         self.clip = None;
-        self.outer = None;
         self.gliding
             .values_mut()
             .for_each(|gliding| gliding.is_seen = false);
@@ -216,6 +253,8 @@ impl Mover {
             by: Offset::NONE,
             base: (0.0, 0.0),
             start: 0,
+            clip: None,
+            outer: None,
         };
         let mut around = Vec::new();
 
@@ -235,14 +274,26 @@ impl Mover {
                     }
 
                     if let Some(outer) = around.pop() {
+                        if level.clip != outer.clip {
+                            self.clip = level.outer;
+                            self.placed.push(Shape::ClipTo(level.outer));
+                        }
+
                         level = outer;
                     }
+                }
+
+                Shape::Moving(Moving::ClipTo(who)) => {
+                    let shown = self.gliding.get(who).map(|gliding| gliding.shown);
+
+                    level.clip = narrowed(level.clip, shown);
+                    self.clip_to(self.clip, level.clip);
                 }
 
                 Shape::Moving(moving) => self.moved(moving, &level, began, &moment),
 
                 Shape::ClipTo(rect) => {
-                    self.clip_to(rect.map(|rect| level.by.rect(rect)));
+                    self.clip_to(rect.map(|rect| level.by.rect(rect)), level.clip);
                 }
 
                 shape => self.placed.push(level.by.applied(shape)),
@@ -274,6 +325,7 @@ impl Mover {
             here,
             leaving,
             before,
+            tiling,
             ..
         } = self;
 
@@ -289,6 +341,12 @@ impl Mover {
                 continue;
             }
 
+            if let Some(pane) = pane_of(*who)
+                && !tiling.tile_of(pane).is_some_and(|tile| tile.folds)
+            {
+                continue;
+            }
+
             leaving.push(Leaving {
                 who: *who,
                 shapes: before.get(group.drawn.clone()).unwrap_or_default().to_vec(),
@@ -296,7 +354,9 @@ impl Mover {
                 drawn_at: group.presence.at,
                 from: group.from,
                 clip: group.clip,
-                within: group.within,
+                width: group.width,
+                left: group.left,
+                moved: group.moved,
             });
         }
     }
@@ -319,23 +379,42 @@ impl Mover {
                 return true;
             }
 
-            if !leaving.presence.go(0.0, step, GOES, NEARLY_THERE) {
-                return false;
+            let mut clip = leaving.clip;
+            let mut by = Offset::NONE;
+
+            if let Some(pane) = pane_of(leaving.who) {
+                let Some(tile) = self.tiling.tile_of(pane) else {
+                    return false;
+                };
+
+                clip = narrowed(clip, Some(tile.shown));
+                by.x = tile.moved.0 - leaving.moved.0;
+                by.y = tile.moved.1 - leaving.moved.1;
+            } else {
+                let quickness = if leaving.width.is_some() { COMES } else { GOES };
+                let is_fading = leaving.presence.go(0.0, step, quickness, NEARLY_THERE);
+                let is_folding = leaving
+                    .width
+                    .as_mut()
+                    .is_some_and(|width| width.go(0.0, step, COMES, NEAR));
+
+                if !is_fading && !is_folding {
+                    return false;
+                }
+
+                let presence = leaving.presence.at.min(leaving.drawn_at);
+                let moved = leaving.drawn_at - presence;
+
+                by = Offset {
+                    x: (leaving.from.0 * moved).round(),
+                    y: (leaving.from.1 * moved).round(),
+                    opacity: presence / leaving.drawn_at,
+                };
+
+                if let Some(width) = leaving.width {
+                    clip = narrowed(clip, Some(column(leaving.left, width.at)));
+                }
             }
-
-            let within = leaving
-                .within
-                .and_then(|who| self.gliding.get(&who))
-                .map(|gliding| gliding.shown);
-            let clip = narrowed(leaving.clip, within);
-            let presence = leaving.presence.at.min(leaving.drawn_at);
-            let moved = leaving.drawn_at - presence;
-
-            let by = Offset {
-                x: (leaving.from.0 * moved).round(),
-                y: (leaving.from.1 * moved).round(),
-                opacity: presence / leaving.drawn_at,
-            };
 
             self.placed.push(Shape::ClipTo(clip));
 
@@ -354,13 +433,8 @@ impl Mover {
         self.leaving = left;
     }
 
-    fn clip_to(&mut self, rect: Option<Rect>) {
-        let outer = self
-            .outer
-            .and_then(|who| self.gliding.get(&who))
-            .map(|gliding| gliding.shown);
-
-        self.clip = narrowed(rect, outer);
+    fn clip_to(&mut self, rect: Option<Rect>, within: Option<Rect>) {
+        self.clip = narrowed(rect, within);
         self.placed.push(Shape::ClipTo(self.clip));
     }
 
@@ -377,6 +451,8 @@ impl Mover {
             who,
             from,
             at,
+            width,
+            waits,
             reach,
             fades,
             is_held,
@@ -385,17 +461,28 @@ impl Mover {
             .leaving
             .iter()
             .position(|leaving| leaving.who == who)
-            .map(|place| self.leaving.swap_remove(place).presence);
+            .map(|place| {
+                let leaving = self.leaving.swap_remove(place);
+
+                (leaving.presence, leaving.width)
+            });
 
         let group = self.groups.entry(who).or_insert_with(|| Group {
             x: Spring::resting(at.0),
             y: Spring::resting(at.1),
-            presence: come_back.unwrap_or(Spring::resting(0.0)),
+            presence: come_back.map_or(Spring::resting(0.0), |(presence, _)| presence),
+            width: width.map(|_| {
+                come_back
+                    .and_then(|(_, width)| width)
+                    .unwrap_or(Spring::resting(0.0))
+            }),
+            left: 0.0,
+            waits,
+            moved: (0.0, 0.0),
             from,
             fades,
             parent: None,
             clip: None,
-            within: None,
             drawn: 0..0,
         });
 
@@ -403,7 +490,6 @@ impl Mover {
         group.fades = fades;
         group.parent = level.who;
         group.clip = self.clip;
-        group.within = self.outer;
 
         let step = self.step;
         let mut is_moving = false;
@@ -421,15 +507,51 @@ impl Mover {
         if self.snaps {
             group.presence = Spring::resting(1.0);
         } else {
-            is_moving |= group.presence.go(1.0, step, COMES, NEARLY_THERE);
+            group.waits -= step;
+
+            if group.waits > 0.0 {
+                is_moving = true;
+            } else {
+                is_moving |= group.presence.go(1.0, step, COMES, NEARLY_THERE);
+            }
         }
 
-        let presence = group.presence.at.clamp(0.0, 1.0);
-        let x = group.x.at - at.0 + from.0 * (1.0 - presence);
-        let y = group.y.at - at.1 + from.1 * (1.0 - presence);
+        if let Some((spring, width)) = group.width.as_mut().zip(width) {
+            if self.snaps || is_held {
+                *spring = Spring::resting(width);
+            } else {
+                is_moving |= spring.go(width, step, COMES, NEAR);
+            }
+        }
+
+        let mut presence = group.presence.at.clamp(0.0, 1.0);
+
+        let mut x = group.x.at - at.0 + from.0 * (1.0 - presence);
+        let mut y = group.y.at - at.1 + from.1 * (1.0 - presence);
+        let mut within = None;
+
+        if let Some(width) = group.width {
+            group.left = level.by.x + at.0 + x.round();
+            within = Some(column(group.left, width.at));
+        }
+
+        if let Some(pane) = pane_of(who)
+            && let Some(tile) = self.tiling.tile_of(pane)
+        {
+            (x, y) = tile.moved;
+            presence *= 1.0 - tile.veil;
+            within = Some(tile.shown);
+            group.moved = tile.moved;
+        }
+
+        let outer = self.clip;
 
         if is_moving {
             self.goes_on(now);
+        }
+
+        if within.is_some() {
+            self.clip_to(outer, within);
         }
 
         Level {
@@ -441,6 +563,8 @@ impl Mover {
             },
             base: (level.base.0 + at.0, level.base.1 + at.1),
             start: self.placed.len(),
+            clip: narrowed(level.clip, within),
+            outer,
         }
     }
 
@@ -456,12 +580,15 @@ impl Mover {
                 rect,
                 tint,
                 radius,
-                lifted,
                 is_held,
             } => {
                 let shown = self.glided(*who, *along, *rect, *is_held, level, now);
 
-                self.lift(shown, by.tint(*tint), *radius, lifted.as_ref(), by);
+                self.placed.push(Shape::Fill {
+                    rect: shown,
+                    tint: by.tint(*tint),
+                    radius: *radius,
+                });
             }
 
             Moving::Joined {
@@ -472,7 +599,7 @@ impl Mover {
                 radius,
                 is_held,
             } => {
-                let shown = self.glided(*who, Along::Across, *rect, *is_held, level, now);
+                let shown = self.stretched(*who, *rect, *is_held, level, now);
 
                 self.join_to_what_is_below(
                     shown,
@@ -515,43 +642,44 @@ impl Mover {
                 }
             }
 
-            Moving::ClipTo(who) => {
-                self.outer = Some(*who);
-                self.clip_to(None);
-            }
+            Moving::Card {
+                who,
+                rect,
+                tint,
+                edge,
+                radius,
+                width,
+                reach,
+            } => {
+                let rect = self.glided(*who, Along::Down, *rect, false, level, now);
+                let shade = Tint::solid(Rgb::new(0, 0, 0)).faded(0.4);
 
-            Moving::Unclip => {
-                self.outer = None;
-                self.clip_to(None);
-            }
-
-            Moving::Sweep { rect, tint, radius } => {
-                let rect = by.rect(*rect);
-                let tint = by.tint(*tint);
-
-                self.placed.push(if is_still {
+                self.placed.extend([
+                    Shape::Shadow {
+                        rect,
+                        reach: *reach,
+                        tint: by.tint(shade),
+                    },
                     Shape::Fill {
                         rect,
-                        tint: tint.faded(0.6),
+                        tint: by.tint(*tint),
                         radius: *radius,
-                    }
-                } else {
-                    let turn = (now - began).as_secs_f32() / THERE_AND_BACK.as_secs_f32();
-
-                    Shape::Light {
+                    },
+                    Shape::Border {
                         rect,
-                        tint,
+                        tint: by.tint(Tint::solid(*edge)),
                         radius: *radius,
-                        middle: rect.width * (0.5 - 0.5 * (turn * TAU).cos()),
-                        reach: rect.width * GLOW,
-                        gaps: None,
-                    }
-                });
-
-                if !is_still {
-                    self.wake_at(now + A_FRAME);
-                }
+                        width: *width,
+                    },
+                ]);
             }
+
+            Moving::Drain {
+                rect,
+                tint,
+                from,
+                until,
+            } => self.drain(by.rect(*rect), by.tint(*tint), (*from, *until), moment),
 
             Moving::Orbit { rect, tint } => {
                 let step = self.step_of(began, now, A_STEP_AROUND, is_still);
@@ -568,29 +696,16 @@ impl Mover {
                 }
             }
 
-            Moving::Spinner { x, y, tint, behind } => {
-                let step = self.step_of(began, now, A_STEP_OF_THE_SPINNER, is_still);
-
-                self.placed.push(Shape::Text {
-                    x: x + by.x,
-                    y: y + by.y,
-                    text: SPINNER[step % SPINNER.len()].to_owned(),
-                    size: Size::Plain,
-                    tint: by.tint(*tint),
-                    behind: *behind,
-                    is_bold: false,
-                });
-            }
-
             Moving::Hop {
                 stops,
                 tint,
                 motion,
+                speed,
             } => {
                 let step = self.step_of(began, now, A_HOP, is_still);
 
                 if let Some(to) = stops.get(step % stops.len().max(1)) {
-                    let rect = by.rect(self.hopped(*to, *motion, now));
+                    let rect = by.rect(self.hopped(*to, *motion, speed.factor(), now));
 
                     self.placed.push(Shape::Fill {
                         rect,
@@ -600,7 +715,7 @@ impl Mover {
                 }
             }
 
-            Moving::Enter(_) | Moving::Entered => {}
+            Moving::Enter(_) | Moving::Entered | Moving::ClipTo(_) => {}
         }
     }
 
@@ -646,27 +761,6 @@ impl Mover {
             tint,
             radius,
         });
-    }
-
-    fn lift(&mut self, rect: Rect, tint: Tint, radius: f32, lifted: Option<&Lifted>, by: Offset) {
-        if let Some(lifted) = lifted.filter(|lifted| lifted.reach > 0.0) {
-            self.placed.push(Shape::Shadow {
-                rect,
-                reach: lifted.reach,
-                tint: by.tint(Tint::solid(Rgb::new(0, 0, 0)).faded(0.45)),
-            });
-        }
-
-        self.placed.push(Shape::Fill { rect, tint, radius });
-
-        if let Some(lifted) = lifted {
-            self.placed.push(Shape::Border {
-                rect,
-                tint: by.tint(Tint::solid(lifted.edge)),
-                radius,
-                width: lifted.width,
-            });
-        }
     }
 
     fn step_of(&mut self, began: Instant, now: Instant, each: Duration, is_still: bool) -> usize {
@@ -729,11 +823,7 @@ impl Mover {
         };
 
         let at = Rect::new(
-            if along == Along::Size {
-                own.x + (own.width - gliding.width.at) / 2.0
-            } else {
-                gliding.x.at
-            },
+            gliding.x.at,
             gliding.y.at,
             gliding.width.at,
             gliding.height.at,
@@ -748,6 +838,83 @@ impl Mover {
         }
 
         shown
+    }
+
+    fn stretched(
+        &mut self,
+        who: Glider,
+        to: Rect,
+        is_held: bool,
+        level: &Level,
+        now: Instant,
+    ) -> Rect {
+        let to = to.moved(level.by.x, level.by.y);
+        let step = self.step;
+        let edges = |at: Rect| Gliding {
+            width: Spring::resting(at.right()),
+            ..Gliding::resting(at)
+        };
+
+        let gliding = self.gliding.entry(who).or_insert_with(|| edges(to));
+
+        gliding.is_seen = true;
+
+        if self.snaps || is_held {
+            *gliding = edges(to);
+            return to;
+        }
+
+        let goes_right = to.x + to.right() > gliding.x.at + gliding.width.at;
+        let (left, right) = if goes_right {
+            (FOLLOWS, LEADS)
+        } else {
+            (LEADS, FOLLOWS)
+        };
+
+        let is_moving = [
+            gliding.x.go(to.x, step, COMES * left, NEAR),
+            gliding.width.go(to.right(), step, COMES * right, NEAR),
+        ]
+        .contains(&true);
+
+        gliding.shown = Rect {
+            x: gliding.x.at,
+            width: (gliding.width.at - gliding.x.at).max(0.0),
+            ..to
+        };
+
+        let shown = gliding.shown;
+
+        if is_moving {
+            self.goes_on(now);
+            rounded(shown)
+        } else {
+            shown
+        }
+    }
+
+    fn drain(
+        &mut self,
+        rect: Rect,
+        tint: Tint,
+        (from, until): (Instant, Instant),
+        moment: &Moment,
+    ) {
+        if moment.is_still || moment.now >= until {
+            return;
+        }
+
+        let whole = until.saturating_duration_since(from);
+        let left = until - moment.now;
+
+        let width = (rect.width * left.as_secs_f32() / whole.as_secs_f32()).floor();
+
+        self.placed.push(Shape::Fill {
+            rect: Rect { width, ..rect },
+            tint,
+            radius: rect.height / 2.0,
+        });
+        self.wake_at(moment.now + whole.div_f32(rect.width.max(1.0)));
     }
 
     fn glowed(&mut self, who: u64, tint: Tint, is_on: bool, now: Instant) -> Option<Tint> {
@@ -771,7 +938,7 @@ impl Mover {
             glowing.strength = Spring::resting(to);
             false
         } else {
-            let quickness = if is_on { GOES } else { COMES };
+            let quickness = if is_on { LIGHTS_UP } else { GOES };
 
             glowing.strength.go(to, step, quickness, NEARLY_THERE)
         };
@@ -787,7 +954,7 @@ impl Mover {
         (strength > 0.0).then_some(shown)
     }
 
-    fn hopped(&mut self, to: Rect, motion: CursorMotion, now: Instant) -> Rect {
+    fn hopped(&mut self, to: Rect, motion: CursorMotion, speed: f32, now: Instant) -> Rect {
         let step = self.step;
         let hopping = self.hopping.get_or_insert(Spring::resting(to.x));
 
@@ -796,7 +963,7 @@ impl Mover {
             return to;
         }
 
-        let is_moving = hopping.go(to.x, step, COMES, NEAR);
+        let is_moving = hopping.go(to.x, step, COMES * speed, NEAR);
         let left = hopping.at;
 
         if is_moving {
@@ -829,6 +996,17 @@ fn rounded(rect: Rect) -> Rect {
     )
 }
 
+const fn pane_of(who: Entrance) -> Option<PaneId> {
+    match who {
+        Entrance::Pane(pane) | Entrance::PaneEdge(pane) => Some(pane),
+        _ => None,
+    }
+}
+
+fn column(left: f32, width: f32) -> Rect {
+    Rect::new(left, -DEEP, width.round().max(0.0), 2.0 * DEEP)
+}
+
 fn narrowed(rect: Option<Rect>, outer: Option<Rect>) -> Option<Rect> {
     match (rect, outer) {
         (Some(rect), Some(outer)) => Some(rect.shared_with(&outer)),
@@ -854,10 +1032,9 @@ fn squares(within: Rect) -> [Rect; 4] {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use vibeterm_config::Design;
     use vibeterm_core::Rgb;
 
-    use super::{Moment, Mover, Stand};
+    use super::{Moment, Mover, Seen, Stand, Tiles};
     use crate::{Along, Coming, Entrance, Glider, Moving, Rect, Shape, Tint};
 
     const FRAME: Duration = Duration::from_millis(16);
@@ -865,7 +1042,6 @@ mod tests {
     const STAND: Stand = Stand {
         size: (800, 600),
         scale: 1.0,
-        design: Design::Beside,
     };
 
     struct Watched {
@@ -889,14 +1065,23 @@ mod tests {
         }
 
         fn at(&mut self, frame: u32, shapes: &[Shape]) -> (Vec<(Rect, f32)>, bool) {
-            let wakes = self.mover.place(
-                shapes.iter(),
-                Moment {
-                    now: self.began + frame * FRAME,
-                    is_still: self.is_still,
-                    stand: self.stand,
-                },
-            );
+            let moment = Moment {
+                now: self.began + frame * FRAME,
+                is_still: self.is_still,
+                stand: self.stand,
+            };
+            let tiles = Tiles {
+                seen: Seen::Settings,
+                panes: Vec::new(),
+                filler: None,
+                pulled: None,
+                has_cards: false,
+                is_held: false,
+            };
+
+            self.mover.begin(&tiles, moment);
+
+            let wakes = self.mover.place(shapes.iter(), moment);
             let fills = self
                 .mover
                 .placed()
@@ -921,7 +1106,6 @@ mod tests {
             rect: Rect::new(x, 5.0, 100.0, 26.0),
             tint: TINT,
             radius: 7.0,
-            lifted: None,
             is_held: false,
         })
     }
@@ -974,11 +1158,6 @@ mod tests {
             let mut shapes = within(Coming::from(Entrance::Settings, (90.0, 0.0)), vec![lens(x)]);
 
             shapes.extend([
-                Shape::Moving(Moving::Sweep {
-                    rect: around,
-                    tint: TINT,
-                    radius: 0.0,
-                }),
                 Shape::Moving(Moving::Orbit {
                     rect: around,
                     tint: TINT,
@@ -999,7 +1178,7 @@ mod tests {
         let (fills, moves) = watched.at(2, &shapes(300.0));
 
         assert_eq!(fills[0], (Rect::new(300.0, 5.0, 100.0, 26.0), 1.0));
-        assert_eq!(fills.len(), 7);
+        assert_eq!(fills.len(), 6);
         assert!(!moves);
 
         let (fills, moves) = watched.at(3, &[]);
@@ -1065,7 +1244,7 @@ mod tests {
             within(
                 Coming {
                     is_held,
-                    ..Coming::from(Entrance::Tabs, (0.0, 0.0)).at((x, 0.0))
+                    ..Coming::from(Entrance::Palette, (0.0, 0.0)).at((x, 0.0))
                 },
                 vec![fill(x + 5.0, 0.0)],
             )
@@ -1089,7 +1268,7 @@ mod tests {
         let mut watched = Watched::new();
         let scrolled = |by: f32| {
             within(
-                Coming::from(Entrance::Tabs, (0.0, 0.0)).at((-by, 0.0)),
+                Coming::from(Entrance::Palette, (0.0, 0.0)).at((-by, 0.0)),
                 vec![lens(500.0 - by), fill(500.0 - by, 0.0)],
             )
         };
@@ -1152,45 +1331,5 @@ mod tests {
         }
 
         assert!(watched.mover.glowing.is_empty());
-    }
-
-    #[test]
-    fn what_is_in_a_shape_that_grows_is_never_shown_outside_it() {
-        let mut watched = Watched::new();
-        let island = |height: f32| {
-            [
-                Shape::Moving(Moving::Gliding {
-                    who: Glider::Island,
-                    along: Along::Size,
-                    rect: Rect::new(100.0, 5.0, 200.0, height),
-                    tint: TINT,
-                    radius: 15.0,
-                    lifted: None,
-                    is_held: false,
-                }),
-                Shape::Moving(Moving::ClipTo(Glider::Island)),
-                Shape::ClipTo(Some(Rect::new(110.0, 40.0, 180.0, 400.0))),
-                Shape::Moving(Moving::Unclip),
-            ]
-        };
-
-        watched.at(1, &island(30.0));
-
-        let (fills, _) = watched.at(2, &island(500.0));
-        let shown = fills[0].0;
-
-        let clips: Vec<Option<Rect>> = watched
-            .mover
-            .placed()
-            .iter()
-            .filter_map(|shape| match shape {
-                Shape::ClipTo(rect) => Some(*rect),
-                _ => None,
-            })
-            .collect();
-
-        assert!(shown.height > 30.0 && shown.height < 500.0);
-        assert!(clips[1].unwrap().bottom() <= shown.bottom() + 1.0);
-        assert_eq!(clips[2], None);
     }
 }

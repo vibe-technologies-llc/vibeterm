@@ -1,5 +1,5 @@
-pub const COMES: f32 = 36.0;
-pub const GOES: f32 = 54.0;
+pub const COMES: f32 = 21.0;
+pub const GOES: f32 = 32.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spring {
@@ -66,7 +66,7 @@ mod tests {
         }
 
         assert_eq!(spring.at, 300.0);
-        assert!((8..20).contains(&frames), "{frames}");
+        assert!((16..34).contains(&frames), "{frames}");
     }
 
     #[test]

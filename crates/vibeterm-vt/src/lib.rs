@@ -16,6 +16,7 @@ mod selection;
 mod status;
 mod terminal;
 mod view;
+mod width;
 
 pub use vibeterm_image::{Done, Job, PLACEHOLDER};
 
@@ -28,10 +29,13 @@ pub use crate::{
     modes::{Modes, MouseEncoding, MouseTracking},
     mouse::{Button, MouseAction, MouseEvent, reported},
     parser::Parser,
-    paste::pasted,
+    paste::{Pasting, laid_bare, pasted},
     row::{Ended, Outcome, Row},
     selection::{By, Edge, Match, Point, Selection},
     status::{Doing, Need, Status},
-    terminal::{LinkSeen, Placement, Read, Scroll, Settings, Shown, Spot, Terminal},
+    terminal::{
+        Caret, Found, LineAloud, LinkSeen, PathSeen, Placement, Reach, Read, ScreenAloud, Scroll,
+        Settings, Shown, Spot, Step, Terminal,
+    },
     view::{CursorSeen, CursorShape, Highlight, Reason, RowSeen, View},
 };

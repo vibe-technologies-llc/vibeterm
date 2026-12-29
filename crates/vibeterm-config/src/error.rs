@@ -47,6 +47,10 @@ pub enum Error {
     LengthOutOfRange { cells: u16, least: u16, most: u16 },
     #[error("{lines} lines a notch of the wheel is outside 1 to {most}")]
     WheelLinesOutOfRange { lines: u8, most: u8 },
+    #[error("a font weight of {weight} is outside {least} to {most}")]
+    ThicknessOutOfRange { weight: u16, least: u16, most: u16 },
+    #[error("`{text}` is not a font feature written as zero, -calt or ss01=1")]
+    NotAFeature { text: String },
     #[error("`{text}` is not a key written as ctrl+shift+c")]
     NotAChord { text: String },
 }

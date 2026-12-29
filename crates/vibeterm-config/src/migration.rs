@@ -4,7 +4,7 @@ use crate::{Error, Result};
 
 pub type Step = fn(&mut Table);
 
-pub const MIGRATIONS: &[Step] = &[];
+pub const MIGRATIONS: &[Step] = &[without_a_design];
 
 const VERSION: &str = "version";
 const FIRST: usize = 1;
@@ -37,11 +37,17 @@ pub fn brought_up_to_date(mut settings: Table, steps: &[Step]) -> Result<Table> 
     Ok(settings)
 }
 
+fn without_a_design(settings: &mut Table) {
+    if let Some(window) = settings.get_mut("window").and_then(Value::as_table_mut) {
+        window.remove("design");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use toml::Table;
 
-    use super::{Step, brought_up_to_date};
+    use super::{MIGRATIONS, Step, brought_up_to_date};
     use crate::Error;
 
     const RENAMED: Step = |settings| {
@@ -69,6 +75,16 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn a_design_chosen_when_there_were_several_is_let_go_of() {
+        let older = table("[window]\ndesign = \"rail\"\npadding = 4");
+
+        assert_eq!(
+            brought_up_to_date(older, MIGRATIONS).unwrap(),
+            table("version = 2\n\n[window]\npadding = 4")
+        );
     }
 
     #[test]

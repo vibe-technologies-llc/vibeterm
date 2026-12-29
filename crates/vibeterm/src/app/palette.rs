@@ -3,6 +3,7 @@ use vibeterm_core::KeyEvent;
 use vibeterm_ui::{Entry, Icon, Knob, Palette, Pane, PaneId, Picked, Tab, knobs, wearing};
 
 use super::App;
+use crate::{remote::Connection, seeking::Wanted};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Choice {
@@ -11,6 +12,7 @@ pub(super) enum Choice {
     Wear(String),
     Turn(Change),
     Set(String),
+    Connect(String),
 }
 
 impl App {
@@ -21,8 +23,9 @@ impl App {
         }
 
         self.leave_the_search();
-        self.give_the_terminal_the_keys();
+        self.close_the_settings();
         self.palette = Some(Palette::of(self.choices()));
+        self.seeker.ask(Wanted::Hosts);
         self.pointer.forget();
         self.is_stale = true;
         self.is_urgent = true;
@@ -90,6 +93,14 @@ impl App {
                     .filter(|action| **action != Action::OpenPalette)
                     .map(act),
             )
+            .chain(self.hosts.iter().map(|host| {
+                named(
+                    Icon::Terminal,
+                    &format!("ssh {host}"),
+                    "host",
+                    Choice::Connect(host.clone()),
+                )
+            }))
             .chain(knobs(&self.told()).into_iter().map(set))
             .chain(self.dress.themes.iter().map(wear))
             .collect()
@@ -132,6 +143,7 @@ impl App {
             Choice::Do(action) => self.perform(action, false),
             Choice::GoTo(pane) => self.focus_pane(pane),
             Choice::Turn(change) => self.make(&change),
+            Choice::Connect(host) => self.connect_to(Connection::to(&host), None),
 
             Choice::Wear(name) => {
                 if let Some(change) = wearing(&name, &self.told()) {
@@ -164,7 +176,6 @@ impl App {
 
         if has_moved {
             self.is_stale = true;
-            self.try_what_is_chosen();
         }
     }
 

@@ -34,8 +34,8 @@ impl Measuring {
 
     pub fn what_echoes() -> Program {
         Program {
-            path: "/bin/sh".into(),
             args: vec!["-c".into(), "stty raw -echo; exec cat".into()],
+            ..Program::shell("/bin/sh".into())
         }
     }
 

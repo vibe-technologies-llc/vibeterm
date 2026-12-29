@@ -5,6 +5,7 @@ use std::{
     io::{Cursor, Read, Seek, SeekFrom},
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use flate2::read::ZlibDecoder;
@@ -37,13 +38,52 @@ pub struct Done {
 }
 
 impl Job {
-    pub fn done(self) -> Done {
+    pub fn names_a_file(&self) -> bool {
+        matches!(
+            self.command.medium,
+            Medium::File | Medium::TemporaryFile | Medium::SharedMemory
+        )
+    }
+
+    pub fn refused_from_elsewhere(self) -> Done {
         Done {
-            picture: decoded(&self.command),
+            picture: Err(Error::NamedFromElsewhere),
             command: Command {
                 payload: Vec::new(),
                 ..self.command
             },
+        }
+    }
+
+    pub fn done(self) -> Done {
+        let picture = decoded(&self.command);
+
+        if picture.is_ok() {
+            self.command.give_its_memory_back();
+        }
+
+        Done {
+            picture,
+            command: Command {
+                payload: Vec::new(),
+                ..self.command
+            },
+        }
+    }
+}
+
+impl Command {
+    fn give_its_memory_back(&self) {
+        let named = (self.medium == Medium::SharedMemory)
+            .then(|| base64::decoded(&self.payload).ok())
+            .flatten()
+            .and_then(|sent| shared_memory(&sent).ok());
+
+        if let Some(path) = named
+            && was_just_written(&path)
+            && holds_only_a_picture(&path, self)
+        {
+            let _ = fs::remove_file(&path);
         }
     }
 }
@@ -72,10 +112,8 @@ fn decoded(command: &Command) -> Result<Picture> {
 
         Medium::SharedMemory => {
             let path = shared_memory(&sent)?;
-            let read = read_from(&path, command);
-            let _ = fs::remove_file(&path);
 
-            read?
+            read_from(&path, command)?
         }
     };
 
@@ -244,6 +282,39 @@ fn may_be_deleted(path: &Path) -> bool {
         .any(|folder| real.starts_with(folder))
 }
 
+fn was_just_written(path: &Path) -> bool {
+    const LATELY: Duration = Duration::from_secs(60);
+
+    fs::metadata(path)
+        .and_then(|said| said.modified())
+        .is_ok_and(|written| written.elapsed().is_ok_and(|since| since < LATELY))
+}
+
+fn holds_only_a_picture(path: &Path, command: &Command) -> bool {
+    const A_PAGE: u64 = 1 << 16;
+
+    let bytes_a_pixel = match command.format {
+        Format::Rgb => 3,
+        Format::Rgba => 4,
+        Format::Png | Format::AsItBegins | Format::Sixel => return true,
+    };
+
+    if command.is_compressed {
+        return true;
+    }
+
+    let end = u64::from(command.start)
+        + u64::from(command.width) * u64::from(command.height) * bytes_a_pixel;
+    let mut rest = Vec::new();
+
+    let is_read = File::open(path).is_ok_and(|mut file| {
+        file.seek(SeekFrom::Start(end)).is_ok()
+            && file.take(A_PAGE + 1).read_to_end(&mut rest).is_ok()
+    });
+
+    is_read && rest.len() as u64 <= A_PAGE && rest.iter().all(|byte| *byte == 0)
+}
+
 fn read_from(path: &Path, command: &Command) -> Result<Vec<u8>> {
     let unreadable = |source| Error::Unreadable { source };
 
@@ -324,6 +395,71 @@ mod tests {
         }
         .done()
         .picture
+    }
+
+    #[test]
+    fn a_file_named_from_elsewhere_is_neither_read_nor_deleted() {
+        let path = env::temp_dir().join(format!("tty-graphics-protocol-far-{}", process::id()));
+
+        fs::write(&path, as_png()).unwrap();
+
+        for medium in [Medium::File, Medium::TemporaryFile, Medium::SharedMemory] {
+            let job = Job {
+                command: Command {
+                    payload: base64::encoded(path.as_os_str().as_encoded_bytes()).into_bytes(),
+                    medium,
+                    ..two_by_one(Format::Png)
+                },
+            };
+
+            assert!(job.names_a_file());
+            assert!(matches!(
+                job.refused_from_elsewhere().picture,
+                Err(Error::NamedFromElsewhere)
+            ));
+        }
+
+        assert!(fs::remove_file(&path).is_ok());
+        assert!(
+            !Job {
+                command: two_by_one(Format::Png)
+            }
+            .names_a_file()
+        );
+    }
+
+    #[test]
+    fn shared_memory_that_was_not_sent_as_a_picture_is_left_where_it_is() {
+        let folder = std::path::Path::new("/dev/shm");
+
+        if !folder.is_dir() {
+            return;
+        }
+
+        let name = format!("vibeterm-test-{}", process::id());
+        let path = folder.join(&name);
+
+        let sent = |bytes: &[u8]| {
+            fs::write(&path, bytes).unwrap();
+
+            let _ = done(
+                Command {
+                    medium: Medium::SharedMemory,
+                    ..two_by_one(Format::Rgba)
+                },
+                name.as_bytes(),
+            );
+            let is_left = path.exists();
+            let _ = fs::remove_file(&path);
+
+            is_left
+        };
+
+        assert!(!sent(&RED_AND_CLEAR));
+        assert!(sent(&[7; 1 << 20]));
+        assert!(sent(b"x"));
+        assert!(sent(b"eight of a file with more to it"));
+        assert!(!sent(&[&RED_AND_CLEAR[..], &[0; 4088]].concat()));
     }
 
     fn two_by_one(format: Format) -> Command {

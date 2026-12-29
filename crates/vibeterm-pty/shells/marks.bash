@@ -1,0 +1,58 @@
+if [[ -r ~/.bashrc ]]; then
+    . ~/.bashrc
+fi
+
+__vibeterm_number() {
+    local HISTTIMEFORMAT= number line
+
+    read -r number line < <(builtin history 1)
+    builtin printf '%s' "${number-}"
+}
+
+__vibeterm_line() {
+    local HISTTIMEFORMAT= number line
+
+    line=$(builtin history 1)
+    line=${line#"${line%%[![:space:]]*}"}
+    number=${line%%[[:space:]]*}
+    number=${number%\*}
+    line=${line#*[[:space:]]}
+    line=${line#"${line%%[![:space:]]*}"}
+
+    if [[ -n $line && $number != "${__vibeterm_known-}" ]]; then
+        line=${line//%/%25}
+        line=${line//;/%3B}
+        line=${line//$'\n'/%0A}
+        line=${line//[[:cntrl:]]/ }
+        builtin printf ';cmdline_url=%s' "$line"
+    fi
+}
+
+__vibeterm_ended() {
+    local code=$?
+
+    builtin printf '\e]133;D;%s\a\e]7;file://%s%s\a' "$code" "${HOSTNAME-}" "${PWD//%/%25}"
+    __vibeterm_known=$(__vibeterm_number)
+    __vibeterm_known=${__vibeterm_known%\*}
+    return "$code"
+}
+
+__vibeterm_begins() {
+    local code=$?
+
+    if [[ ${PS1-} != *'133;A'* ]]; then
+        PS1='\[\e]133;A\a\]'${PS1-}
+    fi
+
+    return "$code"
+}
+
+if [[ "${PS1-}${PS0-}${PROMPT_COMMAND[*]-}" != *'133;'* ]]; then
+    PS0=${PS0-}'\e]133;C$(__vibeterm_line)\a'
+
+    if ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501)); then
+        PROMPT_COMMAND=(__vibeterm_ended "${PROMPT_COMMAND[@]}" __vibeterm_begins)
+    else
+        PROMPT_COMMAND="__vibeterm_ended${PROMPT_COMMAND:+; $PROMPT_COMMAND}; __vibeterm_begins"
+    fi
+fi

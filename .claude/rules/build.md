@@ -62,6 +62,10 @@ handed to others is built for a baseline.
 - **Recipes**: `PKGBUILD` (from `master`, built `native`), `release/PKGBUILD` (a tagged source, `native`),
   `release/bin/PKGBUILD` (the tarball), `vibeterm.spec`, `deb/build.sh`, `tarball.sh`. The last four are built
   for `x86-64-v3`, on Debian 12 where the libc must be old enough.
+- **The Flatpak** (`flatpak/org.vibeterm.Vibeterm.yml`) starts every program on the host (`start_on_the_host`), in the host's
+  environment, and needs the permission that takes. So it is a way to install vibeterm and no sandbox around a
+  shell. The host makes the terminal the program's own, which a program that already has one could not be given. What
+  runs in it cannot be looked up, so the folder and the title are those the shell says.
 - **The version is said once**, in the root manifest. A test holds the recipes to it, and a tag that disagrees
   is refused.
 - `packages.yml` builds each, lints it, installs it in a clean container and runs it. `release.yml` does the

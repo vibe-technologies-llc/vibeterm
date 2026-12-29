@@ -6,6 +6,7 @@ mod inked;
 mod marks;
 mod renderer;
 mod rows;
+mod samples;
 
 pub use crate::{
     error::{Error, Result},

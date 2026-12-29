@@ -4,8 +4,6 @@ use swash::{CacheKey, FontRef, Setting, tag_from_bytes};
 
 use crate::{Error, Result, fonts::Installed};
 
-const REGULAR: u16 = 400;
-const BOLD: u16 = 700;
 const BOLD_ENOUGH: u16 = 600;
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
@@ -61,7 +59,7 @@ impl fmt::Debug for Face {
 }
 
 impl Face {
-    pub(crate) fn read(installed: &Installed, manner: Manner) -> Result<Self> {
+    pub(crate) fn read(installed: &Installed, manner: Manner, wanted: u16) -> Result<Self> {
         let path = &installed.path;
         let data = fs::read(path).map_err(|source| Error::Read {
             path: path.clone(),
@@ -75,7 +73,6 @@ impl Face {
         let has_table = |tag: &[u8; 4]| font.table(tag_from_bytes(tag)).is_some();
         let is_coloured = has_table(b"CBDT") || has_table(b"COLR") || has_table(b"sbix");
 
-        let wanted = if manner.is_bold() { BOLD } else { REGULAR };
         let weight = font
             .variations()
             .find_by_tag(tag_from_bytes(b"wght"))
@@ -91,10 +88,15 @@ impl Face {
             key,
             is_coloured,
             weight,
-            is_thickened: manner.is_bold() && !is_heavy && !is_coloured,
+            is_thickened: manner.is_bold() && wanted >= BOLD_ENOUGH && !is_heavy && !is_coloured,
             is_slanted: manner.is_italic() && !installed.is_slanted && !is_coloured,
             data,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn data(&self) -> &[u8] {
+        &self.data
     }
 
     pub fn is_coloured(&self) -> bool {

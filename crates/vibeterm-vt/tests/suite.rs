@@ -1,5 +1,7 @@
 mod answers;
 mod commands;
+mod finding;
+mod marking;
 mod pictures;
 mod random;
 mod recorded;

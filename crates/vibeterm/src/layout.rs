@@ -1,12 +1,14 @@
 use vibeterm_core::{CellSize, GridSize, PixelSize};
 use vibeterm_ui::{
-    Chrome, ChromeLook, Design, Measure, PaneBar, PaneId, Panel, Parted, Rect, Room, Tabs,
+    Chrome, ChromeLook, Measure, PaneBar, PaneId, Parted, Rect, Room, Tabs, in_cards, one_card,
 };
 use vibeterm_wayland::{Can, Margins, SCALE_ONE, Sides, States};
 
 const SHADOW: u32 = 24;
 const GRIP: u32 = 8;
 const CORNER: f64 = 18.0;
+const EDGE: f32 = 2.0;
+const UNDER_A_NAME: f32 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Extent {
@@ -76,15 +78,11 @@ impl Extent {
         )
     }
 
-    pub fn radius(&self, design: Design) -> f32 {
-        let radius = match design {
-            Design::Ledger => 5.0,
-            Design::Island => 16.0,
-            _ => 12.0,
-        };
+    pub fn radius(&self) -> f32 {
+        const RADIUS: f32 = 12.0;
 
         if self.is_floating() && self.is_see_through {
-            (radius * self.factor()).round()
+            (RADIUS * self.factor()).round()
         } else {
             0.0
         }
@@ -152,27 +150,22 @@ impl Extent {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Arranged {
-    pub design: Design,
     pub padding: u16,
     pub has_marks: bool,
     pub has_the_panel: bool,
 }
 
 impl Arranged {
-    fn margin(&self, cell: CellSize, measure: &Measure) -> f32 {
+    fn margin(&self, measure: &Measure) -> f32 {
+        const BESIDE_A_MARK: f32 = 14.0;
+
         let padding = measure.of(f32::from(self.padding));
 
         if !self.has_marks {
             return padding;
         }
 
-        padding.max(match self.design {
-            Design::Hairline => measure.of(12.0),
-            Design::Beside => measure.of(14.0),
-            Design::Rail => measure.of(16.0),
-            Design::Island => measure.of(18.0),
-            Design::Ledger => cell.width.get() as f32 + measure.of(10.0),
-        })
+        padding.max(measure.of(BESIDE_A_MARK))
     }
 }
 
@@ -209,58 +202,55 @@ impl Layout {
         let Rect { width, height, .. } = extent.window();
 
         let window = Rect::new(0.0, 0.0, width, height);
-        let design = arranged.design;
         let has_tabs_shown = !extent.states.is_full_screen || tabs.open().len() > 1;
         let has_chrome = has_tabs_shown || arranged.has_the_panel;
 
-        let chrome = has_chrome.then(|| Chrome::laid_out(design, tabs, window, measure, look));
+        let chrome = has_chrome.then(|| Chrome::laid_out(tabs, window, measure, look));
         let around = chrome.as_ref().map_or(window, |chrome| chrome.body);
 
-        let beside = if arranged.has_the_panel {
-            Panel::beside_the_terminal(design, around, measure)
-        } else {
-            0.0
-        };
-        let body = if has_tabs_shown || beside > 0.0 {
-            Rect {
-                width: (around.width - beside).max(1.0),
-                ..around
-            }
-        } else {
-            window
-        };
+        let body = if has_tabs_shown { around } else { window };
 
         let tab = tabs.focused();
-        let parted = if tab.is_filled_by_one {
-            Parted {
-                panes: vec![(tab.focused(), body)],
-                dividers: Vec::new(),
-            }
+        let whole = |rect: Rect| Parted {
+            panes: vec![(tab.focused(), rect)],
+            dividers: Vec::new(),
+        };
+
+        let parted = if !tab.is_split() {
+            whole(body)
+        } else if tab.is_filled_by_one {
+            whole(one_card(body, measure))
         } else {
-            tab.split().laid_out(body, measure.of(1.0).max(1.0))
+            in_cards(tab.split(), body, measure)
         };
 
         let bars: Vec<PaneBar> = parted
             .panes
             .iter()
             .filter(|_| tab.is_split())
-            .map(|(pane, rect)| PaneBar::over(*pane, *rect, design, measure))
+            .map(|(pane, rect)| PaneBar::over(*pane, *rect, measure))
             .collect();
-        let above = bars.first().map_or(0.0, |bar| bar.rect.height);
+        let above = bars.first().map(|bar| bar.rect.height);
 
         let padding = measure.of(f32::from(arranged.padding));
-        let margin = arranged.margin(cell, measure);
+        let margin = arranged.margin(measure);
+        let top = above.map_or(padding, |_| padding.min(measure.of(UNDER_A_NAME)));
 
         let place = |(pane, rect): &(PaneId, Rect)| {
-            let body = Rect {
-                y: rect.y + above,
-                height: (rect.height - above).max(1.0),
-                ..*rect
-            };
+            let body = above.map_or(*rect, |above| {
+                let edge = measure.of(EDGE);
+
+                Rect::new(
+                    rect.x + edge,
+                    rect.y + above,
+                    (rect.width - 2.0 * edge).max(1.0),
+                    (rect.height - above - edge).max(1.0),
+                )
+            });
             let grid = GridSize::fitting(
                 PixelSize {
                     width: (body.width - margin - padding).max(0.0) as u32,
-                    height: (body.height - 2.0 * padding).max(0.0) as u32,
+                    height: (body.height - top - padding).max(0.0) as u32,
                 },
                 cell,
             );
@@ -269,19 +259,14 @@ impl Layout {
             Place {
                 pane: *pane,
                 body,
-                cells: Rect::new(
-                    body.x + margin,
-                    body.y + padding,
-                    width as f32,
-                    height as f32,
-                ),
+                cells: Rect::new(body.x + margin, body.y + top, width as f32, height as f32),
                 grid,
             }
         };
 
         Self {
             places: parted.panes.iter().map(place).collect(),
-            room: Room::within(chrome.as_ref(), design, window, around),
+            room: Room::within(chrome.as_ref(), window, around),
             chrome,
             window,
             body,
@@ -290,6 +275,10 @@ impl Layout {
             margin,
             cell,
         }
+    }
+
+    pub fn has_cards(&self) -> bool {
+        !self.bars.is_empty()
     }
 
     pub fn place_of(&self, pane: PaneId) -> Option<&Place> {
@@ -313,12 +302,11 @@ impl Layout {
         let PixelSize { width, height } = grid.in_pixels(cell);
         let padding = measure.of(f32::from(arranged.padding));
 
-        let across = width as f32 + arranged.margin(cell, measure) + padding;
-        let (beside, above) = Chrome::room_taken(arranged.design, across, measure);
-        let down = height as f32 + 2.0 * padding + above;
+        let across = width as f32 + arranged.margin(measure) + padding;
+        let down = height as f32 + 2.0 * padding + Chrome::height(measure);
 
         (
-            ((across + beside) / measure.scale).ceil() as u32,
+            (across / measure.scale).ceil() as u32,
             (down / measure.scale).ceil() as u32,
         )
     }
@@ -329,7 +317,7 @@ mod tests {
     use std::num::{NonZeroU16, NonZeroU32};
 
     use vibeterm_core::{CellSize, GridSize};
-    use vibeterm_ui::{Design, Measure, Pane, Side, Tab, Tabs};
+    use vibeterm_ui::{Measure, Pane, Side, Tab, Tabs};
     use vibeterm_wayland::{Can, Sides, States};
 
     use super::{Arranged, Extent, Layout, SHADOW};
@@ -364,53 +352,47 @@ mod tests {
                 rows: NonZeroU16::new(40).unwrap(),
             };
 
-            for design in Design::ALL {
-                let arranged = Arranged {
-                    design,
-                    padding: 8,
-                    has_marks: true,
-                    has_the_panel: false,
-                };
-                let (width, height) = Layout::size_for(wide, CELL, &arranged, &measure);
+            let arranged = Arranged {
+                padding: 8,
+                has_marks: true,
+                has_the_panel: false,
+            };
+            let (width, height) = Layout::size_for(wide, CELL, &arranged, &measure);
 
-                let extent = Extent {
-                    width,
-                    height,
-                    ..floating(scale)
-                };
-                let layout = Layout::of(
-                    &extent,
-                    &tabs,
-                    &measure,
-                    CELL,
-                    &arranged,
-                    extent.chrome_look(),
-                );
+            let extent = Extent {
+                width,
+                height,
+                ..floating(scale)
+            };
+            let layout = Layout::of(
+                &extent,
+                &tabs,
+                &measure,
+                CELL,
+                &arranged,
+                extent.chrome_look(),
+            );
 
-                assert_eq!(layout.places[0].grid, wide, "{design:?} at {scale}");
-            }
+            assert_eq!(layout.places[0].grid, wide, "at {scale}");
         }
     }
 
     #[test]
-    fn settings_over_a_full_screen_leave_the_terminal_its_size() {
+    fn the_settings_leave_the_terminal_its_size() {
         let tabs = Tabs::with_one(String::new());
         let measure = measure(1.0);
-        let extent = Extent {
-            states: States {
-                is_full_screen: true,
-                ..States::default()
-            },
-            ..floating(120)
-        };
 
-        for design in Design::ALL
-            .into_iter()
-            .filter(|design| *design != Design::Beside)
-        {
+        for is_full_screen in [false, true] {
+            let extent = Extent {
+                states: States {
+                    is_full_screen,
+                    ..States::default()
+                },
+                ..floating(120)
+            };
+
             let [without, with] = [false, true].map(|has_the_panel| {
                 let arranged = Arranged {
-                    design,
                     padding: 8,
                     has_marks: true,
                     has_the_panel,
@@ -426,49 +408,9 @@ mod tests {
                 )
             });
 
-            assert_eq!(with.places, without.places, "{design:?}");
-            assert!(with.chrome.is_some() && without.chrome.is_none());
-        }
-    }
-
-    #[test]
-    fn settings_beside_the_terminal_leave_it_room_and_the_others_leave_it_as_it_is() {
-        let tabs = Tabs::with_one(String::new());
-        let measure = measure(1.0);
-        let extent = Extent {
-            width: 1140,
-            height: 680,
-            ..floating(120)
-        };
-
-        for design in Design::ALL {
-            let columns = |has_the_panel: bool| {
-                let arranged = Arranged {
-                    design,
-                    padding: 8,
-                    has_marks: true,
-                    has_the_panel,
-                };
-
-                Layout::of(
-                    &extent,
-                    &tabs,
-                    &measure,
-                    CELL,
-                    &arranged,
-                    extent.chrome_look(),
-                )
-                .places[0]
-                    .grid
-                    .columns
-                    .get()
-            };
-
-            if design == Design::Beside {
-                assert!((60..columns(false)).contains(&columns(true)));
-            } else {
-                assert_eq!(columns(true), columns(false), "{design:?}");
-            }
+            assert_eq!(with.places, without.places);
+            assert!(with.chrome.is_some());
+            assert_eq!(without.chrome.is_none(), is_full_screen);
         }
     }
 
@@ -484,43 +426,43 @@ mod tests {
 
         tabs.focused_mut().join(other, left, Side::Right);
 
-        for design in Design::ALL {
-            let arranged = Arranged {
-                design,
-                padding: 8,
-                has_marks: true,
-                has_the_panel: false,
-            };
-            let mut laid_out = |is_filled: bool| {
-                tabs.focused_mut().is_filled_by_one = is_filled;
+        let arranged = Arranged {
+            padding: 8,
+            has_marks: true,
+            has_the_panel: false,
+        };
+        let mut laid_out = |is_filled: bool| {
+            tabs.focused_mut().is_filled_by_one = is_filled;
 
-                Layout::of(
-                    &extent,
-                    &tabs,
-                    &measure,
-                    CELL,
-                    &arranged,
-                    extent.chrome_look(),
-                )
-            };
+            Layout::of(
+                &extent,
+                &tabs,
+                &measure,
+                CELL,
+                &arranged,
+                extent.chrome_look(),
+            )
+        };
 
-            let both = laid_out(false);
-            let one = laid_out(true);
+        let both = laid_out(false);
+        let one = laid_out(true);
 
-            let [a, b] = both.places[..] else {
-                panic!("two panes have two places");
-            };
+        let [a, b] = both.places[..] else {
+            panic!("two panes have two places");
+        };
 
-            assert_eq!((a.pane, b.pane), (left, right));
-            assert!(a.body.right() < b.body.x && b.body.right() == both.body.right());
-            assert!(a.body.y > both.body.y && a.cells.bottom() <= a.body.bottom());
-            assert_eq!(both.pane_at(b.cells.x, b.cells.y), Some(right));
+        assert_eq!((a.pane, b.pane), (left, right));
+        assert!(a.body.right() < b.body.x && b.body.right() < both.body.right());
+        assert!(a.body.y > both.body.y && a.cells.bottom() <= a.body.bottom());
+        assert!(b.cells.right() <= b.body.right() && b.cells.bottom() <= b.body.bottom());
+        assert_eq!(both.pane_at(b.cells.x, b.cells.y), Some(right));
+        assert_eq!(both.pane_at(both.body.x + 2.0, both.body.y + 2.0), None);
+        assert!(both.has_cards() && one.has_cards());
 
-            assert_eq!(one.places.len(), 1);
-            assert_eq!(one.places[0].pane, right);
-            assert!(one.places[0].grid.columns > b.grid.columns);
-            assert_eq!(one.place_of(left), None);
-        }
+        assert_eq!(one.places.len(), 1);
+        assert_eq!(one.places[0].pane, right);
+        assert!(one.places[0].grid.columns > b.grid.columns);
+        assert_eq!(one.place_of(left), None);
     }
 
     #[test]
@@ -534,7 +476,7 @@ mod tests {
         };
 
         assert_eq!(maximized.whole(), (800, 500));
-        assert_eq!(maximized.radius(Design::Beside), 0.0);
+        assert_eq!(maximized.radius(), 0.0);
         assert_eq!(maximized.edges_at(0.0, 0.0), None);
     }
 

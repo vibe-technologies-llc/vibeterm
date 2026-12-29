@@ -1,9 +1,13 @@
+mod aloud;
 mod app;
+mod beginning;
 mod cli;
+mod crew;
 mod desktop;
 mod doctor;
 mod drawing;
 mod error;
+mod flood;
 mod house;
 mod joining;
 mod layout;
@@ -12,12 +16,21 @@ mod loaded;
 mod manual;
 mod motion;
 mod news;
+mod opening;
 mod places;
+mod remote;
+mod seeking;
 mod shell;
 mod stage;
 mod watching;
 
-use std::{error::Error as _, path::PathBuf, process::ExitCode, sync::Arc, thread};
+use std::{
+    env,
+    error::Error as _,
+    path::PathBuf,
+    process::ExitCode,
+    sync::{Arc, OnceLock},
+};
 
 use clap::Parser;
 use vibeterm_config::Settings;
@@ -26,14 +39,13 @@ use vibeterm_theme::Catalog;
 use vibeterm_wayland::Wire;
 
 use crate::{
+    beginning::Making,
     cli::{Arguments, Task},
     error::Result,
     house::{House, Opening},
     joining::Launch,
     places::Places,
 };
-
-pub const APP_ID: &str = "vibeterm";
 
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
@@ -59,6 +71,15 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+pub fn app_id() -> &'static str {
+    const APP_ID: &str = "vibeterm";
+    const AS_A_FLATPAK: &str = "FLATPAK_ID";
+
+    static FOUND: OnceLock<String> = OnceLock::new();
+
+    FOUND.get_or_init(|| env::var(AS_A_FLATPAK).unwrap_or_else(|_| APP_ID.to_owned()))
 }
 
 fn done(arguments: Arguments) -> Result<()> {
@@ -127,20 +148,23 @@ fn open(arguments: Arguments, places: Places) -> Result<()> {
 }
 
 fn live(places: Places, door: Option<PathBuf>, first: Opening) -> Result<()> {
-    let instance = drawing::instance_in_the_making();
-    let remembered = places.fonts.clone();
-    let finding = thread::spawn(move || {
-        remembered.map_or_else(Fonts::installed, |file| {
-            Fonts::installed_or_remembered(&file)
-        })
-    });
-    let wire = Wire::reached()?;
-    let fonts = Arc::new(finding.join().unwrap_or_default());
+    const NEEDED_BEFORE_THE_DRIVER_IS_LOADED: usize = 6;
+
+    crew::gather(NEEDED_BEFORE_THE_DRIVER_IS_LOADED);
+
+    let making = Making::begun();
+    let wire = Wire::reached(crew::set_to_boxed)?;
+    let fonts = Arc::new(
+        places
+            .fonts
+            .as_deref()
+            .map_or_else(Fonts::installed, Fonts::installed_or_remembered),
+    );
 
     let house = House::built(wire, fonts, places);
 
     house.open(Opening {
-        instance: Some(instance),
+        making: Some(making),
         ..first
     });
 

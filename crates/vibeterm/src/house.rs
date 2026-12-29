@@ -8,15 +8,16 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex};
-use vibeterm_font::{Fonts, Typeface};
+use vibeterm_font::Fonts;
 use vibeterm_pty::Program;
 use vibeterm_ui::{PaneId, Tab};
 use vibeterm_wayland::{Hung, Wire};
 
 use crate::{
     app::{self, Moved},
+    beginning::Making,
+    crew,
     desktop::Desktop,
-    drawing::Making,
     error::{Error, Result},
     loaded::in_a_line,
     news::{Herald, News},
@@ -41,7 +42,7 @@ pub struct Opening {
     pub hung: Option<Hung>,
     pub waited_for_by: Option<UnixStream>,
     pub is_measuring: bool,
-    pub instance: Option<Making>,
+    pub making: Option<Making>,
 }
 
 #[derive(Clone)]
@@ -133,7 +134,7 @@ impl House {
         };
         let house = Arc::clone(self);
 
-        thread::spawn(move || {
+        crew::set_to(move || {
             let ended = app::run(&house, id, opening);
 
             house.close(id, ended);
@@ -288,15 +289,11 @@ impl House {
         }
     }
 
-    pub fn learn_the_fonts(&self, typeface: &Typeface) {
+    pub fn learn_the_fonts(&self) {
         self.has_learned.call_once(|| {
             let fonts = Arc::clone(&self.fonts);
-            let typeface = typeface.clone();
 
-            thread::spawn(move || {
-                typeface.read_every_face();
-                fonts.learn_what_each_covers();
-            });
+            thread::spawn(move || fonts.learn_what_each_covers());
         });
     }
 

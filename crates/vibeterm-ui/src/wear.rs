@@ -12,6 +12,7 @@ const OFF: f32 = 2.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Wear {
     pub ground: Rgb,
+    pub floor: Rgb,
     pub bar: Rgb,
     pub raised: Rgb,
     pub lifted: Rgb,
@@ -30,6 +31,30 @@ pub struct Wear {
 }
 
 impl Wear {
+    pub fn on_the_way_to(&self, to: &Self, share: f32) -> Self {
+        let between = |colour: fn(&Self) -> Rgb| mixed(colour(self), colour(to), share);
+
+        Self {
+            ground: between(|wear| wear.ground),
+            floor: between(|wear| wear.floor),
+            bar: between(|wear| wear.bar),
+            raised: between(|wear| wear.raised),
+            lifted: between(|wear| wear.lifted),
+            line: between(|wear| wear.line),
+            off: between(|wear| wear.off),
+            text: between(|wear| wear.text),
+            faint: between(|wear| wear.faint),
+            dim: between(|wear| wear.dim),
+            accent: between(|wear| wear.accent),
+            accent_ink: between(|wear| wear.accent_ink),
+            on_accent: between(|wear| wear.on_accent),
+            danger: between(|wear| wear.danger),
+            warning: between(|wear| wear.warning),
+            success: between(|wear| wear.success),
+            info: between(|wear| wear.info),
+        }
+    }
+
     pub fn of(theme: &Theme) -> Self {
         let toward_text = |share: f32| mixed(theme.background, theme.foreground, share);
         let bar = toward_text(0.035);
@@ -46,6 +71,7 @@ impl Wear {
 
         Self {
             ground: theme.background,
+            floor: floor_under(theme),
             bar,
             raised,
             lifted,
@@ -62,6 +88,19 @@ impl Wear {
             success: ink(theme.normal[2]),
             info: ink(theme.normal[4]),
         }
+    }
+}
+
+fn floor_under(theme: &Theme) -> Rgb {
+    const DEEPER: f32 = 0.28;
+    const GREYER: f32 = 0.09;
+
+    let ground = theme.background;
+
+    if contrast(WHITE, ground) > contrast(BLACK, ground) {
+        mixed(ground, BLACK, DEEPER)
+    } else {
+        mixed(ground, theme.foreground, GREYER)
     }
 }
 
@@ -138,6 +177,18 @@ mod tests {
 
                 assert!(found >= least, "{name}: {what} has {found}");
             }
+        }
+    }
+
+    #[test]
+    fn cards_stand_out_from_the_floor_in_every_theme_shipped() {
+        let catalog = Catalog::shipped();
+
+        for name in catalog.names() {
+            let wear = Wear::of(catalog.theme(name).unwrap());
+
+            assert_ne!(wear.floor, wear.ground, "{name}");
+            assert!(contrast(wear.accent, wear.floor) >= 2.5, "{name}");
         }
     }
 

@@ -1,15 +1,12 @@
 use std::time::{Duration, Instant};
 
-use vibeterm_config::Design;
-use vibeterm_ui::{Mark, PULSES, PaneId, State, Tab, Working};
+use vibeterm_ui::{Mark, PaneId, Tab, Working};
 use vibeterm_vt::{Doing, Need, Progress, Status, Urgency};
 
 use super::{App, Open};
 use crate::desktop::Notice;
 
 const LOOKED_AFTER_EVERY: Duration = Duration::from_secs(1);
-const A_TICK: Duration = Duration::from_secs(1);
-const A_CALL_LASTS: Duration = Duration::from_secs(8);
 const SAID_ALREADY: Duration = Duration::from_secs(3);
 const OF_ITS_STATE: &str = "vibeterm-state";
 
@@ -21,11 +18,6 @@ pub(super) struct Watched {
     since: Option<Instant>,
     noticed: Option<Instant>,
     had_a_program: bool,
-    says: Option<String>,
-    took: Option<Duration>,
-    pulse: [u8; PULSES],
-    read: u64,
-    called: Option<Instant>,
     is_told_of: bool,
 }
 
@@ -92,8 +84,6 @@ impl App {
 
         watched.doing = doing;
         watched.share = status.and_then(|status| status.progress);
-        watched.says = status.map(says_of);
-        watched.took = since.map(|since| now - since);
         watched.since = match doing {
             Some(Doing::Working | Doing::Blocked) => since.or(Some(now)),
             _ => None,
@@ -221,7 +211,6 @@ impl App {
             told.working = working;
         }
 
-        self.tell_the_tab(pane);
         self.is_stale = true;
         self.looks_after_at = self
             .open
@@ -263,106 +252,6 @@ impl App {
             }
         }
     }
-
-    pub(super) fn tell_the_tab(&mut self, pane: PaneId) {
-        let (Some(Open { shell, watched, .. }), Some(told)) =
-            (self.open.get_mut(&pane), self.tabs.pane_mut(pane))
-        else {
-            return;
-        };
-        let state = told.state();
-        let is_at_work = matches!(state, State::Working | State::Running(_) | State::Waiting);
-
-        told.says = match (state, &watched.says) {
-            (State::Idle, _) => shell
-                .running()
-                .unwrap_or_else(|| "At the prompt".to_owned()),
-            (State::Called, _) => "Rang the bell".to_owned(),
-            (_, Some(says)) if !says.is_empty() => says.clone(),
-            (State::Running(percent), _) => format!("{percent} % done"),
-            (State::Working, _) => "At work".to_owned(),
-            (State::Waiting, _) => "Waits for you".to_owned(),
-            (State::Done, _) => "Done".to_owned(),
-            (State::Failed, _) => "Failed".to_owned(),
-        };
-        told.time = match (is_at_work, watched.since, watched.took) {
-            (true, Some(since), _) => brief(since.elapsed()),
-            (false, _, Some(took)) if matches!(state, State::Done | State::Failed) => brief(took),
-            _ => String::new(),
-        };
-        told.pulse = (state == State::Working).then_some(watched.pulse);
-
-        let now = Instant::now();
-
-        watched.called = (state == State::Waiting).then(|| watched.called.unwrap_or(now));
-
-        let told_until = watched
-            .called
-            .map(|called| called + A_CALL_LASTS)
-            .filter(|until| *until > now);
-        let due = match self.dress.config.window.design {
-            Design::Rail if is_at_work => Some(now + A_TICK),
-            Design::Hairline => told_until,
-            _ => None,
-        };
-
-        told.has_just_called = told_until.is_some();
-        self.ticks_at = self.ticks_at.into_iter().chain(due).min();
-    }
-
-    pub(super) fn tell_the_tabs(&mut self) {
-        let panes: Vec<PaneId> = self.open.keys().copied().collect();
-
-        for pane in panes {
-            self.tell_the_tab(pane);
-        }
-    }
-
-    pub(super) fn tick(&mut self, now: Instant) {
-        if self.ticks_at.is_none_or(|due| due > now) {
-            return;
-        }
-
-        self.ticks_at = None;
-
-        for Open { shell, watched, .. } in self.open.values_mut() {
-            let read = shell.bytes_read();
-            let more = read.saturating_sub(watched.read);
-
-            watched.read = read;
-            watched.pulse.rotate_left(1);
-            watched.pulse[PULSES - 1] = (more + 1).ilog2().clamp(1, 12) as u8;
-        }
-
-        self.tell_the_tabs();
-        self.is_stale = true;
-    }
-}
-
-fn says_of(status: &Status) -> String {
-    let needed = match (status.doing, status.needs) {
-        (Doing::Blocked, Some(Need::Permission)) => "Asks for permission",
-        (Doing::Blocked, Some(Need::Answer)) => "Has a question",
-        (Doing::Blocked, Some(Need::Login)) => "Needs you to log in",
-        _ => "",
-    };
-
-    status
-        .message
-        .clone()
-        .or_else(|| status.title.clone())
-        .and_then(|text| text.lines().next().map(str::to_owned))
-        .unwrap_or_else(|| needed.to_owned())
-}
-
-fn brief(took: Duration) -> String {
-    let seconds = took.as_secs();
-
-    match (seconds / 3600, seconds / 60) {
-        (0, 0) => format!("{seconds}s"),
-        (0, minutes) => format!("{minutes}m"),
-        (hours, _) => format!("{hours}h"),
-    }
 }
 
 fn spoken(took: Duration) -> String {
@@ -382,7 +271,7 @@ mod tests {
     use vibeterm_ui::Working;
     use vibeterm_vt::{Doing, Progress};
 
-    use super::{Watched, brief, spoken};
+    use super::{Watched, spoken};
 
     #[test]
     fn a_state_told_stands_before_a_bare_progress() {
@@ -406,9 +295,6 @@ mod tests {
 
     #[test]
     fn a_time_is_said_by_its_two_largest_parts() {
-        assert_eq!(brief(Duration::from_secs(9)), "9s");
-        assert_eq!(brief(Duration::from_secs(190)), "3m");
-        assert_eq!(brief(Duration::from_secs(7320)), "2h");
         assert_eq!(spoken(Duration::from_secs(9)), "9 s");
         assert_eq!(spoken(Duration::from_secs(72)), "1 min 12 s");
         assert_eq!(spoken(Duration::from_secs(7320)), "2 h 2 min");

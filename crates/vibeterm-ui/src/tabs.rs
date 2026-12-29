@@ -2,8 +2,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{Name, Side, Split};
 
-pub const PULSES: usize = 9;
-
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct TabId(u64);
 
@@ -63,10 +61,6 @@ pub struct Pane {
     pub name: Name,
     pub mark: Option<Mark>,
     pub working: Working,
-    pub says: String,
-    pub time: String,
-    pub pulse: Option<[u8; PULSES]>,
-    pub has_just_called: bool,
 }
 
 impl State {
@@ -104,10 +98,6 @@ impl Pane {
             title,
             mark: None,
             working: Working::Not,
-            says: String::new(),
-            time: String::new(),
-            pulse: None,
-            has_just_called: false,
         }
     }
 }
@@ -241,22 +231,6 @@ impl Tab {
 
     pub fn is_marked(&self) -> bool {
         self.panes.iter().any(|pane| pane.mark.is_some())
-    }
-
-    pub fn says(&self) -> &str {
-        &self.the_pane_that_presses_most().says
-    }
-
-    pub fn time(&self) -> &str {
-        &self.the_pane_that_presses_most().time
-    }
-
-    pub fn pulse(&self) -> Option<[u8; PULSES]> {
-        self.the_pane_that_presses_most().pulse
-    }
-
-    pub fn has_just_called(&self) -> bool {
-        self.the_pane_that_presses_most().has_just_called
     }
 
     fn is_looked_at(&mut self) {
@@ -588,10 +562,9 @@ mod tests {
         assert_eq!(tab.title(), "right");
 
         tab.pane_mut(left).unwrap().working = Working::Waiting;
-        tab.pane_mut(left).unwrap().says = "Asks".to_owned();
         tab.pane_mut(right).unwrap().working = Working::Going;
 
-        assert_eq!((tab.state(), tab.says()), (State::Waiting, "Asks"));
+        assert_eq!(tab.state(), State::Waiting);
         assert_eq!(tab.title(), "right");
     }
 

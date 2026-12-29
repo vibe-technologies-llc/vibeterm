@@ -1,6 +1,10 @@
-use vibeterm_ui::{Landing, Pane, PaneId, PanePart, Panes, Side, Split, Tab, TabId};
+use vibeterm_pty::Program;
+use vibeterm_ui::{
+    Landing, Pane, PaneId, PanePart, Panes, Parted, Rect, Side, Split, Tab, TabId, in_cards,
+};
 
 use super::{App, Moved, NAME, carrying::Grip, pointer::Pull};
+use crate::remote::Connection;
 
 const LEAST_COLUMNS: u16 = 8;
 const LEAST_ROWS: u16 = 2;
@@ -8,12 +12,28 @@ const A_NUDGE: f32 = 0.04;
 const MOVES_AFTER: f32 = 4.0;
 const LEAVES_AFTER: f32 = 28.0;
 
+pub(super) struct Landed {
+    pub parted: Parted,
+    pub at: Rect,
+}
+
 impl App {
     pub(super) fn focused_pane(&self) -> PaneId {
         self.tabs.focused().focused()
     }
 
     pub(super) fn split(&mut self, side: Side) {
+        let program = self.usual_program();
+
+        self.split_with(&program, None, side);
+    }
+
+    pub(super) fn split_with(
+        &mut self,
+        program: &Program,
+        connection: Option<Connection>,
+        side: Side,
+    ) {
         let beside = self.focused_pane();
 
         if !self.has_room_beside(beside, side) {
@@ -22,7 +42,6 @@ impl App {
         }
 
         let folder = self.shell().and_then(|shell| shell.folder(&self.host));
-        let program = self.usual_program();
         let before = self.tabs.focused().clone();
         let tab = Tab::of(Pane::new(NAME.to_owned()));
         let pane = tab.focused();
@@ -30,9 +49,9 @@ impl App {
         self.tabs.focused_mut().join(tab, beside, side);
         self.lay_out();
 
-        match self.started(pane, &program, folder) {
+        match self.started(pane, program, folder.clone()) {
             Ok(shell) => {
-                self.keep(pane, shell, None);
+                self.keep_connected(pane, shell, connection, folder);
                 self.after_a_change_of_tab();
             }
 
@@ -64,6 +83,15 @@ impl App {
 
         if !is_there {
             self.after_a_change_of_tab();
+        }
+    }
+
+    pub(super) fn focus_what_is_under(&mut self, x: f64, y: f64) {
+        let (x, y) = self.extent.within(x, y);
+        let is_covered = self.panel.is_some() || self.question.is_some() || self.palette.is_some();
+
+        if let Some(pane) = self.layout.pane_at(x, y).filter(|_| !is_covered) {
+            self.focus_pane(pane);
         }
     }
 
@@ -149,7 +177,7 @@ impl App {
         let has_left = !window.inset(-LEAVES_AFTER * scale).holds(x, y);
 
         if is_at_the_chrome || has_left {
-            let place = chrome.map(|chrome| chrome.place_for(self.tabs.focused().id, x, y));
+            let place = chrome.map(|chrome| chrome.place_for(self.tabs.focused().id, x));
 
             self.pull_it_as_a_tab(pull.pane, place);
             return;
@@ -264,9 +292,56 @@ impl App {
         self.focus_pane(id);
     }
 
+    pub(super) fn as_if_landed(&self) -> Option<Landed> {
+        let landing = self.landing?;
+        let tab = self.tabs.focused();
+
+        if tab.is_filled_by_one {
+            return None;
+        }
+
+        let pulled = self.pointer.pulled_pane().map(|pull| pull.pane);
+        let mut split = tab.split().clone();
+
+        let lands = match landing {
+            Landing::InPlaceOf(other) => {
+                let pulled = pulled?;
+
+                split.swap(pulled, other);
+                pulled
+            }
+
+            Landing::Beside(other, side) => {
+                let lands = match pulled {
+                    Some(pulled) => {
+                        split = split.without(pulled)?;
+                        pulled
+                    }
+
+                    None => self.guest.as_ref()?.tab.focused(),
+                };
+
+                split.join(other, side, Split::One(lands));
+                lands
+            }
+        };
+        let parted = in_cards(&split, self.layout.body, &self.measure);
+
+        let (_, at) = *parted.panes.iter().find(|(pane, _)| *pane == lands)?;
+
+        Some(Landed { parted, at })
+    }
+
+    pub(super) fn has_cards(&self) -> bool {
+        self.panel.is_none() && (self.layout.has_cards() || self.as_if_landed().is_some())
+    }
+
+    pub(super) fn lands_on(&self) -> Option<Rect> {
+        self.landing?.covers(&self.layout.parted.panes)
+    }
+
     pub(super) fn panes_drawn(&self) -> Panes<'_> {
         Panes {
-            design: self.design(),
             tab: self.tabs.focused(),
             bars: &self.layout.bars,
             dividers: &self.layout.parted.dividers,

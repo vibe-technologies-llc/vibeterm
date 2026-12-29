@@ -1,9 +1,8 @@
 use std::{
+    ffi::OsString,
+    mem,
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
@@ -15,13 +14,18 @@ use vibeterm_ui::PaneId;
 use vibeterm_vt::{Colours, Event, LinkSeen, Read, Settings, Terminal, View};
 
 use crate::{
+    crew,
     error::Result,
+    flood::{Flood, Rush},
     house::{Address, Environment},
-    news::News,
+    news::{Asked, News},
 };
 
 const PIECE: usize = 1 << 16;
+const LONGEST_HOLD: usize = 1 << 14;
+const LONGEST_PROMPT: usize = 4096;
 const LONGEST_UPDATE: Duration = Duration::from_millis(150);
+const LATEST_END: Duration = Duration::from_millis(200);
 const FOCUSED: &[u8] = b"\x1b[I";
 const UNFOCUSED: &[u8] = b"\x1b[O";
 
@@ -32,7 +36,16 @@ pub struct Shell {
     updated: Condvar,
     session: Session,
     home: Mutex<Address>,
-    read: AtomicU64,
+    asked: Mutex<Option<Asked>>,
+    front: Mutex<Front>,
+}
+
+#[derive(Default)]
+struct Front {
+    group: Option<i32>,
+    looked_at: Option<Instant>,
+    led_elsewhere_at: Option<Instant>,
+    is_led: bool,
 }
 
 impl Shell {
@@ -63,14 +76,21 @@ impl Shell {
             updated: Condvar::new(),
             session,
             home: Mutex::new(home),
-            read: AtomicU64::new(0),
+            asked: Mutex::default(),
+            front: Mutex::default(),
         });
 
         let read = Arc::clone(&shell);
 
-        thread::spawn(move || {
+        crew::set_to(move || {
             read.read_all();
-            read.home.lock().herald.tell(News::Ended(read.pane));
+
+            let code = read.session.code_it_ended_with(LATEST_END);
+
+            read.home.lock().herald.tell(News::Ended {
+                pane: read.pane,
+                code,
+            });
             read.session.bury();
         });
 
@@ -86,10 +106,6 @@ impl Shell {
         for mut home in homes {
             *home = to.clone();
         }
-    }
-
-    pub fn bytes_read(&self) -> u64 {
-        self.read.load(Ordering::Relaxed)
     }
 
     pub fn terminal(&self) -> MutexGuard<'_, Terminal> {
@@ -203,17 +219,35 @@ impl Shell {
         self.session.running()
     }
 
+    pub fn connection(&self) -> Option<Vec<OsString>> {
+        self.session.connection()
+    }
+
+    pub fn folder_here(&self, host: &str) -> Option<PathBuf> {
+        let is_told_of_elsewhere = self
+            .terminal
+            .lock()
+            .folder()
+            .is_some_and(|folder| !is_here(&folder.host, host));
+
+        if is_told_of_elsewhere || self.session.may_lead_elsewhere() {
+            return None;
+        }
+
+        self.folder(host)
+    }
+
     pub fn folder(&self, host: &str) -> Option<PathBuf> {
-        let told = self.terminal.lock().folder().cloned();
+        let told = self
+            .terminal
+            .lock()
+            .folder()
+            .cloned()
+            .filter(|_| !self.session.leads_elsewhere());
 
-        told.filter(|folder| {
-            let is_here =
-                folder.host.is_empty() || folder.host == "localhost" || folder.host == host;
-
-            is_here && folder.path.is_dir()
-        })
-        .map(|folder| folder.path)
-        .or_else(|| self.session.folder())
+        told.filter(|folder| is_here(&folder.host, host) && folder.path.is_dir())
+            .map(|folder| folder.path)
+            .or_else(|| self.session.folder())
     }
 
     pub fn hang_up(&self) {
@@ -222,20 +256,151 @@ impl Shell {
 
     fn read_all(&self) {
         let mut bytes = vec![0; PIECE];
+        let mut rush = Rush::default();
+        let mut has_help = false;
+        let flood = Flood::default();
 
-        loop {
-            match self.session.read(&mut bytes) {
-                Ok(0) => return,
+        thread::scope(|scope| {
+            while let Some(length) = self.read_a_piece(&mut bytes) {
+                let piece = &bytes[..length];
 
-                Ok(length) => {
-                    self.read.fetch_add(length as u64, Ordering::Relaxed);
-                    self.take(&bytes[..length]);
+                if !rush.is_on_after(length) && flood.has_run_dry() {
+                    self.look_who_is_in_front(true);
+                    self.take(piece);
+                    self.look_who_is_in_front(false);
+
+                    if length < LONGEST_PROMPT || self.asked.lock().is_some() {
+                        self.look_for_a_prompt();
+                    }
+
+                    continue;
                 }
 
-                Err(error) => {
-                    tracing::warn!(error = &error as &dyn std::error::Error, "a session broke");
-                    return;
+                if !mem::replace(&mut has_help, true) {
+                    scope.spawn(|| {
+                        flood.take_each(|bytes| {
+                            for piece in bytes.chunks(LONGEST_HOLD) {
+                                self.take(piece);
+                            }
+                        });
+                    });
                 }
+
+                self.look_who_is_in_front(false);
+                self.take_the_prompt(None);
+                flood.give(piece);
+            }
+
+            flood.end();
+        });
+    }
+
+    fn look_who_is_in_front(&self, only_if_another: bool) {
+        const AGAIN_AFTER: Duration = Duration::from_millis(500);
+
+        let group = self.session.group_in_front();
+        let now = Instant::now();
+        let mut front = self.front.lock();
+
+        let is_known = front.group == group
+            && (only_if_another
+                || front
+                    .looked_at
+                    .is_some_and(|looked_at| now - looked_at < AGAIN_AFTER));
+
+        if is_known {
+            return;
+        }
+
+        front.group = group;
+        front.looked_at = Some(now);
+
+        let is_led = self.session.leads_elsewhere();
+        let has_come_back = mem::replace(&mut front.is_led, is_led) && !is_led;
+
+        if is_led {
+            front.led_elsewhere_at = Some(now);
+        }
+
+        drop(front);
+
+        if has_come_back {
+            self.terminal.lock().forget_the_folder();
+        }
+    }
+
+    fn may_be_from_elsewhere(&self) -> bool {
+        const STILL_SAID_AFTER: Duration = Duration::from_secs(30);
+
+        self.front
+            .lock()
+            .led_elsewhere_at
+            .is_some_and(|led| led.elapsed() < STILL_SAID_AFTER)
+            || self.session.may_lead_elsewhere()
+    }
+
+    pub fn show(&self, text: &str) {
+        self.take(text.as_bytes());
+    }
+
+    fn look_for_a_prompt(&self) {
+        let on_the_line = self.terminal.lock().asked_on_the_line();
+        let asked = self.asked.lock().clone();
+
+        let now = match on_the_line {
+            None => None,
+
+            Some((line, _)) if asked.as_ref().is_some_and(|asked| asked.line == line) => {
+                asked.filter(|_| self.session.hides_what_is_typed())
+            }
+
+            Some((line, said)) => self
+                .who_asks_for_a_password()
+                .map(|by| Asked { by, said, line }),
+        };
+
+        self.take_the_prompt(now);
+    }
+
+    fn take_the_prompt(&self, now: Option<Asked>) {
+        let mut asked = self.asked.lock();
+
+        if *asked != now {
+            asked.clone_from(&now);
+            self.home.lock().herald.tell(News::Asks {
+                pane: self.pane,
+                asked: now,
+            });
+        }
+    }
+
+    fn who_asks_for_a_password(&self) -> Option<String> {
+        const TRIES: u32 = 5;
+        const BETWEEN: Duration = Duration::from_millis(2);
+
+        if self.session.hides_what_is_typed() {
+            return self.session.who_may_ask_for_a_password();
+        }
+
+        let who = self.session.who_may_ask_for_a_password()?;
+
+        (0..TRIES)
+            .any(|_| {
+                thread::sleep(BETWEEN);
+                self.session.hides_what_is_typed()
+            })
+            .then_some(who)
+    }
+
+    fn read_a_piece(&self, into: &mut [u8]) -> Option<usize> {
+        match self.session.read(into) {
+            Ok(0) => None,
+
+            Ok(length) => Some(length),
+
+            Err(error) => {
+                tracing::warn!(error = &error as &dyn std::error::Error, "a session broke");
+                None
             }
         }
     }
@@ -251,7 +416,13 @@ impl Shell {
             left = &left[length..];
 
             if let Some(job) = job {
-                let done = MutexGuard::unlocked_fair(&mut terminal, || job.done());
+                let done = MutexGuard::unlocked_fair(&mut terminal, || {
+                    if job.names_a_file() && self.may_be_from_elsewhere() {
+                        job.refused_from_elsewhere()
+                    } else {
+                        job.done()
+                    }
+                });
 
                 terminal.take_picture(done);
             }
@@ -269,4 +440,8 @@ impl Shell {
             self.tell(events);
         }
     }
+}
+
+fn is_here(told: &str, host: &str) -> bool {
+    told.is_empty() || told == "localhost" || told == host
 }

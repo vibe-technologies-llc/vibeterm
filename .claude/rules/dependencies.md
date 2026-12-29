@@ -40,6 +40,9 @@ Choices, each with what was passed over:
 - **`clap`** for the command line. **`toml`** for settings and themes.
 
 - **`kbvm`** reads keymaps and compose files in pure Rust; `xkbcommon` binds the C library.
+- **`accesskit`** and **`accesskit_unix`** speak to screen readers in pure Rust, and work only while one listens. They
+  bring a `zbus` of an older major version beside ours, whose helper crates the audit calls unmaintained,
+  since they went into the newer one; speaking AT-SPI ourselves would be a few thousand lines.
 - **`zbus`** for notifications, their presses and the desktop's light or dark, without its proxies: a few
   calls and signals need none. `futures-core` names the trait its streams have.
 - **`toml_edit`** changes a settings file and keeps its comments; **`serde_ignored`** says which keys nobody read.

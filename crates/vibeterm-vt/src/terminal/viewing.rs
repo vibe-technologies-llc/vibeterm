@@ -1,17 +1,19 @@
-use std::{cmp::Ordering, ops::Range};
+use std::{cmp::Ordering, ops::Range, time::Instant};
 
 use vibeterm_core::{Position, Rgb};
 use vibeterm_image::{PLACEHOLDER, Place, id_in};
 
 use super::Terminal;
 use crate::{
-    By, Colour, CursorSeen, Edge, Highlight, Match, Point, Reason, Row, RowSeen, Selection, Span,
-    View, view::Held,
+    By, Colour, CursorSeen, CursorShape, Edge, Highlight, Match, Point, Reason, Row, RowSeen,
+    Selection, Span, View, view::Held,
 };
 
 const BREAKS_WORDS: &str = " \t\"'`()[]{}<>|,;│";
 const MOST_MATCHES: usize = 10_000;
 const MOST_FAILED_SHOWN: usize = 256;
+const MOST_ROWS_JOINED: u64 = 128;
+const LONGEST_ADDRESS: usize = 4096;
 const FOUND_IN_TEXT: [&str; 7] = [
     "https://", "http://", "file://", "mailto:", "ftp://", "ssh://", "git://",
 ];
@@ -34,12 +36,14 @@ pub struct LinkSeen {
     pub on: Vec<(u64, Range<u16>)>,
 }
 
-struct WholeLine {
-    letters: Vec<(char, Edge)>,
+pub(super) struct WholeLine {
+    pub letters: Vec<(char, Edge)>,
 }
 
 impl Terminal {
     pub fn scroll(&mut self, by: Scroll) {
+        self.halt(Instant::now());
+
         let page = usize::from(self.settings.size.rows.get()).max(2) - 1;
         let most = if self.is_alternate {
             0
@@ -68,15 +72,19 @@ impl Terminal {
     }
 
     pub fn scroll_finely(&mut self, lines_up: f32) {
-        let most = if self.is_alternate {
-            0
-        } else {
-            self.history.len()
-        };
-        let wanted = (self.offset as f32 + self.part + lines_up).clamp(0.0, most as f32);
+        self.halt(Instant::now());
+        self.put_at(self.lines_up() + f64::from(lines_up));
+    }
+
+    pub(super) fn lines_up(&self) -> f64 {
+        self.offset as f64 + f64::from(self.part)
+    }
+
+    pub(super) fn put_at(&mut self, lines_up: f64) {
+        let wanted = lines_up.clamp(0.0, self.lines_kept() as f64);
 
         self.offset = wanted.floor() as usize;
-        self.part = wanted.fract();
+        self.part = wanted.fract() as f32;
         self.is_settled = true;
     }
 
@@ -88,6 +96,7 @@ impl Terminal {
     pub(super) fn settle(&mut self) {
         self.part = 0.0;
         self.moved = 0.0;
+        self.coast = None;
         self.is_settled = true;
     }
 
@@ -133,6 +142,7 @@ impl Terminal {
         view.is_inverse = self.modes.inverse_screen;
         view.shift = shift;
         view.rows_above = rows_above;
+        view.first_line = top;
         view.lines_above =
             rows_above as f32 - shift as f32 / self.settings.cell.height.get() as f32;
         view.lines_kept = self.lines_kept();
@@ -189,8 +199,11 @@ impl Terminal {
             seen.has_changed = has_changed;
         }
 
-        self.tell_how_commands_went(top, view);
-        view.cursor = self.cursor_seen(rows_above, rows);
+        self.tell_how_commands_went(view);
+        view.cursor = match self.marker {
+            Some(marker) => self.marker_seen(marker.at, top, rows),
+            None => self.cursor_seen(rows_above, rows),
+        };
         view.pictures.clear();
         self.placements_shown(top, &mut view.pictures);
 
@@ -205,28 +218,15 @@ impl Terminal {
         view.pictures.sort_by_key(|shown| shown.depth);
     }
 
-    fn tell_how_commands_went(&self, top: u64, view: &mut View) {
+    fn tell_how_commands_went(&self, view: &mut View) {
         view.failed.clear();
 
         if self.is_alternate {
-            view.rows.iter_mut().for_each(|seen| seen.within = None);
             return;
         }
 
         let whole = (view.lines_kept + usize::from(view.size.rows.get())) as f32;
         let first = self.history.first_line();
-
-        if view.follows_commands {
-            let mut within = self.outcome_above(top);
-
-            for seen in &mut view.rows {
-                if seen.row.is_a_prompt() {
-                    within = seen.row.outcome();
-                }
-
-                seen.within = within;
-            }
-        }
 
         view.failed.extend(
             self.failed_lines()
@@ -240,7 +240,8 @@ impl Terminal {
         let moved = std::mem::take(&mut self.moved);
         let is_settled = std::mem::take(&mut self.is_settled) || is_another || self.is_alternate;
 
-        let away = match view.glides_at {
+        let left_to_coast = self.left_to_coast(view.glides_at);
+        let glides = match view.glides_at {
             Some(now) if !is_settled => {
                 let most = f64::from(self.settings.size.rows.get());
 
@@ -252,6 +253,8 @@ impl Terminal {
                 0.0
             }
         };
+
+        let away = glides + left_to_coast;
 
         view.is_moving = away != 0.0;
 
@@ -271,6 +274,21 @@ impl Terminal {
         } else {
             (top as u64, shift as u32)
         }
+    }
+
+    fn marker_seen(&self, at: Edge, top: u64, rows: usize) -> Option<CursorSeen> {
+        let row = at.line.checked_sub(top)?;
+        let is_wide = self.past(at).column > at.column + 1;
+
+        (row < rows as u64).then_some(CursorSeen {
+            at: Position {
+                row: row as u16,
+                column: at.column,
+            },
+            shape: CursorShape::Block,
+            is_wide,
+            blinks: false,
+        })
     }
 
     fn cursor_seen(&self, rows_above: u64, rows: usize) -> Option<CursorSeen> {
@@ -416,7 +434,7 @@ impl Terminal {
         Some(text)
     }
 
-    fn grown(&self, by: By, anchor: Point, head: Point) -> (Edge, Edge) {
+    pub(super) fn grown(&self, by: By, anchor: Point, head: Point) -> (Edge, Edge) {
         let (first, last) = if head.edge() < anchor.edge() {
             (head, anchor)
         } else {
@@ -513,10 +531,10 @@ impl Terminal {
         (line.letters[start].1, self.past(line.letters[end].1))
     }
 
-    fn past(&self, edge: Edge) -> Edge {
+    pub(super) fn past(&self, edge: Edge) -> Edge {
         let is_wide = self
             .row_of(edge.line)
-            .and_then(|row| row.cells.get(usize::from(edge.column)).copied())
+            .and_then(|row| row.cells().get(usize::from(edge.column)).copied())
             .is_some_and(|cell| cell.span == Span::Two);
 
         Edge {
@@ -525,7 +543,7 @@ impl Terminal {
         }
     }
 
-    fn row_of(&self, line: u64) -> Option<Row> {
+    pub(super) fn row_of(&self, line: u64) -> Option<Row> {
         let on_screen = self.first_line_on_screen();
 
         if line >= on_screen {
@@ -540,10 +558,12 @@ impl Terminal {
         self.history.row(line).map(|row| row.unpacked(columns))
     }
 
-    fn whole_line(&self, line: u64) -> Option<WholeLine> {
+    pub(super) fn whole_line(&self, line: u64) -> Option<WholeLine> {
+        let earliest = line.saturating_sub(MOST_ROWS_JOINED);
+        let latest = line + MOST_ROWS_JOINED;
         let mut first = line;
 
-        while first > 0 && self.row_of(first - 1).is_some_and(|row| row.goes_on) {
+        while first > earliest && self.row_of(first - 1).is_some_and(|row| row.goes_on) {
             first -= 1;
         }
 
@@ -553,13 +573,13 @@ impl Terminal {
         loop {
             let row = self.row_of(next)?;
 
-            for (column, cell) in (0..).zip(&row.cells) {
+            for (column, cell) in (0..).zip(row.cells()) {
                 if matches!(cell.span, Span::One | Span::Two) {
                     letters.push((cell.letter, Edge { line: next, column }));
                 }
             }
 
-            if !row.goes_on {
+            if !row.goes_on || next == latest {
                 return Some(WholeLine { letters });
             }
 
@@ -658,7 +678,7 @@ impl Terminal {
                     break;
                 };
 
-                for (column, cell) in (0..).zip(&row.cells) {
+                for (column, cell) in (0..).zip(row.cells()) {
                     if matches!(cell.span, Span::One | Span::Two) {
                         letters.push((folded(cell.letter), Edge { line, column }));
                     }
@@ -748,18 +768,28 @@ impl Terminal {
     }
 }
 
-fn is_break(letter: char) -> bool {
+pub(super) fn is_break(letter: char) -> bool {
     BREAKS_WORDS.contains(letter)
 }
 
-fn push_column(on: &mut Vec<(u64, Range<u16>)>, line: u64, column: u16) {
+pub(super) fn push_column(on: &mut Vec<(u64, Range<u16>)>, line: u64, column: u16) {
     match on.last_mut() {
         Some((last, range)) if *last == line && range.end == column => range.end += 1,
         _ => on.push((line, column..column + 1)),
     }
 }
 
-fn address_around(letters: &[(char, Edge)], place: usize) -> Option<Range<usize>> {
+pub(super) fn begins_an_address(letters: &[(char, Edge)]) -> bool {
+    FOUND_IN_TEXT.iter().any(|scheme| {
+        letters.len() > scheme.len()
+            && letters
+                .iter()
+                .zip(scheme.chars())
+                .all(|((letter, _), wanted)| *letter == wanted)
+    })
+}
+
+pub(super) fn address_around(letters: &[(char, Edge)], place: usize) -> Option<Range<usize>> {
     let is_of_an_address = |letter: char| {
         !letter.is_whitespace() && !letter.is_control() && !"\"'`<>|\\^{}│".contains(letter)
     };
@@ -768,46 +798,42 @@ fn address_around(letters: &[(char, Edge)], place: usize) -> Option<Range<usize>
         - letters[..place]
             .iter()
             .rev()
+            .take(LONGEST_ADDRESS)
             .take_while(|(letter, _)| is_of_an_address(*letter))
             .count();
     let end = place
         + letters[place..]
             .iter()
+            .take(LONGEST_ADDRESS)
             .take_while(|(letter, _)| is_of_an_address(*letter))
             .count();
 
-    let begins = |at: usize| {
-        FOUND_IN_TEXT.iter().any(|scheme| {
-            letters[at..end].len() > scheme.len()
-                && letters[at..]
-                    .iter()
-                    .zip(scheme.chars())
-                    .all(|((letter, _), wanted)| *letter == wanted)
-        })
-    };
-
     let first = (start..=place.min(end))
         .rev()
-        .find(|at| *at < end && begins(*at))?;
+        .find(|at| *at < end && begins_an_address(&letters[*at..end]))?;
     let mut last = end;
+    let count = |wanted: char| {
+        letters[first..end]
+            .iter()
+            .filter(|(letter, _)| *letter == wanted)
+            .count()
+    };
+    let mut round = count(')').saturating_sub(count('('));
+    let mut square = count(']').saturating_sub(count('['));
 
     while last > first {
-        let letter = letters[last - 1].0;
-        let count = |wanted: char| {
-            letters[first..last]
-                .iter()
-                .filter(|(letter, _)| *letter == wanted)
-                .count()
+        let spare = match letters[last - 1].0 {
+            ')' => &mut round,
+            ']' => &mut square,
+            letter if ENDS_NO_ADDRESS.contains(letter) => &mut 1,
+            _ => break,
         };
 
-        let is_dropped = ENDS_NO_ADDRESS.contains(letter)
-            || letter == ')' && count(')') > count('(')
-            || letter == ']' && count(']') > count('[');
-
-        if !is_dropped {
+        if *spare == 0 {
             break;
         }
 
+        *spare -= 1;
         last -= 1;
     }
 
@@ -819,7 +845,7 @@ fn held_in(row: &Row, into: &mut Vec<Held>) {
 
     let mut before: Option<Place> = None;
 
-    for (column, cell) in (0..).zip(&row.cells) {
+    for (column, cell) in (0..).zip(row.cells()) {
         if cell.letter != PLACEHOLDER {
             before = None;
             continue;

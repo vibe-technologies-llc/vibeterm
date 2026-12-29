@@ -11,17 +11,20 @@ use vibeterm_core::{CellSize, GridSize};
 use vibeterm_font::Fonts;
 use vibeterm_render::{CursorLook, CursorPath, Renderer, Scene, Screen};
 use vibeterm_ui::{
-    COMES, Design, Meter, Moment, Mover, PaneId, Position, Shape, Sketch, Spring, Stand,
+    COMES, Entrance, Meter, Moment, Mover, PaneId, Position, Rect, Shape, Sketch, Spring, Stand,
+    mixed,
 };
-use vibeterm_vk::{Instance, Painted, Painter, Wanted};
-use vibeterm_vt::View;
+use vibeterm_vk::{Painted, Painter, Primed, Wanted};
+use vibeterm_vt::{Colours, View};
 use vibeterm_wayland::Canvas;
 
 use crate::{
+    beginning::Making,
+    crew,
     error::Result,
     motion::CursorGlide,
     news::{Herald, News},
-    stage::{Frame, Stage, Turn, blink},
+    stage::{Frame, OnScreen, Stage, Turn, blink},
 };
 
 const MOST_REBUILDS: usize = 5;
@@ -29,8 +32,6 @@ const BETWEEN_TRIES: Duration = Duration::from_millis(4);
 const A_FRAME_OF_PROGRESS: Duration = Duration::from_millis(16);
 const FIRST_STEP: f32 = 0.008;
 const LONGEST_STEP: f32 = 0.05;
-
-pub type Making = Receiver<vibeterm_vk::Result<Instance>>;
 
 pub struct Artist {
     pub canvas: Canvas,
@@ -48,10 +49,18 @@ struct Seat {
     meter: Meter,
 }
 
+struct Leaving {
+    seat: Seat,
+    screen: OnScreen,
+}
+
 struct Drawing {
     renderer: Renderer,
     written: u64,
     seats: Vec<Seat>,
+    leaving: Vec<Leaving>,
+    before: Option<Arc<Frame>>,
+    has_faded: bool,
     mover: Mover,
     drawn: Vec<Shape>,
     presence: Spring,
@@ -59,26 +68,15 @@ struct Drawing {
     wakes_at: Option<Instant>,
 }
 
-pub fn instance_in_the_making() -> Making {
-    let (opened, instance) = channel();
-
-    thread::spawn(move || {
-        let _ = opened.send(Instance::open().inspect(|instance| {
-            let _ = instance.adapters();
-        }));
-    });
-
-    instance
-}
-
-pub fn draw(artist: Artist, instance: Making) -> Receiver<()> {
+pub fn draw(artist: Artist, making: Making) -> Receiver<()> {
     let (over, is_over) = channel();
 
-    thread::spawn(move || {
-        if let Err(error) = artist.draw_until_the_end(&instance) {
+    crew::set_to(move || {
+        if let Err(error) = artist.draw_until_the_end(&making) {
             artist.herald.tell(News::CannotDraw(error));
         }
 
+        drop(making);
         drop(artist);
 
         let _ = over.send(());
@@ -88,7 +86,7 @@ pub fn draw(artist: Artist, instance: Making) -> Receiver<()> {
 }
 
 impl Artist {
-    fn draw_until_the_end(&self, instance: &Making) -> Result<()> {
+    fn draw_until_the_end(&self, making: &Making) -> Result<()> {
         let mut drawing: Option<Drawing> = None;
         let mut rebuilds = 0;
 
@@ -100,8 +98,8 @@ impl Artist {
                 Some(drawing) => drawing.draw(&turn, self),
 
                 None => {
-                    let instance = instance.recv().unwrap_or_else(|_| Instance::open())?;
-                    let made = drawing.insert(self.begin(instance, &turn.frame)?);
+                    let primed = making.primed(&self.canvas, &self.wanted)?;
+                    let made = drawing.insert(self.begin(primed, &turn.frame)?);
 
                     made.draw(&turn, self)
                 }
@@ -126,14 +124,8 @@ impl Artist {
         Ok(())
     }
 
-    fn begin(&self, instance: Instance, frame: &Frame) -> Result<Drawing> {
-        let painter = Painter::on_a_window(
-            instance,
-            self.canvas.connection(),
-            self.canvas.surface(),
-            frame.size,
-            &self.wanted,
-        )?;
+    fn begin(&self, primed: Primed, frame: &Frame) -> Result<Drawing> {
+        let painter = Painter::on_a_window(primed, frame.size)?;
         let writing = &frame.writing;
 
         if !painter.is_see_through() {
@@ -143,11 +135,12 @@ impl Artist {
         tracing::info!(device = painter.adapter().name, "drawing begins");
 
         let renderer = Renderer::new(painter, &self.fonts, &writing.hand);
-        let metrics = renderer.metrics();
-
         Ok(Drawing {
             written: writing.serial,
-            seats: vec![Seat::new(metrics.cell)],
+            seats: Vec::new(),
+            leaving: Vec::new(),
+            before: None,
+            has_faded: false,
             mover: Mover::default(),
             drawn: Vec::new(),
             presence: Spring::resting(1.0),
@@ -183,15 +176,15 @@ impl Drawing {
 
         self.wakes_at = None;
 
+        self.mover.begin(&frame.tiles, moment_of(frame, now));
         self.look(frame, now);
         self.place(frame, now);
 
+        let own_colours = self.fade(frame);
+
         let cursors = self.cursors(turn, now);
         let is_moving = cursors.iter().any(|(_, path)| path.is_some())
-            || self
-                .seats
-                .iter()
-                .any(|seat| seat.viewed.is_some() && seat.view.is_moving);
+            || self.seats.iter().any(|seat| seat.view.is_moving);
 
         if is_moving {
             self.wake_at(now);
@@ -202,21 +195,42 @@ impl Drawing {
             .canvas
             .prepare(&frame.shown, artist.wants_the_time && turn.is_an_answer);
 
-        let screens: Vec<Screen<'_>> = frame
+        let leaving = self
+            .leaving
+            .iter()
+            .map(|leaving| (&leaving.screen, &leaving.seat, (CursorLook::Hidden, None)));
+        let here = frame
             .screens
             .iter()
             .zip(&self.seats)
             .zip(cursors)
-            .map(|((screen, seat), (cursor, cursor_path))| Screen {
-                view: &seat.view,
-                on: screen.on,
-                within: screen.within,
-                cursor,
-                cursor_path,
-                marks: screen.marks,
-                composing: &screen.composing,
+            .map(|((screen, seat), cursor)| (screen, seat, cursor));
+
+        let mut screens: Vec<Screen<'_>> = leaving
+            .chain(here)
+            .map(|(screen, seat, (cursor, cursor_path))| {
+                let tile = self.mover.tile_of(screen.shell.pane);
+
+                Screen {
+                    view: &seat.view,
+                    on: screen.on,
+                    within: screen.within,
+                    shown: tile.map_or(screen.within, |tile| {
+                        tile.shown.moved(frame.window.x, frame.window.y)
+                    }),
+                    moved: tile.map_or((0.0, 0.0), |tile| tile.moved),
+                    veil: tile.map_or(0.0, |tile| tile.veil),
+                    lit: tile.map_or(0.0, |tile| tile.lit),
+                    is_over: tile.is_some_and(|tile| tile.is_over),
+                    cursor,
+                    cursor_path,
+                    marks: screen.marks,
+                    composing: &screen.composing,
+                }
             })
             .collect();
+
+        screens.sort_by_key(|screen| screen.is_over);
 
         let painted = self.renderer.paint(&Scene {
             size: frame.size,
@@ -224,11 +238,20 @@ impl Drawing {
             radius: frame.radius,
             shadow: frame.shadow,
             opacity: frame.opacity,
+            carded: self.mover.carded(),
             wear: &frame.wear,
             selection: frame.selection,
             screens: &screens,
             shapes: self.mover.placed(),
         })?;
+
+        let seats = self.leaving.iter_mut().map(|leaving| &mut leaving.seat);
+
+        for (seat, colours) in seats.chain(&mut self.seats).zip(own_colours) {
+            seat.view.colours = colours;
+        }
+
+        self.before = Some(Arc::clone(&turn.frame));
 
         if painted != Painted::Shown {
             self.renderer.painter().resize(frame.size)?;
@@ -271,19 +294,95 @@ impl Drawing {
 
     fn look(&mut self, frame: &Frame, now: Instant) {
         self.drawn.clear();
-        self.seats.truncate(frame.screens.len().max(1));
-
-        while self.seats.len() < frame.screens.len() {
-            self.seats.push(Seat::new(self.renderer.metrics().cell));
-        }
-
-        if frame.screens.is_empty() {
-            self.seats[0].viewed = None;
-        }
+        self.seat(frame);
 
         for place in 0..frame.screens.len() {
             self.look_at(place, frame, now);
         }
+    }
+
+    fn seat(&mut self, frame: &Frame) {
+        let is_here = |pane: PaneId| frame.screens.iter().any(|screen| screen.shell.pane == pane);
+        let is_as_before = self.seats.len() == frame.screens.len()
+            && self
+                .seats
+                .iter()
+                .zip(&frame.screens)
+                .all(|(seat, screen)| seat.viewed == Some(screen.shell.pane));
+
+        self.leaving.retain(|leaving| {
+            let pane = leaving.screen.shell.pane;
+
+            !is_here(pane) && self.mover.tile_of(pane).is_some()
+        });
+
+        if is_as_before {
+            return;
+        }
+
+        let mut seats = std::mem::take(&mut self.seats);
+        let before = self.before.take();
+
+        let gone = seats.extract_if(.., |seat| {
+            seat.viewed
+                .is_some_and(|pane| !is_here(pane) && self.mover.tile_of(pane).is_some())
+        });
+
+        for seat in gone {
+            let screen = before
+                .iter()
+                .flat_map(|before| &before.screens)
+                .find(|screen| seat.viewed == Some(screen.shell.pane))
+                .cloned();
+
+            self.leaving
+                .extend(screen.map(|screen| Leaving { seat, screen }));
+        }
+
+        let (mut known, mut spare): (Vec<Seat>, Vec<Seat>) = seats
+            .into_iter()
+            .partition(|seat| seat.viewed.is_some_and(is_here));
+
+        for screen in &frame.screens {
+            let place = known
+                .iter()
+                .position(|seat| seat.viewed == Some(screen.shell.pane));
+
+            self.seats.push(match place {
+                Some(place) => known.swap_remove(place),
+                None => spare
+                    .pop()
+                    .unwrap_or_else(|| Seat::new(self.renderer.metrics().cell)),
+            });
+        }
+    }
+
+    fn fade(&mut self, frame: &Frame) -> Vec<Colours> {
+        let Some(fade) = &frame.fade else {
+            if std::mem::take(&mut self.has_faded) {
+                self.renderer.draw_all_again();
+            }
+
+            return Vec::new();
+        };
+
+        self.has_faded = true;
+        self.renderer.draw_all_again();
+
+        let left = 1.0 - fade.share;
+        let seats = self.leaving.iter_mut().map(|leaving| &mut leaving.seat);
+
+        seats
+            .chain(&mut self.seats)
+            .map(|seat| {
+                let own = seat.view.colours.clone();
+
+                seat.view
+                    .colours
+                    .mixed_into(&fade.from, |to, from| mixed(to, from, left));
+                own
+            })
+            .collect()
     }
 
     fn look_at(&mut self, place: usize, frame: &Frame, now: Instant) {
@@ -301,10 +400,6 @@ impl Drawing {
 
         seat.view.glides_at = (frame.motions.scrolls && !frame.motions.is_still).then_some(now);
 
-        seat.view.follows_commands = screen
-            .marks
-            .is_some_and(|marks| marks.design == Design::Hairline);
-
         let looks_again_at = screen.shell.look(
             &mut seat.view,
             screen.pointed.as_ref(),
@@ -316,17 +411,19 @@ impl Drawing {
             measure: &frame.measure,
             shapes: std::mem::take(&mut self.drawn),
             clip: None,
+            composing: "",
+            typed_at: None,
         };
 
-        let is_metered = screen.track.as_ref().is_some_and(|track| {
-            seat.meter.draw(
-                screen.working,
-                track,
-                now,
-                frame.motions.is_still,
-                &mut sketch,
-            )
-        });
+        sketch.enter(Entrance::PaneEdge(screen.shell.pane), (0.0, 0.0));
+
+        let is_metered = seat.meter.draw(
+            screen.working,
+            &screen.track,
+            now,
+            frame.motions.is_still,
+            &mut sketch,
+        );
 
         screen.scrollbar.draw(
             &Position {
@@ -342,6 +439,8 @@ impl Drawing {
             &mut sketch,
         );
 
+        draw_over_the_text(screen, &seat.view, &mut sketch);
+        sketch.entered();
         self.drawn = sketch.shapes;
 
         if let Some(at) = looks_again_at {
@@ -356,15 +455,7 @@ impl Drawing {
     fn place(&mut self, frame: &Frame, now: Instant) {
         let wakes_at = self.mover.place(
             self.drawn.iter().chain(&frame.shapes),
-            Moment {
-                now,
-                is_still: frame.motions.is_still,
-                stand: Stand {
-                    size: frame.size,
-                    scale: frame.writing.hand.scale,
-                    design: frame.design,
-                },
-            },
+            moment_of(frame, now),
         );
 
         if let Some(wakes_at) = wakes_at {
@@ -384,8 +475,14 @@ impl Drawing {
 
     fn cursor_path(&mut self, place: usize, frame: &Frame, now: Instant) -> Option<CursorPath> {
         let seat = &mut self.seats[place];
+        let has_arrived = self
+            .mover
+            .tile_of(frame.screens[place].shell.pane)
+            .is_none_or(|tile| tile.moved == (0.0, 0.0) && tile.veil == 0.0);
+
         let cursor = seat.view.cursor.filter(|_| {
-            frame.is_focused
+            has_arrived
+                && frame.is_focused
                 && frame.screens[place].has_the_keys
                 && !frame.motions.is_still
                 && seat.view.lines_above == 0.0
@@ -402,12 +499,23 @@ impl Drawing {
             f32::from(cursor.at.row) * cell.height.get() as f32,
         );
 
-        seat.glide
-            .go_to(at, cell.width.get() as f32, frame.motions.cursor, now)
+        seat.glide.go_to(
+            at,
+            cell.width.get() as f32,
+            frame.motions.cursor,
+            frame.motions.speed,
+            now,
+        )
     }
 
     fn cursor(&mut self, place: usize, turn: &Turn, now: Instant, is_moving: bool) -> CursorLook {
-        if !turn.frame.is_focused || !turn.frame.screens[place].has_the_keys {
+        let screen = &turn.frame.screens[place];
+
+        if screen.secret.is_some() {
+            return CursorLook::Hidden;
+        }
+
+        if !turn.frame.is_focused || !screen.has_the_keys {
             return CursorLook::Hollow;
         }
 
@@ -431,5 +539,60 @@ impl Drawing {
         } else {
             CursorLook::Hidden
         }
+    }
+}
+
+const fn moment_of(frame: &Frame, now: Instant) -> Moment {
+    Moment {
+        now,
+        is_still: frame.motions.is_still,
+        stand: Stand {
+            size: frame.size,
+            scale: frame.writing.hand.scale,
+        },
+    }
+}
+
+fn draw_over_the_text(screen: &OnScreen, view: &View, sketch: &mut Sketch<'_>) {
+    let OnScreen {
+        cells,
+        labels,
+        secret,
+        ..
+    } = screen;
+    let width = view.cell.width.get() as f32;
+    let height = view.cell.height.get() as f32;
+
+    let row_of = |line: u64| {
+        let row = line.checked_sub(view.first_line)?;
+
+        (row < view.rows.len() as u64).then_some(Rect {
+            y: cells.y + row as f32 * height - view.shift as f32,
+            height,
+            ..*cells
+        })
+    };
+
+    for label in labels {
+        if let Some(row) = row_of(label.line) {
+            let cell = Rect {
+                x: row.x + f32::from(label.column) * width,
+                width,
+                ..row
+            };
+
+            label.draw(cell, sketch);
+        }
+    }
+
+    if let Some((secret, row)) = secret
+        .as_ref()
+        .and_then(|secret| Some((secret, row_of(secret.line)?)))
+    {
+        let written = view
+            .cursor
+            .map_or(0.0, |cursor| f32::from(cursor.at.column) * width);
+
+        secret.draw(row, written, cells.right(), sketch);
     }
 }

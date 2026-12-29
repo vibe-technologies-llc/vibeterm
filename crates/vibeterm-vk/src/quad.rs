@@ -47,6 +47,7 @@ pub struct Look {
     pub window_size: [f32; 2],
     pub radius: f32,
     pub cell_width: f32,
+    pub moved: [f32; 2],
 }
 
 impl Look {
@@ -60,6 +61,8 @@ impl Look {
             self.window_size[1],
             self.radius,
             self.cell_width,
+            self.moved[0],
+            self.moved[1],
         ];
         let mut bytes = [0; size_of::<Self>()];
 
@@ -82,11 +85,12 @@ pub struct Clip {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PictureId(pub(crate) u64);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Batch {
     pub quads: Range<u32>,
     pub picture: Option<PictureId>,
     pub clip: Option<Clip>,
+    pub moved: [f32; 2],
 }
 
 #[cfg(test)]
@@ -100,6 +104,6 @@ mod tests {
         assert_eq!(std::mem::offset_of!(Quad, from), 16);
         assert_eq!(std::mem::offset_of!(Quad, colour), 32);
         assert_eq!(std::mem::offset_of!(Quad, extra), 44);
-        assert_eq!(size_of::<Look>(), 32);
+        assert_eq!(size_of::<Look>(), 40);
     }
 }

@@ -23,14 +23,12 @@ What only use on real desktops shows. Done when nothing here is a guess any more
   repeats it.
 - [S] Other compositors: Mutter, Sway, Hyprland, niri. Only KWin was tried, and so were tabs dragged between
   windows, which go another way where `xdg_toplevel_drag_manager_v1` is missing.
-- [S] Input methods with a real one (Fcitx, IBus), composing and all. The protocol is spoken and was tried
-  with none.
-- [S] Dragging files in from a file manager, tried by hand.
+- [S] Input methods with IBus; Fcitx was tried in KWin with Pinyin and Anthy, in the terminal and in the palette.
+- [S] Orca itself, by someone who uses it. What it is told was read back over AT-SPI by a script.
 - [S] More harness sessions recorded: Codex, Gemini CLI, OpenCode, and a long one of Claude Code with
   pictures. One of Claude Code's first screen is kept (`harnesses.md`).
 - [S] Asking the harnesses that go by a terminal's name to know vibeterm's.
 - [S] `vttest`, with what fails and why written down as `esctest`'s is (`terminal.md`).
-- [S] The latency on a real display, at its own rate, beside other terminals.
 
 ## 2. Released
 
@@ -41,14 +39,10 @@ built and installed in a container by hand; the workflows that do it have not ru
 - [S] The `vibeterm-git` PKGBUILD built from `master` once this is on it, and its `.SRCINFO`.
 - [S] ARM64 builds of the same packages.
 - [S] A Nix flake.
+- [S] The Flatpak on Flathub, which builds without a network and so wants a list of every crate beside the manifest.
 - [M] The first release, 0.1.0. From then on settings and theme files are migrated, never broken.
 
 ## Later
 
 - [S] A tab closed last brought back too; now the window goes with it.
-- [S] OSC 133 for bash and zsh with nothing to set up; fish does it by itself.
-- [S] A scroll that goes on after the finger leaves the touchpad.
-- [S] Less memory: the fonts are read whole, and the scrollback could be packed tighter.
-- [M] A screen reader told what is on screen.
-- [M] A Flatpak, if a shell on the host can be had from inside the sandbox without giving up what the
-  sandbox is for.
+- [S] The settings read to a screen reader as a whole page; now only what has the keys is.

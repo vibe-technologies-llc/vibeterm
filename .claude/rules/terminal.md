@@ -19,32 +19,59 @@ paths:
   the background deaf to SIGINT, and that is inherited through `exec`. A handler is not, so
   `give_none_ignored` puts one over each ignored signal.
 
+- **Who is in front is asked of the kernel** (`InFront`), never of the title or the output: the group that has the terminal
+  and its children, by `/proc`. A name can be taken by anyone, so a password's prompt is believed only of a process whose
+  effective user is root (`who_may_ask_for_a_password`), with echo off and signals on. The owner of its folder in `/proc` proves
+  nothing, since a process that forbids being dumped is shown as root's.
+- **A program that leads elsewhere** (`leads_elsewhere`: ssh, a container) names no file of this machine: its paths are not
+  offered, a picture it names by a file is refused, neither read nor deleted, and the folder it tells of is not gone to. It is
+  followed through what starts another terminal, as sudo does, and holds for half a minute after it is gone, since what it wrote
+  may be read later. Inside a local multiplexer it cannot be told. In a Flatpak nothing can
+  (`may_lead_elsewhere`), so there no path is offered and no picture is taken by a file's name.
+
 ## The parser and the screen
 
 - **The parser is ours**: the state machine of DEC's VT500, as Paul Williams drew it, with OSC, DCS and
   APC strings handed over whole. It takes any split of its input alike, holds no more than a set length
-  of any string, and has a fast path for runs of plain text.
+  of any string, and has a fast path for runs of plain text and for control sequences that come whole.
 - **A `Cell` is 16 bytes** and holds one `char`. What joins it, its link and the colour of its underline are
   in `More`, a side table of the row, which `has_more` says to look in.
 - **A `Colour` stays as the program said it** (`Default`, `Indexed`, `Direct`) and is resolved while drawing,
   so a change of theme recolours what is already on screen. What a program set by OSC 4 or 10 to 12 lies
   over the theme and outlives a change of it.
+- **A row knows how far it was written, and whether all of it is plain** (`has_styles`, `has_other_letters`), so
+  clearing, copying and packing touch no more than that. Whatever changes a cell goes through the methods of `Row`,
+  which keep it so; the cells themselves are given out only to be read. A `Grid` scrolls by the order of its rows
+  and moves none.
 - **Width is counted by grapheme cluster** where a program asks for it (mode 2027), else by character.
-- **Scrollback is rows packed** as they leave the screen (`Packed`), bounded by the lines kept. The
-  alternate screen has none. A resize wraps lines again, and a `Mark` carries the cursor and the pictures
-  to where their text went.
+- **Scrollback is rows packed** as they leave the screen, bounded by the lines kept: their letters as UTF-8 and their
+  styles in stretches, one after the other in pages (`Page`) used again once their rows are dropped, so a line costs
+  no allocation. What few rows have, links, joined letters and marks, is kept beside (`Beside`). `Packed` is a look
+  at one. The alternate screen has none. A resize wraps lines again, and a `Mark` carries the cursor and the
+  pictures to where their text went.
 - **A shell that marks its prompts (OSC 133)** leaves `Marks` on the rows, with the code and the time of a
   command that ended, which go with them into the scrollback and over a resize. By them one goes from prompt
   to prompt, takes a command's output, sees beside a prompt how its command went, and is told when a long one
   ends. A new prompt also ends the progress and the work of a program that died without saying so.
+- **bash and zsh are taught to mark theirs** (`crates/vibeterm-pty/shells`) by how they are started: their own start-up
+  files are read as ever and none is changed. fish does it by itself. `shell-marks` turns it off.
 - **Where the view stands is a line and a part of one.** `Glide` eases it toward where a scroll went, by the time
   it is told, and `scroll_finely` moves it by a finger's width. What is typed goes to the end at once
   (`show_the_end`), and output never glides.
+- **A flick goes on after the fingers lift** (`Coast`): where it ends is known at once and what is left to go is worked out
+  from the time of each frame, so it needs no timer. A press, a key or another scroll halts it where it is.
 - **A line has a number that never changes** while it is kept, so a selection, a match or a picture holds
   its place while more is written.
 - **What is never answered**, since the answer is typed into the shell: the window's title, the clipboard
   (OSC 52 writes, and reading is passed over), and the checksum of a rectangle, which reads the screen.
-- **A paste is stripped of control characters**, the end of a bracketed paste above all.
+- **A paste is stripped of control characters**, the end of a bracketed paste above all. `Pasting` says before that whether
+  it would run at once or hides something, and the window asks.
+- **What is on screen is found by one finder** (`everything_found`, `paths_at`): addresses, paths with their line, commits.
+  It gives every reading of a path, likeliest first, and never looks at a file; whoever asked does. It
+  looks no further than a few rows beside the screen, so nothing printed makes it slow.
+- **A `Marker` selects by the keyboard**, a cursor that goes over the scrollback and is drawn in place of the program's.
+- **A click at a prompt is a `Reach`**: a shell that says `click_events=1` is told of it, as fish is, and any other is sent
+  arrow keys, inside the wrapped line alone and never into what it only suggests.
 - **Everything a program sends is bounded**: string lengths, parameters, titles, links, pictures.
 
 ## Tests

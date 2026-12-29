@@ -1,6 +1,7 @@
 use std::{
     env, fs,
     num::NonZeroU32,
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -9,7 +10,7 @@ use vibeterm_vt::{Colours, CursorShape, Settings, Terminal};
 
 const LENGTH: usize = 16 << 20;
 const PIECE: usize = 1 << 12;
-const LASTS: Duration = Duration::from_secs(2);
+const LASTS: Duration = Duration::from_secs(1);
 const CELL: CellSize = CellSize {
     width: NonZeroU32::new(10).unwrap(),
     height: NonZeroU32::new(20).unwrap(),
@@ -31,7 +32,23 @@ fn main() {
         .repeat(64)
         .into_bytes();
 
-    let wanted = env::args().skip(1).find(|said| !said.starts_with("--"));
+    let said: Vec<String> = env::args()
+        .skip(1)
+        .filter(|said| !said.starts_with("--"))
+        .collect();
+    let files = said.iter().filter(|said| Path::new(said).is_file());
+
+    for file in files.clone() {
+        let sample = fs::read(file).expect("a file that can be read");
+
+        println!("{file}: {:.0} MB a second", speed_over(&sample));
+    }
+
+    if files.count() > 0 {
+        return;
+    }
+
+    let wanted = said.first();
 
     for (name, sample) in [
         ("a harness", recorded),
@@ -40,7 +57,7 @@ fn main() {
         ("other scripts", scripts),
     ]
     .into_iter()
-    .filter(|(name, _)| wanted.as_deref().is_none_or(|wanted| name.contains(wanted)))
+    .filter(|(name, _)| wanted.is_none_or(|wanted| name.contains(wanted.as_str())))
     {
         println!("{name}: {:.0} MB a second", speed_over(&sample));
     }
@@ -49,7 +66,7 @@ fn main() {
 fn speed_over(sample: &[u8]) -> f64 {
     let bytes: Vec<u8> = sample.iter().copied().cycle().take(LENGTH).collect();
     let begun = Instant::now();
-    let mut read = 0;
+    let mut fastest = Duration::MAX;
 
     while begun.elapsed() < LASTS {
         let mut terminal = Terminal::new(
@@ -63,6 +80,8 @@ fn speed_over(sample: &[u8]) -> f64 {
             Colours::default(),
         );
 
+        let round_begun = Instant::now();
+
         for piece in bytes.chunks(PIECE) {
             let mut left = piece;
 
@@ -74,8 +93,8 @@ fn speed_over(sample: &[u8]) -> f64 {
             terminal.take_events();
         }
 
-        read += bytes.len();
+        fastest = fastest.min(round_begun.elapsed());
     }
 
-    read as f64 / begun.elapsed().as_secs_f64() / 1e6
+    bytes.len() as f64 / fastest.as_secs_f64() / 1e6
 }

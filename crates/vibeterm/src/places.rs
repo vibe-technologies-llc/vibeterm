@@ -10,21 +10,25 @@ const FOLDER: &str = "vibeterm";
 const CONFIG: &str = "config.toml";
 const THEMES: &str = "themes";
 const FONTS: &str = "fonts";
+const SHELLS: &str = "shells";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Places {
     pub config: PathBuf,
     pub themes: PathBuf,
     pub fonts: Option<PathBuf>,
+    pub shells: Option<PathBuf>,
 }
 
 impl Places {
     pub fn found(config: Option<&Path>) -> Result<Self> {
         let found = Self::under(config, env::var_os("XDG_CONFIG_HOME"), env::var_os("HOME"))?;
 
+        let kept = kept_under(env::var_os("XDG_CACHE_HOME"), env::var_os("HOME"), ".cache");
+
         Ok(Self {
-            fonts: kept_under(env::var_os("XDG_CACHE_HOME"), env::var_os("HOME"), ".cache")
-                .map(|folder| folder.join(FONTS)),
+            fonts: kept.as_ref().map(|folder| folder.join(FONTS)),
+            shells: kept.map(|folder| folder.join(SHELLS)),
             ..found
         })
     }
@@ -40,6 +44,7 @@ impl Places {
             config: config.map_or_else(|| folder.join(CONFIG), Path::to_path_buf),
             themes: folder.join(THEMES),
             fonts: None,
+            shells: None,
         })
     }
 }
@@ -91,6 +96,7 @@ mod tests {
                 config: PathBuf::from("other.toml"),
                 themes: PathBuf::from("/set/vibeterm/themes"),
                 fonts: None,
+                shells: None,
             }
         );
     }

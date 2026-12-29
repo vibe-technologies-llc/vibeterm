@@ -1,6 +1,10 @@
+mod aloud;
+mod coasting;
 mod commands;
 mod control;
 mod files;
+mod finding;
+mod marking;
 mod pictures;
 mod prompts;
 mod viewing;
@@ -8,11 +12,15 @@ mod writing;
 
 use std::{collections::BTreeMap, mem, time::Instant};
 
+pub use aloud::{Caret, LineAloud, ScreenAloud};
+use coasting::Coast;
+pub use finding::{Found, PathSeen};
+pub use marking::Step;
 pub use pictures::{Placement, Shown, Spot};
+pub use prompts::Reach;
 use vibeterm_core::{CellSize, GridSize, Position, Rgb};
 use vibeterm_image::{Job, Store};
 pub use viewing::{LinkSeen, Scroll};
-pub(crate) use writing::is_half_a_flag;
 
 use crate::{
     Colours, CursorShape, Event, Folder, Grid, Match, Modes, Notification, Parser, Progress,
@@ -71,6 +79,7 @@ pub struct Terminal {
     statuses: Statuses,
     status: Option<Status>,
     running: prompts::Running,
+    prompt: Option<prompts::Prompt>,
     file: Option<files::Awaited>,
     theme: Colours,
     said: Said,
@@ -89,9 +98,11 @@ pub struct Terminal {
     part: f32,
     moved: f64,
     is_settled: bool,
+    coast: Option<Coast>,
     is_all_changed: bool,
     seen_in: u64,
     selection: Option<Selection>,
+    marker: Option<marking::Marker>,
     matches: Vec<Match>,
     match_shown: usize,
 }
@@ -122,6 +133,7 @@ impl Terminal {
             statuses: Statuses::default(),
             status: None,
             running: prompts::Running::default(),
+            prompt: None,
             file: None,
             colours: theme.clone(),
             theme,
@@ -140,9 +152,11 @@ impl Terminal {
             part: 0.0,
             moved: 0.0,
             is_settled: false,
+            coast: None,
             is_all_changed: true,
             seen_in: 0,
             selection: None,
+            marker: None,
             matches: Vec::new(),
             match_shown: 0,
         }
@@ -181,6 +195,10 @@ impl Terminal {
 
     pub fn folder(&self) -> Option<&Folder> {
         self.folder.as_ref()
+    }
+
+    pub fn forget_the_folder(&mut self) {
+        self.folder = None;
     }
 
     pub fn progress(&self) -> Progress {
@@ -267,6 +285,8 @@ impl Terminal {
         self.offset = 0;
         self.settle();
         self.selection = None;
+        self.marker = None;
+        self.prompt = None;
         self.matches.clear();
         self.margins = Margins::whole(size);
         self.tab_stops = tab_stops(size);

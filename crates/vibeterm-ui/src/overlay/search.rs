@@ -1,21 +1,15 @@
-use vibeterm_config::Design;
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
 
 use super::{Room, draw_field};
-use crate::{
-    Entrance, Icon, Ink, Measure, Rect, Size, Sketch, TextField,
-    chrome::{draw_island, island_of, leave_island},
-};
+use crate::{Entrance, Icon, Ink, Measure, Rect, Size, Sketch, TextField};
 
 const BESIDE: f32 = 360.0;
-const PALETTE: f32 = 480.0;
-const ISLAND: f32 = 430.0;
 const BUTTON: f32 = 26.0;
 const UNLESS_TYPED: &str = "Search the scrollback";
-const HINTS: [(&str, &str, Searched); 3] = [
-    ("↑", "older", Searched::Older),
-    ("↓", "newer", Searched::Newer),
-    ("esc", "leave", Searched::Left),
+const STEPS: [(Icon, Searched); 3] = [
+    (Icon::Up, Searched::Older),
+    (Icon::Down, Searched::Newer),
+    (Icon::Close, Searched::Left),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -90,73 +84,17 @@ impl Search {
         let laid = self.laid_out(room, on.measure);
         let faint = Ink::of(wear.faint, wear.raised);
 
-        match room.design {
-            Design::Ledger => {
-                on.enter(Entrance::Search, (0.0, 6.0));
-                on.fill(laid.card, wear.raised, 0.0);
-                on.left(laid.icon, "/", Ink::of(wear.accent_ink, wear.raised).bold());
-            }
-
-            Design::Island => {
-                draw_island(laid.card, on);
-                on.enter(Entrance::Search, (0.0, 0.0));
-            }
-
-            Design::Rail => {
-                on.enter(Entrance::Search, (0.0, -8.0));
-                on.fill(laid.card, wear.raised, on.of(9.0));
-            }
-
-            _ => {
-                on.enter(Entrance::Search, (0.0, -6.0));
-                on.card(laid.card, wear.raised, on.of(9.0));
-            }
-        }
-
-        if room.design != Design::Ledger {
-            on.icon_within(laid.icon, 14.0, Icon::Search, wear.accent_ink, wear.raised);
-        }
-
+        on.enter(Entrance::Search, (0.0, -6.0));
+        on.card(laid.card, wear.raised, on.of(9.0));
+        on.icon_within(laid.icon, 14.0, Icon::Search, wear.accent_ink, wear.raised);
         draw_field(&self.field, laid.field, UNLESS_TYPED, true, wear.raised, on);
         on.right(laid.told, &self.told(), faint.small());
 
-        for ((_, rect), (key, word, _)) in laid.parts.into_iter().zip(HINTS) {
-            if room.design == Design::Ledger {
-                let taken = on.left(
-                    Rect {
-                        x: rect.x + on.of(9.0),
-                        ..rect
-                    },
-                    key,
-                    Ink::of(wear.text, wear.raised),
-                );
-                let left = rect.x + on.of(14.0) + taken;
-
-                on.left(
-                    Rect {
-                        x: left,
-                        width: rect.right() - left,
-                        ..rect
-                    },
-                    word,
-                    faint,
-                );
-            } else {
-                let icon = match word {
-                    "older" => Icon::Up,
-                    "newer" => Icon::Down,
-                    _ => Icon::Close,
-                };
-
-                on.icon_within(rect, 13.0, icon, wear.text, wear.raised);
-            }
+        for ((_, rect), (icon, _)) in laid.parts.into_iter().zip(STEPS) {
+            on.icon_within(rect, 13.0, icon, wear.text, wear.raised);
         }
 
         on.entered();
-
-        if room.design == Design::Island {
-            leave_island(on);
-        }
     }
 
     fn told(&self) -> String {
@@ -170,136 +108,49 @@ impl Search {
     fn laid_out(&self, room: &Room, measure: &Measure) -> Laid {
         let button = measure.of(BUTTON);
         let told = measure.width_in(Size::Small, &self.told()) + measure.of(8.0);
-        let searched = HINTS.map(|(.., searched)| searched);
+        let aside = measure.of(16.0);
+        let width = measure
+            .of(BESIDE)
+            .min(room.body.width - 2.0 * aside)
+            .max(0.0);
 
-        let in_a_row = |card: Rect, aside: f32| {
-            let icon = Rect::new(card.x + aside, card.y, measure.of(14.0), card.height);
-            let right = card.right() - measure.of(5.0);
-            let left = icon.right() + measure.of(8.0);
-            let first = right - 3.0 * button;
+        let card = Rect::new(
+            room.body.right() - aside - width,
+            room.body.y + measure.of(10.0),
+            width,
+            measure.of(38.0),
+        );
+        let icon = Rect::new(
+            card.x + measure.of(12.0),
+            card.y,
+            measure.of(14.0),
+            card.height,
+        );
+        let left = icon.right() + measure.of(8.0);
+        let first = card.right() - measure.of(5.0) - 3.0 * button;
 
-            Laid {
-                card,
-                icon,
-                field: Rect::new(left, card.y, (first - told - left).max(0.0), card.height),
-                told: Rect::new(first - told, card.y, told - measure.of(4.0), card.height),
-                parts: std::array::from_fn(|place| {
-                    let left = first + button * place as f32;
+        Laid {
+            card,
+            icon,
+            field: Rect::new(left, card.y, (first - told - left).max(0.0), card.height),
+            told: Rect::new(first - told, card.y, told - measure.of(4.0), card.height),
+            parts: std::array::from_fn(|place| {
+                let left = first + button * place as f32;
 
-                    (
-                        searched[place],
-                        Rect::new(left, card.y, button, card.height),
-                    )
-                }),
-            }
-        };
-
-        match (room.design, room.gap) {
-            (Design::Rail, Some(card)) => {
-                let half = (card.height / 2.0).floor();
-                let above = Rect {
-                    height: half,
-                    ..card
-                };
-                let below = Rect {
-                    y: card.y + half,
-                    height: half,
-                    ..card
-                };
-
-                let row = in_a_row(below, measure.of(11.0));
-                let icon = Rect {
-                    y: above.y,
-                    height: half,
-                    ..row.icon
-                };
-                let left = icon.right() + measure.of(8.0);
-
-                Laid {
-                    card,
-                    icon,
-                    field: Rect::new(
-                        left,
-                        above.y,
-                        (card.right() - measure.of(8.0) - left).max(0.0),
-                        half,
-                    ),
-                    told: Rect {
-                        x: icon.x,
-                        width: row.parts[0].1.x - icon.x - measure.of(8.0),
-                        ..below
-                    },
-                    parts: row.parts,
-                }
-            }
-
-            (Design::Ledger, Some(card)) => {
-                let mut right = card.right();
-                let mut parts = [(Searched::Nothing, Rect::default()); 3];
-
-                for (part, (key, word, searched)) in parts.iter_mut().zip(HINTS).rev() {
-                    let width = measure.width_of(key) + measure.width_of(word) + measure.of(23.0);
-
-                    right -= width;
-                    *part = (searched, Rect::new(right, card.y, width, card.height));
-                }
-
-                let icon = Rect::new(
-                    card.x + measure.of(9.0),
-                    card.y,
-                    measure.plain.width,
-                    card.height,
-                );
-                let left = icon.right() + measure.of(9.0);
-
-                Laid {
-                    card,
-                    icon,
-                    field: Rect::new(left, card.y, (right - told - left).max(0.0), card.height),
-                    told: Rect::new(right - told, card.y, told - measure.of(4.0), card.height),
-                    parts,
-                }
-            }
-
-            (Design::Hairline, _) => in_a_row(
-                room.palette(PALETTE, measure.of(46.0), measure),
-                measure.of(16.0),
-            ),
-
-            (Design::Island, _) => in_a_row(
-                island_of(measure.of(ISLAND), measure.of(36.0), room.window, measure),
-                measure.of(14.0),
-            ),
-
-            _ => {
-                let aside = measure.of(16.0);
-                let width = measure
-                    .of(BESIDE)
-                    .min(room.body.width - 2.0 * aside)
-                    .max(0.0);
-
-                let card = Rect::new(
-                    room.body.right() - aside - width,
-                    room.body.y + measure.of(10.0),
-                    width,
-                    measure.of(38.0),
-                );
-
-                in_a_row(card, measure.of(12.0))
-            }
+                (STEPS[place].1, Rect::new(left, card.y, button, card.height))
+            }),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use vibeterm_config::Design;
     use vibeterm_core::{Key, KeyEvent, Modifiers};
     use vibeterm_theme::Catalog;
 
     use super::{Search, Searched};
     use crate::{
-        Cover, Sketch, Tabs, Wear,
+        Shape, Sketch, Tabs, Wear,
         overlay::tests::{WINDOW, measure, room},
     };
 
@@ -326,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn in_every_design_a_search_has_its_steps_where_they_are_pressed_and_room_to_type() {
+    fn a_search_has_its_steps_where_they_are_pressed_and_room_to_type() {
         let catalog = Catalog::shipped();
         let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
         let tabs = Tabs::with_one("one".to_owned());
@@ -338,21 +189,43 @@ mod tests {
 
         search.field.insert("cache");
 
-        for design in Design::ALL {
-            let room = room(design, &tabs, Cover::Search);
-            let laid = search.laid_out(&room, &measure);
+        let room = room(&tabs, None);
+        let laid = search.laid_out(&room, &measure);
 
-            for (searched, rect) in laid.parts {
-                let found = search.part_at(rect.x + 2.0, rect.y + 2.0, &room, &measure);
+        for (searched, rect) in laid.parts {
+            let found = search.part_at(rect.x + 2.0, rect.y + 2.0, &room, &measure);
 
-                assert_eq!(found, Some(searched), "{design:?}");
-                assert_eq!(rect.shared_with(&WINDOW), rect, "{design:?}");
-            }
-
-            assert!(laid.field.width > 100.0, "{design:?}");
-            assert_eq!(search.part_at(400.0, 300.0, &room, &measure), None);
-
-            search.draw(&room, &mut Sketch::new(&wear, &measure));
+            assert_eq!(found, Some(searched));
+            assert_eq!(rect.shared_with(&WINDOW), rect);
         }
+
+        assert!(laid.field.width > 100.0);
+        assert_eq!(search.part_at(400.0, 300.0, &room, &measure), None);
+
+        let drawn = |composing: &'static str| {
+            let mut sketch = Sketch {
+                composing,
+                ..Sketch::new(&wear, &measure)
+            };
+
+            search.draw(&room, &mut sketch);
+            sketch
+        };
+        let says = |sketch: &Sketch<'_>, wanted: &str| {
+            sketch
+                .shapes
+                .iter()
+                .any(|shape| matches!(shape, Shape::Text { text, .. } if text == wanted))
+        };
+
+        let resting = drawn("");
+        let composing = drawn("ni hao");
+
+        assert!(says(&resting, "cache") && says(&composing, "cacheni hao"));
+        assert!(
+            laid.field
+                .holds(composing.typed_at.unwrap().x, composing.typed_at.unwrap().y)
+        );
+        assert_eq!(composing.typed_at, resting.typed_at);
     }
 }

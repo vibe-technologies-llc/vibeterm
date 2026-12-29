@@ -17,8 +17,22 @@ the next refresh.
 
 **What was measured** (2026-12-29, `vibeterm latency` in KWin's virtual output at 60 Hz, a Radeon RX
 7600): from a key to its presentation 1.0 ms at least, 8.9 ms in the median and 16.9 ms at most over 200
-keys, so every key made the next refresh. A first frame is drawn some 50 ms after the compositor is
-reached. `cat` of 60 MB of text took 0.45 s.
+keys, so every key made the next refresh. On a real display at 144 and 180 Hz: 2.0, 6.0 and 9.1 ms.
+
+Beside Alacritty 0.17 and Ghostty 1.4 there, each with the same font, 120 by 36 cells and 10 000 lines kept:
+
+| | vibeterm | Alacritty | Ghostty |
+|---|---|---|---|
+| from its start to the shell running | 9 ms | 56 ms | 170 ms |
+| from its start to the first frame | 19 ms | 69 ms | 143 ms |
+| from a key to the frame handed over | 0.2 ms | 0.3 ms | 18 ms |
+| a log, MB a second | 565 | 115 | 539 |
+| coloured source, MB a second | 245 | 126 | 264 |
+| a harness, MB a second | 356 | 165 | 310 |
+| lines of one letter, MB a second | 86 | 135 | 62 |
+| memory with the scrollback full | 49 MB | 70 MB | 111 MB |
+
+A pseudo-terminal alone carries some 590 MB a second, so plain text cannot come much faster.
 
 ## Threads
 
@@ -29,8 +43,14 @@ reached. `cat` of 60 MB of text took 0.45 s.
   and lets go between pieces with `unlock_fair`, so a flood in one tab may not slow a key in it.
   A picture is decoded on this thread with the lock let go: `Terminal::read` pauses and hands back a
   `Job`, and only the program that sent the picture waits for it.
+- *A second thread joins the reader in a flood* (`Flood`, `Rush`): after eight large pieces in a row one reads on while
+  the other parses, at most half a MiB apart. What a key brings back is short, so it is parsed where it was read and
+  waits for no other thread. The one that parses looks for more for a moment before it sleeps, and sleeps for good
+  once the flood is over.
 - *The render thread* (`Artist`) takes the lock, copies the damaged rows into its `View`, lets go, and then
   builds and presents.
+- *One seeker a window* (`Seeker`) looks at the file system for it: whether a path is there, what opens it, the hosts of ssh. A
+  folder on a slow disk holds up an underline, never a key.
 - What the others tell the window thread is `News`, sent through a `Herald`, which wakes it.
 - **Every window is in one process** (`House`), so that a tab can go from one to another, and has its own window
   and render threads: a busy or stuck window never slows a key in another. The settings are watched and the
@@ -47,14 +67,20 @@ reached. `cat` of 60 MB of text took 0.45 s.
 
 ## How a window comes up
 
-What a first frame needs is begun at once and side by side: the Vulkan instance (`instance_in_the_making`), the
-fonts and the connection to the compositor.
+What a first frame needs is begun at once and side by side. `Making` loads the driver, and once the window is there
+goes on to the device and the pipeline (`Primed`), while the fonts are found, the window is laid out and the shell is
+started. Loading the driver is more than half of what is left, and nothing here can shorten it.
 
-- **What the font files say is remembered** (`Remembered`) in the cache folder, each by its size and its time, so
-  only a file that is new or changed is read. Without the cache every file is read, which on a machine with 2900
-  faces was more than half of the wait.
-- **Only the plain face is read at first**; the others and what each font covers are read once the first frame has
-  been seen (`learn_the_fonts`), or when a letter needs them sooner.
+- **No thread is started while the driver loads.** Starting one takes a lock the C library holds for as long, so the
+  threads a window needs are gathered before it (`crew`), and wait for their work.
+- **The keymap and the compose file are read on a thread of their own** (`Keys`), and only a key, or a modifier held
+  down, waits for them.
+- **What the font files say is remembered** (`Remembered`) in the cache folder by folder. A folder whose time has not
+  changed is taken as it was, its files unseen, as fontconfig does; in one that has, only a file that is new or
+  changed is read.
+- **Only the plain face is read at first**, and a bold or a slanted one when a letter first needs it, which takes a
+  millisecond once and saves some 3 MB for each that is never used. What each font covers is read once the first frame
+  has been seen (`learn_the_fonts`), or when a letter needs it sooner.
 
 ## When a frame is drawn
 
@@ -71,7 +97,7 @@ fonts and the connection to the compositor.
   and the sweeping progress bar ask for the next frame only while they move, and only by the callback.
   `takes_its_turn` never spends on them the frame a key is owed. A frame of motion already handed over can
   still cost a key one refresh, so a cursor that moves by a letter or two moves at once (`CursorGlide`), and
-  only a jump glides.
+  only a jump glides. It never glides in a pane that is itself on its way.
 - **A synchronized update (mode 2026) is never seen half done.** `Shell::look` waits for its end, at most
   150 ms from its start. `Terminal::read` pauses at the end of one so that a program sending them back to
   back cannot keep every frame from being taken.
@@ -79,7 +105,8 @@ fonts and the connection to the compositor.
 **How it is presented.** Mailbox where offered, so handing over a frame never blocks and the newest one
 is shown; else FIFO. One frame is in flight either way.
 
-**Memory.** A frame allocates next to nothing once warm. Buffers are sized to the grid and kept.
+**Memory.** A frame allocates next to nothing once warm. Buffers are sized to the grid and kept. Three panes take some
+32 MB of our own; as much again is the driver's files, which other programs share.
 
 ## Measuring
 
@@ -88,4 +115,4 @@ is shown; else FIFO. One frame is in flight either way.
 - `vibeterm latency`, a hidden command: a window that types into `cat` and times each key to the
   presentation the compositor reports. A change to the path of a key says what it did to them.
 - `cargo bench -p vibeterm-vt`: the parser and the screen over a recorded session, source code and
-  coloured text, in bytes a second.
+  coloured text, in bytes a second, or over the files it is given.

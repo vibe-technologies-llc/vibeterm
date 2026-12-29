@@ -16,7 +16,10 @@ use vibeterm_ui::PaneId;
 use vibeterm_vt::Urgency;
 use zbus::{Connection, MatchRule, Message, MessageStream, OwnedVariant, Variant, message::Type};
 
-use crate::news::{News, Pressed};
+use crate::{
+    crew,
+    news::{News, Pressed},
+};
 
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_AT: &str = "/org/freedesktop/Notifications";
@@ -64,7 +67,7 @@ impl Desktop {
     pub fn reached(tell: impl Fn(News) + Send + 'static) -> Self {
         let (asked, asking) = channel();
 
-        thread::spawn(move || {
+        crew::set_to(move || {
             let connection = match zbus::block_on(Connection::session()) {
                 Ok(connection) => connection,
 
@@ -138,7 +141,7 @@ async fn show(connection: &Connection, shown: &Mutex<Shown>, notice: Notice) -> 
     };
     let hints = HashMap::from([
         ("urgency", Variant::from(urgency)),
-        ("desktop-entry", Variant::from(crate::APP_ID)),
+        ("desktop-entry", Variant::from(crate::app_id())),
     ]);
     let body = escaped(&notice.body);
     let button = if notice.is_waited_for {
@@ -156,7 +159,7 @@ async fn show(connection: &Connection, shown: &Mutex<Shown>, notice: Notice) -> 
             &(
                 "vibeterm",
                 replaced,
-                crate::APP_ID,
+                crate::app_id(),
                 notice.title.as_str(),
                 body.as_str(),
                 [PRESSED, "Go to it", BUTTON, button].as_slice(),
@@ -185,7 +188,7 @@ async fn show_progress(connection: &Connection, percent: Option<u8>) -> zbus::Re
             TASKBAR,
             "Update",
             &(
-                format!("application://{}.desktop", crate::APP_ID).as_str(),
+                format!("application://{}.desktop", crate::app_id()).as_str(),
                 shown,
             ),
         )

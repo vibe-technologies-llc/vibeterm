@@ -34,6 +34,8 @@ pub enum Error {
     OfAnotherFormat,
     #[error("the file of a picture is not named by a path")]
     NotAPath,
+    #[error("the file of a picture was named by a program of another machine")]
+    NamedFromElsewhere,
     #[error("the file of a picture could not be read")]
     Unreadable {
         #[source]

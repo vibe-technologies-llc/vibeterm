@@ -1,6 +1,6 @@
 use vibeterm_core::Rgb;
-use vibeterm_ui::{Design, Rect, Wear};
-use vibeterm_vk::{Paint, Quad};
+use vibeterm_ui::{Rect, Wear};
+use vibeterm_vk::Quad;
 use vibeterm_vt::{Ended, Outcome, RowSeen};
 
 use crate::rows::packed;
@@ -10,14 +10,7 @@ const NARROWEST: f32 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Marks {
-    pub design: Design,
     pub margin: f32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Sign {
-    Drawn(Quad),
-    Written { letter: char, x: f32, colour: Rgb },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,109 +20,39 @@ pub struct Annotation {
 }
 
 impl Marks {
-    pub fn sign_of(
-        &self,
-        seen: &RowSeen,
-        beside: Rect,
-        letter_width: f32,
-        scale: f32,
-        wear: &Wear,
-    ) -> Option<Sign> {
+    pub fn sign_of(&self, seen: &RowSeen, beside: Rect, scale: f32, wear: &Wear) -> Option<Quad> {
+        const WIDE: f32 = 3.0;
+        const INSET: f32 = 2.0;
+
         let of = |length: f32| (length * scale).round().max(1.0);
 
         if beside.width < of(NARROWEST) {
             return None;
         }
 
-        let round = |side: f32, colour: Rgb, thick: Option<f32>| {
-            let side = side.min(beside.width.floor());
-            let at = beside.centered(side, side);
-
-            Sign::Drawn(Quad {
-                at: [at.x, at.y],
-                size: [side, side],
-                from: [thick.unwrap_or(0.0), 0.0, 0.0, 0.0],
-                colour: packed(colour, OPAQUE),
-                paint: if thick.is_some() {
-                    Paint::Border
-                } else {
-                    Paint::Fill
-                },
-                extra: side / 2.0,
-                ..Quad::default()
-            })
+        let colour = match seen.row.outcome()? {
+            Outcome::Running => wear.off,
+            Outcome::WentWell => wear.success,
+            Outcome::Failed => wear.danger,
         };
-        let stroke = |width: f32, inset: f32, colour: Rgb, radius: f32| {
-            let at = beside.centered(width, beside.height);
+        let at = beside.centered(of(WIDE), beside.height);
 
-            Sign::Drawn(Quad {
-                at: [at.x, beside.y + inset],
-                size: [width, beside.height - 2.0 * inset],
-                colour: packed(colour, OPAQUE),
-                extra: radius,
-                ..Quad::default()
-            })
-        };
-
-        if self.design == Design::Hairline {
-            return match (seen.within, seen.row.outcome()) {
-                (Some(Outcome::Failed), _) => Some(stroke(of(2.0), 0.0, wear.danger, 0.0)),
-                (_, Some(Outcome::WentWell)) => Some(stroke(of(2.0), of(3.0), wear.success, 0.0)),
-                _ => None,
-            };
-        }
-
-        let outcome = seen.row.outcome()?;
-
-        Some(match (self.design, outcome) {
-            (Design::Rail, Outcome::Running) => round(of(6.0), wear.dim, Some(of(1.5))),
-            (Design::Rail, Outcome::WentWell) => round(of(6.0), wear.success, None),
-            (Design::Rail, Outcome::Failed) => round(of(6.0), wear.danger, None),
-            (Design::Island, Outcome::Running) => round(of(8.0), wear.off, Some(of(2.0))),
-            (Design::Island, Outcome::WentWell) => round(of(8.0), wear.success, Some(of(2.0))),
-            (Design::Island, Outcome::Failed) => round(of(8.0), wear.danger, None),
-
-            (Design::Ledger, outcome) if beside.width >= letter_width => {
-                let (letter, colour) = match outcome {
-                    Outcome::Running => ('▸', wear.dim),
-                    Outcome::WentWell => ('✓', wear.success),
-                    Outcome::Failed => ('✗', wear.danger),
-                };
-
-                Sign::Written {
-                    letter,
-                    x: beside.centered(letter_width, beside.height).x,
-                    colour,
-                }
-            }
-
-            (_, outcome) => {
-                let colour = match outcome {
-                    Outcome::Running => wear.off,
-                    Outcome::WentWell => wear.success,
-                    Outcome::Failed => wear.danger,
-                };
-
-                stroke(of(3.0), of(2.0), colour, of(3.0) / 2.0)
-            }
+        Some(Quad {
+            at: [at.x, beside.y + of(INSET)],
+            size: [of(WIDE), beside.height - 2.0 * of(INSET)],
+            colour: packed(colour, OPAQUE),
+            extra: of(WIDE) / 2.0,
+            ..Quad::default()
         })
     }
 
     pub fn annotation_of(&self, seen: &RowSeen, wear: &Wear) -> Option<Annotation> {
-        let Ended { code, tenths } = seen.row.ended()?;
-        let took = spoken(tenths);
+        let Ended { code, tenths } = seen.row.ended().filter(|ended| ended.code != 0)?;
 
-        match (self.design, code) {
-            (Design::Beside | Design::Ledger, code) if code != 0 => Some(Annotation {
-                text: format!("exit {code}  {took}"),
-                colour: wear.danger,
-            }),
-            (Design::Ledger, _) => Some(Annotation {
-                text: took,
-                colour: wear.dim,
-            }),
-            _ => None,
-        }
+        Some(Annotation {
+            text: format!("exit {code}  {}", spoken(tenths)),
+            colour: wear.danger,
+        })
     }
 }
 

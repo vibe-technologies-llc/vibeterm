@@ -1,20 +1,26 @@
-use vibeterm_config::Design;
-
 use crate::{
-    Along, Divider, Glider, Icon, Ink, Landing, Measure, Moving, PaneId, Rect, Size, Sketch, State,
-    Tab, Tint, chrome::draw_state,
+    Along, Divider, Entrance, Glider, Icon, Ink, Landing, Measure, Moving, PaneId, Rect, Size,
+    Sketch, Split, State, Tab, Tint,
+    chrome::{draw_name, draw_state},
+    split::Parted,
 };
 
-const BAR: f32 = 26.0;
+pub const CARD_RADIUS: f32 = 10.0;
+
+const BAR: f32 = 30.0;
+const AROUND: f32 = 8.0;
+const GRIP: f32 = 3.0;
+const LONGEST_GRIP: f32 = 40.0;
 const ASIDE: f32 = 10.0;
 const STATE: f32 = 16.0;
-const BUTTON: f32 = 20.0;
+const BUTTON: f32 = 22.0;
 const WIDEST_TAG: f32 = 240.0;
 const LANDS_ON: f32 = 0.1;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum PanePart {
     Bar(PaneId),
+    Fill(PaneId),
     Close(PaneId),
 }
 
@@ -22,12 +28,12 @@ pub enum PanePart {
 pub struct PaneBar {
     pub pane: PaneId,
     pub rect: Rect,
+    filling: Rect,
     closing: Rect,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Panes<'a> {
-    pub design: Design,
     pub tab: &'a Tab,
     pub bars: &'a [PaneBar],
     pub dividers: &'a [Divider],
@@ -36,37 +42,46 @@ pub struct Panes<'a> {
     pub is_active: bool,
 }
 
+impl PanePart {
+    pub const fn pane(self) -> PaneId {
+        let (Self::Bar(pane) | Self::Fill(pane) | Self::Close(pane)) = self;
+
+        pane
+    }
+}
+
 impl PaneBar {
-    pub fn height(design: Design, measure: &Measure) -> f32 {
-        match design {
-            Design::Ledger => measure.plain.height + measure.of(5.0),
-            _ => measure.of(BAR),
-        }
+    pub fn height(measure: &Measure) -> f32 {
+        measure.of(BAR)
     }
 
-    pub fn over(pane: PaneId, body: Rect, design: Design, measure: &Measure) -> Self {
+    pub fn over(pane: PaneId, body: Rect, measure: &Measure) -> Self {
         let rect = Rect {
-            height: Self::height(design, measure).min(body.height),
+            height: Self::height(measure).min(body.height),
             ..body
         };
         let side = measure.of(BUTTON).min(rect.height);
 
-        let right = Rect {
-            x: rect.right() - side - measure.of(4.0),
+        let closing = Rect {
+            x: rect.right() - side - measure.of(5.0),
             width: side,
             ..rect
-        };
+        }
+        .centered(side, side);
 
         Self {
             pane,
             rect,
-            closing: right.centered(side, side),
+            filling: closing.moved(-side - measure.of(1.0), 0.0),
+            closing,
         }
     }
 
     pub fn part_at(&self, x: f32, y: f32) -> Option<PanePart> {
         if self.closing.holds(x, y) {
             Some(PanePart::Close(self.pane))
+        } else if self.filling.holds(x, y) {
+            Some(PanePart::Fill(self.pane))
         } else {
             self.rect.holds(x, y).then_some(PanePart::Bar(self.pane))
         }
@@ -78,19 +93,12 @@ impl PaneBar {
         };
 
         let wear = *on.wear;
+        let behind = wear.ground;
         let is_focused = panes.tab.focused() == self.pane && panes.is_active;
-        let is_pointed = matches!(
-            panes.pointed,
-            Some(PanePart::Bar(id) | PanePart::Close(id)) if id == self.pane
-        );
+        let is_pointed = panes.pointed.is_some_and(|part| part.pane() == self.pane);
 
-        let behind = if is_pointed && !is_focused {
-            wear.raised
-        } else {
-            wear.ground
-        };
         let ink = Ink::of(
-            if is_focused || is_pointed {
+            if is_focused || is_pointed || pane.state() == State::Waiting {
                 wear.text
             } else {
                 wear.faint
@@ -98,42 +106,15 @@ impl PaneBar {
             behind,
         );
 
-        let line = if is_focused {
-            (on.of(2.0).max(1.0), wear.accent)
-        } else {
-            (on.thin(), wear.line)
+        let sign = Rect {
+            x: self.rect.x + on.of(ASIDE),
+            width: on.of(STATE),
+            ..self.rect
         };
+        let left = sign.right() + on.of(6.0);
+        let mut right = self.filling.x - on.of(4.0);
 
-        on.fill(self.rect, behind, 0.0);
-        on.fill(
-            Rect {
-                y: self.rect.bottom() - line.0,
-                height: line.0,
-                ..self.rect
-            },
-            line.1,
-            0.0,
-        );
-
-        let mut left = self.rect.x + on.of(ASIDE);
-
-        if pane.state() != State::Idle {
-            let side = on.of(STATE);
-
-            draw_state(
-                pane.state(),
-                Rect {
-                    x: left,
-                    width: side,
-                    ..self.rect
-                },
-                behind,
-                on,
-            );
-            left += side + on.of(6.0);
-        }
-
-        let mut right = self.closing.x - on.of(4.0);
+        draw_state(pane.state(), sign, behind, on);
 
         if panes.tab.is_filled_by_one {
             let told = format!("1 of {}", panes.tab.panes().len());
@@ -150,44 +131,41 @@ impl PaneBar {
             ) + on.of(8.0);
         }
 
-        let room = (right - left).max(0.0);
-        let title = on
-            .measure
-            .fitted_at_both_ends(&pane.name.whole, room, false);
-
-        on.left(
+        draw_name(
+            &pane.name,
             Rect {
                 x: left,
-                width: room,
+                width: (right - left).max(0.0),
                 ..self.rect
             },
-            &title,
             ink,
+            on,
         );
 
-        if is_pointed || is_focused {
-            let is_closing = panes.pointed == Some(PanePart::Close(self.pane));
-            let behind = if is_closing { wear.off } else { behind };
-            let radius = if panes.design == Design::Ledger {
-                0.0
-            } else {
-                on.of(5.0)
-            };
+        let fills = if panes.tab.is_filled_by_one {
+            Icon::Restore
+        } else {
+            Icon::Maximize
+        };
 
-            on.glow(
-                PanePart::Close(self.pane),
-                self.closing,
-                behind,
-                radius,
-                is_closing,
-            );
-            on.icon_within(
-                self.closing,
-                11.0,
-                Icon::Close,
-                if is_pointed { wear.text } else { wear.faint },
-                behind,
-            );
+        for (part, rect, icon) in [
+            (PanePart::Fill(self.pane), self.filling, fills),
+            (PanePart::Close(self.pane), self.closing, Icon::Close),
+        ] {
+            let is_at_it = panes.pointed == Some(part);
+            let behind = if is_at_it { wear.lifted } else { behind };
+
+            on.glow(part, rect, behind, on.of(5.0), is_at_it);
+
+            if is_pointed || is_focused {
+                on.icon_within(
+                    rect,
+                    11.0,
+                    icon,
+                    if is_pointed { wear.text } else { wear.faint },
+                    behind,
+                );
+            }
         }
     }
 }
@@ -195,17 +173,29 @@ impl PaneBar {
 impl Panes<'_> {
     pub fn draw(&self, on: &mut Sketch<'_>) {
         for bar in self.bars {
+            on.enter(Entrance::Pane(bar.pane), (0.0, 0.0));
             bar.draw(self, on);
+            on.entered();
         }
 
         for divider in self.dividers {
-            let colour = if self.pulled == Some(divider.place) {
-                on.wear.accent
+            let is_pulled = self.pulled == Some(divider.place);
+            let thick = on.of(GRIP).max(2.0);
+            let long = on.of(LONGEST_GRIP);
+
+            let grip = if divider.is_across {
+                divider.rect.centered(thick, long.min(divider.rect.height))
             } else {
-                on.wear.line
+                divider.rect.centered(long.min(divider.rect.width), thick)
             };
 
-            on.fill(divider.rect, colour, 0.0);
+            on.glow(
+                ("divider", divider.place),
+                grip,
+                on.wear.accent,
+                thick / 2.0,
+                is_pulled,
+            );
         }
     }
 }
@@ -221,16 +211,8 @@ impl Landing {
         Some(side.map_or(*rect, |side| side.half_of(*rect)))
     }
 
-    pub fn draw(self, design: Design, panes: &[(PaneId, Rect)], on: &mut Sketch<'_>) {
-        let Some(rect) = self.covers(panes) else {
-            return;
-        };
-        let radius = if design == Design::Ledger {
-            0.0
-        } else {
-            on.of(8.0)
-        };
-        let rect = rect.inset(on.of(6.0));
+    pub fn draw(rect: Rect, on: &mut Sketch<'_>) {
+        let radius = on.of(CARD_RADIUS);
         let accent = on.wear.accent;
 
         on.moving(Moving::Gliding {
@@ -239,7 +221,6 @@ impl Landing {
             rect,
             tint: Tint::solid(accent).faded(LANDS_ON),
             radius,
-            lifted: None,
             is_held: false,
         });
         on.moving(Moving::Ring {
@@ -252,13 +233,15 @@ impl Landing {
     }
 }
 
-pub fn draw_what_is_pulled(
-    title: &str,
-    at: (f32, f32),
-    design: Design,
-    window: Rect,
-    on: &mut Sketch<'_>,
-) {
+pub fn in_cards(split: &Split, body: Rect, measure: &Measure) -> Parted {
+    split.laid_out(one_card(body, measure), measure.of(AROUND))
+}
+
+pub fn one_card(body: Rect, measure: &Measure) -> Rect {
+    body.inset(measure.of(AROUND))
+}
+
+pub fn draw_what_is_pulled(title: &str, at: (f32, f32), window: Rect, on: &mut Sketch<'_>) {
     let wear = *on.wear;
     let aside = on.of(ASIDE);
     let title = on
@@ -266,7 +249,7 @@ pub fn draw_what_is_pulled(
         .fitted_at_both_ends(title, on.of(WIDEST_TAG), false);
 
     let width = on.measure.width_of(&title) + 2.0 * aside;
-    let height = PaneBar::height(design, on.measure);
+    let height = PaneBar::height(on.measure);
     let within = |at: f32, length: f32, whole: f32| at.min(whole - length).max(0.0).round();
 
     let rect = Rect::new(
@@ -275,22 +258,16 @@ pub fn draw_what_is_pulled(
         width,
         height,
     );
-    let radius = if design == Design::Ledger {
-        0.0
-    } else {
-        on.of(7.0)
-    };
 
-    on.card(rect, wear.lifted, radius);
+    on.card(rect, wear.lifted, on.of(7.0));
     on.middle(rect, &title, Ink::of(wear.text, wear.lifted));
 }
 
 #[cfg(test)]
 mod tests {
-    use vibeterm_config::Design;
     use vibeterm_theme::Catalog;
 
-    use super::{PaneBar, PanePart, Panes, draw_what_is_pulled};
+    use super::{PaneBar, PanePart, Panes, draw_what_is_pulled, in_cards};
     use crate::{Landing, Measure, Pane, Rect, Shape, Side, Sketch, Tab, Wear, Working};
 
     const BODY: Rect = Rect::new(0.0, 36.0, 901.0, 500.0);
@@ -304,17 +281,16 @@ mod tests {
     }
 
     #[test]
-    fn in_every_design_a_bar_is_pulled_by_its_title_and_closed_at_its_end() {
+    fn a_bar_is_pulled_by_its_title_and_closed_at_its_end() {
         let measure = Measure::like(1.0, 8.0, 17.0);
         let pane = split().focused();
 
-        for design in Design::ALL {
-            let bar = PaneBar::over(pane, BODY, design, &measure);
+        let bar = PaneBar::over(pane, BODY, &measure);
 
-            assert_eq!(bar.part_at(40.0, 40.0), Some(PanePart::Bar(pane)));
-            assert_eq!(bar.part_at(890.0, 48.0), Some(PanePart::Close(pane)));
-            assert_eq!(bar.part_at(40.0, 100.0), None);
-        }
+        assert_eq!(bar.part_at(40.0, 40.0), Some(PanePart::Bar(pane)));
+        assert_eq!(bar.part_at(886.0, 50.0), Some(PanePart::Close(pane)));
+        assert_eq!(bar.part_at(862.0, 50.0), Some(PanePart::Fill(pane)));
+        assert_eq!(bar.part_at(40.0, 100.0), None);
     }
 
     #[test]
@@ -328,22 +304,18 @@ mod tests {
 
         tab.pane_mut(first).unwrap().working = Working::Waiting;
 
-        for (design, is_filled) in Design::ALL
-            .into_iter()
-            .zip([true, false].into_iter().cycle())
-        {
+        for is_filled in [true, false] {
             tab.is_filled_by_one = is_filled;
 
-            let parted = tab.split().laid_out(BODY, 1.0);
+            let parted = in_cards(tab.split(), BODY, &measure);
             let bars: Vec<PaneBar> = parted
                 .panes
                 .iter()
-                .map(|(pane, rect)| PaneBar::over(*pane, *rect, design, &measure))
+                .map(|(pane, rect)| PaneBar::over(*pane, *rect, &measure))
                 .collect();
             let mut sketch = Sketch::new(&wear, &measure);
 
             Panes {
-                design,
                 tab: &tab,
                 bars: &bars,
                 dividers: &parted.dividers,
@@ -352,12 +324,12 @@ mod tests {
                 is_active: true,
             }
             .draw(&mut sketch);
-            draw_what_is_pulled("claude", (890.0, 530.0), design, BODY, &mut sketch);
+            draw_what_is_pulled("claude", (890.0, 530.0), BODY, &mut sketch);
 
             for shape in &sketch.shapes {
                 if let Shape::Fill { rect, .. } = shape {
-                    assert!(rect.right() <= BODY.right(), "{design:?} {rect:?}");
-                    assert!(rect.bottom() <= BODY.bottom(), "{design:?} {rect:?}");
+                    assert!(rect.right() <= BODY.right(), "{rect:?}");
+                    assert!(rect.bottom() <= BODY.bottom(), "{rect:?}");
                 }
             }
 
@@ -365,7 +337,7 @@ mod tests {
                 .covers(&parted.panes)
                 .unwrap();
 
-            assert_eq!((landing.x, landing.y), (0.0, 286.0));
+            assert_eq!((landing.x, landing.y), (8.0, 286.0));
         }
     }
 }

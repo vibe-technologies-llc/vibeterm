@@ -3,15 +3,26 @@ use std::{str, time::Instant};
 use vibeterm_image::base64;
 
 use super::{Terminal, commands::without_percents};
-use crate::{By, Edge, Ended, Event, Outcome, Progress, Scroll, history::Packed, row::Marks};
+use crate::{Attributes, By, Colour, Edge, Ended, Event, Progress, Scroll, row::Marks};
 
 const LONGEST_LINE: usize = 512;
-const MOST_LINES_LOOKED_BACK: u64 = 2_000;
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Running {
     line: Option<String>,
     since: Option<Instant>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Prompt {
+    line: u64,
+    takes_clicks: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    ByAClick { row: u16, column: u16 },
+    ByKeys { left: usize, right: usize },
 }
 
 impl Terminal {
@@ -33,12 +44,17 @@ impl Terminal {
                 }
 
                 self.mark_the_row(Marks::PROMPT);
+                self.prompt = Some(Prompt {
+                    line: self.first_line_on_screen() + u64::from(self.cursor().row),
+                    takes_clicks: matches!(said("click_events"), Some("1")),
+                });
                 self.statuses.forget_what_cannot_go_on();
                 self.tell_what_goes_on();
                 self.progress_to(Progress::None);
             }
 
             "C" => {
+                self.prompt = None;
                 self.mark_the_row(Marks::OUTPUT);
                 self.mark_the_last_prompt(Marks::RUNNING);
                 self.running = Running {
@@ -74,6 +90,105 @@ impl Terminal {
 
             _ => {}
         }
+    }
+
+    pub fn reach(&self, to: Edge) -> Option<Reach> {
+        let prompt = self.prompt.filter(|_| !self.is_alternate)?;
+        let on_screen = self.first_line_on_screen();
+        let cursor = self.cursor();
+        let row = u16::try_from(to.line.checked_sub(on_screen)?).ok()?;
+
+        let at = Edge {
+            line: on_screen + u64::from(cursor.row),
+            column: cursor.column,
+        };
+
+        if to.line < prompt.line || to == at {
+            return None;
+        }
+
+        if prompt.takes_clicks {
+            return Some(Reach::ByAClick {
+                row,
+                column: to.column,
+            });
+        }
+
+        let letters = self.whole_line(at.line)?.letters;
+        let first = letters.first()?.1.line;
+        let last = letters.last()?.1.line;
+
+        if !(first..=last).contains(&to.line) {
+            return None;
+        }
+
+        let place = |edge: Edge| letters.partition_point(|(_, letter)| *letter < edge);
+        let here = place(at);
+        let there = place(to);
+
+        if there < here {
+            return Some(Reach::ByKeys {
+                left: here - there,
+                right: 0,
+            });
+        }
+
+        let written = letters
+            .iter()
+            .rposition(|(letter, _)| !matches!(letter, ' ' | '\0'))
+            .map_or(0, |last| last + 1);
+        let right = there.min(written).saturating_sub(here);
+        let is_only_suggested = letters[here..written.max(here)]
+            .iter()
+            .all(|(_, edge)| self.is_a_suggestion(*edge));
+
+        (right > 0 && !is_only_suggested).then_some(Reach::ByKeys { left: 0, right })
+    }
+
+    pub fn asked_on_the_line(&self) -> Option<(u64, String)> {
+        let cursor = self.cursor();
+        let row = self.main.grid.whole_row(cursor.row);
+
+        let last = row.cells()[..usize::from(cursor.column)]
+            .iter()
+            .rfind(|cell| !matches!(cell.letter, ' ' | '\0'))?;
+
+        if self.is_alternate || !matches!(last.letter, ':' | '：' | '*') {
+            return None;
+        }
+
+        Some((
+            self.first_line_on_screen() + u64::from(cursor.row),
+            row.text_in(0..cursor.column),
+        ))
+    }
+
+    fn is_a_suggestion(&self, at: Edge) -> bool {
+        const GREY: Colour = Colour::Indexed(8);
+
+        self.row_of(at.line)
+            .and_then(|row| row.cells().get(usize::from(at.column)).copied())
+            .is_some_and(|cell| {
+                cell.letter == ' '
+                    || cell.foreground == GREY
+                    || cell.attributes.has(Attributes::DIM)
+            })
+    }
+
+    pub(super) fn prompt_before(&self, line: u64) -> Option<u64> {
+        if self.is_alternate {
+            return None;
+        }
+
+        self.marked_before(line, Marks::PROMPT)
+    }
+
+    pub(super) fn prompt_after(&self, line: u64) -> Option<u64> {
+        let end = self.first_line_on_screen() + u64::from(self.settings.size.rows.get());
+
+        (line + 1..end)
+            .filter(|_| !self.is_alternate)
+            .find(|line| self.is_marked(*line, Marks::PROMPT))
     }
 
     pub(super) fn take_status(&mut self, report: &[u8], ending: &str) {
@@ -205,19 +320,6 @@ impl Terminal {
         ))
     }
 
-    pub(super) fn outcome_above(&self, line: u64) -> Option<Outcome> {
-        let first = line.saturating_sub(MOST_LINES_LOOKED_BACK);
-
-        (first.max(self.history.first_line())..line)
-            .rev()
-            .find_map(|line| {
-                self.marks_of(line)
-                    .filter(|marks| marks.has(Marks::PROMPT))
-                    .map(Marks::outcome)
-            })
-            .flatten()
-    }
-
     pub(super) fn failed_lines(&self) -> impl Iterator<Item = u64> {
         let on_screen = (0..self.settings.size.rows.get())
             .rev()
@@ -239,7 +341,7 @@ impl Terminal {
 
     fn marks_of(&self, line: u64) -> Option<Marks> {
         match line.checked_sub(self.history.end()) {
-            None => self.history.row(line).map(Packed::marks),
+            None => self.history.row(line).map(|row| row.marks()),
 
             Some(row) => u16::try_from(row)
                 .ok()

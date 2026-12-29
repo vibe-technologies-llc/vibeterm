@@ -1,32 +1,30 @@
 use std::{
-    process::{Command, Stdio},
     sync::Arc,
-    thread,
     time::{Duration, Instant},
 };
 
-use vibeterm_config::Design;
 use vibeterm_core::{Key, KeyEvent, Modifiers, Position};
-use vibeterm_ui::{Divider, PaneId, PanePart, Part, Searched};
+use vibeterm_ui::{Divider, PaneId, PanePart, Panel, Part, Searched};
 use vibeterm_vt::{
-    Button, By, LinkSeen, MouseAction, MouseEncoding, MouseEvent, MouseTracking, Point, Scroll,
+    Button, By, Edge, Found, MouseAction, MouseEncoding, MouseEvent, MouseTracking, Point, Scroll,
     reported, typed,
 };
 use vibeterm_wayland::{
     Clipboard, LINES_A_NOTCH, PIXELS_A_LINE, Pointed, PointerButton, PointerShape,
 };
 
-use super::{App, carrying::Grip};
-use crate::{layout::Place, shell::Shell};
+use super::{App, carrying::Grip, flick::Flick};
+use crate::{
+    layout::Place,
+    seeking::{Thing, Wanted},
+    shell::Shell,
+};
 
 const AGAIN_WITHIN: u32 = 400;
 const AGAIN_AS_NEAR_AS: f32 = 5.0;
 const MOVES_AFTER: f32 = 4.0;
-const REACHES: f32 = 4.0;
+const REACHES: f32 = 2.0;
 const SCROLLS_EVERY: Duration = Duration::from_millis(30);
-const OPENED: [&str; 7] = [
-    "https://", "http://", "file://", "mailto:", "ftp://", "ssh://", "git://",
-];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Pull {
@@ -64,12 +62,15 @@ pub(super) struct Pointer {
     last: Option<Press>,
     told_at: Option<(Position, u32, u32)>,
     unscrolled: (f64, f64),
+    flick: Flick,
     pub over_the_chrome: Option<Part>,
     pub over_a_pane: Option<PanePart>,
     over_a_divider: Option<Divider>,
     pub is_at_the_chrome: bool,
     pub is_at_the_scrollbar: bool,
-    pub link: Option<LinkSeen>,
+    pub link: Option<Thing>,
+    sought: Option<Found>,
+    may_move_the_cursor: bool,
     pub is_hidden: bool,
     pub scrolls_at: Option<Instant>,
 }
@@ -90,6 +91,10 @@ impl Pointer {
         }
     }
 
+    pub fn is_pulling_a_divider(&self) -> bool {
+        matches!(self.holding, Some(Holding::Divider(_)))
+    }
+
     pub fn divider(&self) -> Option<usize> {
         match self.holding {
             Some(Holding::Divider(place)) => Some(place),
@@ -107,6 +112,7 @@ impl Pointer {
     pub fn forget(&mut self) {
         self.holding = None;
         self.link = None;
+        self.sought = None;
         self.told_at = None;
         self.scrolls_at = None;
         self.unscrolled = (0.0, 0.0);
@@ -126,9 +132,12 @@ impl App {
                 is_smooth,
             } => self.wheel(across, down, is_smooth),
 
+            Pointed::Lifted => self.let_go_of_the_scroll(),
+
             Pointed::Left => {
                 self.pointer.surface = None;
                 self.pointer.link = None;
+                self.pointer.sought = None;
                 self.pointer.over_the_chrome = None;
                 self.pointer.over_a_pane = None;
                 self.pointer.over_a_divider = None;
@@ -211,23 +220,15 @@ impl App {
         let is_at_the_scrollbar = self.pointer.holding == Some(Holding::Scrollbar)
             || self.is_within() && self.pointer.holding.is_none() && self.is_at_a_scrollbar();
 
-        let has_opened =
-            is_at_the_chrome != self.pointer.is_at_the_chrome && self.design() == Design::Hairline;
-
         self.is_stale |= over != self.pointer.over_the_chrome
             || over_a_pane != self.pointer.over_a_pane
             || over_a_divider != self.pointer.over_a_divider
-            || is_at_the_scrollbar != self.pointer.is_at_the_scrollbar
-            || has_opened;
+            || is_at_the_scrollbar != self.pointer.is_at_the_scrollbar;
         self.pointer.over_the_chrome = over;
         self.pointer.over_a_pane = over_a_pane;
         self.pointer.over_a_divider = over_a_divider;
         self.pointer.is_at_the_chrome = is_at_the_chrome;
         self.pointer.is_at_the_scrollbar = is_at_the_scrollbar;
-
-        if has_opened {
-            self.lay_out();
-        }
     }
 
     fn is_over_the_panes(&self) -> bool {
@@ -235,7 +236,7 @@ impl App {
             && self.question.is_none()
             && self.palette.is_none()
             && self.pointer.holding.is_none()
-            && !self.is_covered()
+            && self.panel.is_none()
             && self.layout.body.holds(self.pointer.x, self.pointer.y)
     }
 
@@ -301,7 +302,6 @@ impl App {
 
         if self.with_the_panel(|panel, around| panel.point(at, around)) == Some(true) {
             self.is_stale = true;
-            self.wear_what_is_tried();
         }
     }
 
@@ -363,14 +363,14 @@ impl App {
                 return PointerShape::Text;
             }
 
-            if self.design() != Design::Beside || panel.holds(px, py, &self.around()) {
+            if panel.holds(px, py, &self.around()) {
                 return PointerShape::Arrow;
             }
         }
 
         let is_over_the_search = self.search.as_ref().is_some_and(|search| {
             search
-                .part_at(px, py, &self.room_beside_the_panel(), &self.measure)
+                .part_at(px, py, &self.layout.room, &self.measure)
                 .is_some()
         });
 
@@ -395,7 +395,7 @@ impl App {
             || self.pointer.is_at_the_chrome
             || self.pointer.over_the_chrome.is_some()
             || self.pointer.is_at_the_scrollbar
-            || !self.layout.body.holds(px, py)
+            || self.layout.pane_at(px, py).is_none()
         {
             return PointerShape::Arrow;
         }
@@ -443,6 +443,7 @@ impl App {
         let count = self.count(button, at);
 
         self.pointer.is_hidden = false;
+        self.halt_what_coasts();
 
         if button == PointerButton::Left
             && let Some(sides) = self.extent.edges_at(x, y)
@@ -456,6 +457,10 @@ impl App {
 
             self.take_answer(answer);
             return;
+        }
+
+        if self.labels.take().is_some() {
+            self.is_stale = true;
         }
 
         if self.press_the_palette() || self.press_the_panel(button) {
@@ -473,17 +478,10 @@ impl App {
             return;
         }
 
-        if self.panel.is_some() {
-            self.give_the_terminal_the_keys();
-
-            if self.panel.is_none() {
-                return;
-            }
-        }
-
-        let searched = self.search.as_ref().and_then(|search| {
-            search.part_at(px, py, &self.room_beside_the_panel(), &self.measure)
-        });
+        let searched = self
+            .search
+            .as_ref()
+            .and_then(|search| search.part_at(px, py, &self.layout.room, &self.measure));
 
         if let Some(searched) = searched {
             if searched != Searched::Nothing {
@@ -497,10 +495,12 @@ impl App {
             return;
         }
 
-        if self.layout.pane_at(px, py).is_some() {
-            self.focus_pane(self.aimed());
-            self.look_for_a_link();
+        if self.layout.pane_at(px, py).is_none() {
+            return;
         }
+
+        self.focus_pane(self.aimed());
+        self.look_for_a_link();
 
         if button == PointerButton::Left && self.is_at_a_scrollbar() {
             self.pointer.holding = Some(Holding::Scrollbar);
@@ -530,8 +530,14 @@ impl App {
 
         match (part, button) {
             (PanePart::Close(pane), PointerButton::Left)
-            | (PanePart::Bar(pane) | PanePart::Close(pane), PointerButton::Middle) => {
-                self.ask_to_close_the_pane(pane);
+            | (
+                PanePart::Bar(pane) | PanePart::Fill(pane) | PanePart::Close(pane),
+                PointerButton::Middle,
+            ) => self.ask_to_close_the_pane(pane),
+
+            (PanePart::Fill(pane), PointerButton::Left) => {
+                self.focus_pane(pane);
+                self.fill_the_tab();
             }
 
             (PanePart::Bar(pane), PointerButton::Left) => {
@@ -570,10 +576,7 @@ impl App {
             return true;
         }
 
-        let asked = self.with_the_panel(|panel, around| {
-            panel.take_the_keys();
-            panel.pressed(x, y, around)
-        });
+        let asked = self.with_the_panel(|panel, around| panel.pressed(x, y, around));
 
         if self.panel.as_ref().is_some_and(|panel| panel.is_sliding()) {
             self.pointer.holding = Some(Holding::Slider);
@@ -612,7 +615,7 @@ impl App {
     fn press_the_chrome(&mut self, part: Part, button: PointerButton, count: u32) {
         match (part, button) {
             (Part::Tab(tab), PointerButton::Left) => {
-                self.give_the_terminal_the_keys();
+                self.close_the_settings();
                 self.focus(tab);
                 self.pointer.holding = Some(Holding::Tab(self.grip_on(tab)));
             }
@@ -621,15 +624,12 @@ impl App {
             | (Part::CloseTab(tab), PointerButton::Left) => self.ask_to_close(tab),
 
             (Part::OpenTab, PointerButton::Left) => {
-                self.give_the_terminal_the_keys();
+                self.close_the_settings();
                 self.open_tab();
             }
 
-            (Part::Settings, PointerButton::Left) if self.panel.is_some() => {
-                self.close_the_settings();
-            }
-
             (Part::Settings, PointerButton::Left) => self.open_settings(),
+            (Part::LeaveSettings, PointerButton::Left) => self.close_the_settings(),
             (Part::Minimize, PointerButton::Left) => self.window.minimize(),
             (Part::Close, PointerButton::Left) => self.ask_to_close_the_window(),
 
@@ -673,9 +673,9 @@ impl App {
         };
 
         if button == PointerButton::Left
-            && let Some(link) = &self.pointer.link
+            && let Some(thing) = self.pointer.link.clone()
         {
-            open(&link.address);
+            self.open_a_thing(thing);
             return;
         }
 
@@ -697,6 +697,9 @@ impl App {
                 };
                 let at = self.point_under();
                 let mut terminal = shell.terminal();
+
+                self.pointer.may_move_the_cursor &=
+                    count == 1 && self.held.without_locks().is_empty() && !terminal.has_selection();
 
                 if self.held.has(Modifiers::SHIFT) && count == 1 && terminal.has_selection() {
                     terminal.select_to(at);
@@ -741,13 +744,14 @@ impl App {
                     self.land_the_pane(pane);
                 }
 
-                if holding == Holding::Slider
-                    && let Some(panel) = &mut self.panel
-                {
-                    panel.let_go();
+                if holding == Holding::Slider {
+                    let asked = self.with_the_panel(Panel::let_go);
+
+                    self.do_what_is_asked(asked.unwrap_or_default());
                 }
 
                 if holding == Holding::Selecting {
+                    self.move_the_shells_cursor();
                     self.copy(Clipboard::Primary);
 
                     if self.dress.config.terminal.copy_on_select {
@@ -921,7 +925,7 @@ impl App {
             let is_on_the_panel = panel.holds(x, y, around);
 
             if is_on_the_panel {
-                panel.scroll(by, is_smooth, around);
+                panel.scroll(by, (x, y), is_smooth, around);
             }
 
             is_on_the_panel
@@ -946,11 +950,26 @@ impl App {
             return;
         }
 
-        if self.panel.is_some() && self.design() != Design::Beside {
-            return;
-        }
-
         self.wheel_over_the_screen(across, down, is_smooth);
+    }
+
+    fn let_go_of_the_scroll(&mut self) {
+        let now = Instant::now();
+        let speed = self.pointer.flick.let_go(now);
+        let coasts = !self.dress.motions().is_still;
+
+        if let Some((speed, shell)) = speed.filter(|_| coasts).zip(self.shell_aimed_at()) {
+            shell.terminal().coast(speed, now);
+            self.stage.touched(shell.pane);
+        }
+    }
+
+    fn halt_what_coasts(&self) {
+        let shown = self.layout.places.iter();
+
+        for open in shown.filter_map(|place| self.open.get(&place.pane)) {
+            open.shell.terminal().halt(Instant::now());
+        }
     }
 
     fn wheel_over_the_screen(&mut self, across: f64, down: f64, is_smooth: bool) {
@@ -966,6 +985,7 @@ impl App {
             let lines = pixels / f64::from(self.layout.cell.height.get());
 
             shell.terminal().scroll_finely(-lines as f32);
+            self.pointer.flick.moved(-lines as f32, Instant::now());
             self.stage.touched(shell.pane);
             return;
         }
@@ -1034,6 +1054,47 @@ impl App {
         self.stage.touched(shell.pane);
     }
 
+    fn move_the_shells_cursor(&mut self) {
+        let may_move = std::mem::take(&mut self.pointer.may_move_the_cursor)
+            && self.dress.config.terminal.click_moves_cursor;
+        let Some(shell) = self.shell().filter(|_| may_move) else {
+            return;
+        };
+
+        if shell.terminal().has_selection() {
+            return;
+        }
+
+        let at = self.point_under();
+
+        self.reach_in(
+            &shell,
+            Edge {
+                line: at.line,
+                column: at.column,
+            },
+        );
+    }
+
+    pub(super) fn take_a_thing_under(&mut self, pane: PaneId, thing: Option<Thing>) {
+        let at = self.point_under();
+        let is_still_there = self.pointer.sought.is_some()
+            && self.aimed() == pane
+            && thing.as_ref().is_some_and(|thing| {
+                thing
+                    .link
+                    .on
+                    .iter()
+                    .any(|(line, columns)| *line == at.line && columns.contains(&at.column))
+            });
+
+        if is_still_there {
+            self.pointer.link = thing;
+            self.is_stale = true;
+            self.point();
+        }
+    }
+
     pub(super) fn look_for_a_link(&mut self) {
         let is_wanted = self.held.has(Modifiers::CONTROL)
             && self.pointer.surface.is_some()
@@ -1041,21 +1102,38 @@ impl App {
                 .place_aimed_at()
                 .cells
                 .holds(self.pointer.x, self.pointer.y);
-        let link = is_wanted
-            .then(|| {
-                let shell = self.shell_aimed_at()?;
-                let at = self.point_under();
+        let shell = self.shell_aimed_at().filter(|_| is_wanted);
 
-                let link = shell.terminal().link_at(at.line, at.column);
+        let found = shell.as_ref().and_then(|shell| {
+            let at = self.point_under();
+            let terminal = shell.terminal();
 
-                link.filter(|link| can_be_opened(&link.address))
-            })
-            .flatten();
+            match terminal.link_at(at.line, at.column) {
+                Some(link) => Some(Found::Address(link)),
 
-        if link != self.pointer.link {
-            self.pointer.link = link;
+                None => Some(terminal.paths_at(at.line, at.column))
+                    .filter(|paths| !paths.is_empty())
+                    .map(Found::Path),
+            }
+        });
+
+        if found == self.pointer.sought {
+            return;
+        }
+
+        self.pointer.sought.clone_from(&found);
+
+        if self.pointer.link.take().is_some() {
             self.is_stale = true;
             self.point();
+        }
+
+        if let (Some(shell), Some(found)) = (shell, found) {
+            self.seeker.ask(Wanted::Under {
+                shell,
+                host: self.host.clone(),
+                found,
+            });
         }
     }
 }
@@ -1083,37 +1161,9 @@ fn told(button: PointerButton) -> Button {
     }
 }
 
-fn can_be_opened(address: &str) -> bool {
-    let lower = address.to_ascii_lowercase();
-
-    OPENED.iter().any(|scheme| lower.starts_with(scheme))
-}
-
-fn open(address: &str) {
-    let opened = Command::new("xdg-open")
-        .arg(address)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
-
-    match opened {
-        Ok(mut child) => {
-            thread::spawn(move || child.wait());
-        }
-
-        Err(error) => {
-            tracing::warn!(
-                error = &error as &dyn std::error::Error,
-                "nothing opens links"
-            );
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{can_be_opened, whole};
+    use super::whole;
 
     #[test]
     fn small_moves_add_up_to_whole_lines_and_a_turn_starts_afresh() {
@@ -1124,12 +1174,5 @@ mod tests {
         assert_eq!(whole(&mut left, -0.9, 1.0), 0);
         assert_eq!(whole(&mut left, -0.2, 1.0), -1);
         assert_eq!(whole(&mut left, -3.0, 1.0), -3);
-    }
-
-    #[test]
-    fn only_an_address_of_a_known_kind_is_opened() {
-        assert!(can_be_opened("HTTPS://example.org"));
-        assert!(!can_be_opened("--version"));
-        assert!(!can_be_opened("javascript:alert(1)"));
     }
 }

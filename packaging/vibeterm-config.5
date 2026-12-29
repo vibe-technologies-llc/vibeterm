@@ -32,11 +32,27 @@ lists them.
 .B family
 The family to write with. Left out, it is the monospace font of the desktop.
 .TP
+.B bold
+.TQ
+.B italic
+.TQ
+.B bold\-italic
+Another family for text of that kind. Left out, it is the bold and the italic of
+.BR family .
+.TP
+.BR fallback " = \(dq\(dq"
+Families asked first for a letter the font lacks, before those of the desktop, as \(dqNoto Sans JP, Symbola\(dq or a list.
+.TP
 .BR interface " = \(dqInter\(dq"
 The family of the tabs, the settings and what is asked. Where Inter is not installed, it is the sans\-serif font of the desktop.
 .TP
 .BR size " = 12"
 Its size in points, from 4 to 144. A point is 96/72 of a pixel, as in Alacritty.
+.TP
+.BR weight " = 400"
+.TQ
+.BR bold\-weight " = 700"
+How heavy plain and bold text is, from 100 to 950. A font without that weight gives its nearest.
 .TP
 .BR hinting " = \(dqdesktop\(dq"
 How firmly letters are fitted to the pixels.
@@ -61,20 +77,10 @@ and
 .TP
 .BR ligatures " = false"
 Whether signs such as \-> and != are joined where the font can.
-.SS [window]
 .TP
-.BR design " = \(dqbeside\(dq"
-How the tabs, the settings and what is asked are drawn.
-.B rail
-keeps the tabs in a column at the right that says what each does,
-.B hairline
-in a thin line that opens under the pointer,
-.B beside
-in a strip above, with the settings beside the terminal,
-.B ledger
-in square, ruled rows for the keyboard, and
-.B island
-in one floating shape that changes into whatever is needed.
+.BR features " = \(dq\(dq"
+OpenType features to turn on, or off with a minus, as \(dqzero, ss01, cv02=3, \-calt\(dq or a list.
+.SS [window]
 .TP
 .BR columns " = 110"
 .TQ
@@ -109,6 +115,14 @@ How it goes from place to place:
 or
 .BR trail .
 Letters never wait for it, and nothing moves where the desktop asks for less motion.
+.TP
+.BR speed " = \(dqnormal\(dq"
+How fast it glides or draws its trail in:
+.BR slow ,
+.BR normal ,
+.B fast
+or
+.BR fastest .
 .SS [terminal]
 .TP
 .BR scrollback\-lines " = 10000"
@@ -118,14 +132,38 @@ How many lines are kept above the screen.
 The program a tab starts. Left out, it is
 .BR $SHELL .
 .TP
+.B editor
+What a path pressed with Ctrl held opens in, at its line, as \(dqnvim\(dq or \(dqcode\(dq. One that is not known by name is told where the path goes, as
+.BR "\(dqed {path}:{line}:{column}\(dq" .
+It is started as it is, never by a shell. One of the terminal opens in a tab. Left out, it is
+.B $VISUAL
+or
+.BR $EDITOR ,
+and without either the desktop chooses.
+.TP
 .BR copy\-on\-select " = false"
 Whether what is selected goes to the clipboard at once.
 .TP
 .BR asks\-before\-closing " = true"
 Whether closing a tab or a pane asks first while something runs in it.
 .TP
+.BR paste\-warning " = \(dqrisky\(dq"
+When a paste is shown and asked about first:
+.B risky
+for text that would run at once or hides characters that cannot be seen,
+.B lines
+for any several lines too, and
+.B never
+not at all.
+.TP
+.BR click\-moves\-cursor " = true"
+Whether a click in the line being typed at a prompt puts the cursor there. The shell has to say where its prompts are.
+.TP
+.BR password\-prompt " = true"
+Whether the prompt of sudo, su, doas and passwd is drawn with a lock and a dot for each letter. It is drawn only where the system says that the program runs as root. The password goes to that program alone.
+.TP
 .BR smooth\-scrolling " = true"
-Whether the scrollback glides, and follows a finger by less than a line.
+Whether the scrollback glides, follows a finger by less than a line and goes on after a flick.
 .TP
 .BR wheel\-lines " = 3"
 How many lines a notch of the wheel scrolls, from 1 to 50.
@@ -134,7 +172,11 @@ How many lines a notch of the wheel scrolls, from 1 to 50.
 Whether the progress a program tells of is shown along the top of its screen.
 .TP
 .BR command\-marks " = true"
-Whether a mark beside a prompt says how its command went. The shell has to say where its prompts are (OSC 133), as fish does unasked.
+Whether a mark beside a prompt says how its command went. The shell has to say where its prompts are (OSC 133): fish does by itself, and bash and zsh with
+.BR shell\-marks .
+.TP
+.BR shell\-marks " = true"
+Whether bash and zsh are taught to say so as they start. Their own start\-up files are read as ever and never changed.
 .TP
 .BR notify\-after " = 10"
 How many seconds a command or a coding agent has to work for its end to be told of by a notification, where its tab is not looked at. 0 is never.
@@ -147,6 +189,9 @@ or a list of them. An empty list leaves the action without a key.
 .B paste
 .B paste\-selection
 .B select\-all
+.B select\-by\-keys
+.B open\-by\-letters
+.B copy\-by\-letters
 .B search
 .B open\-tab
 .B close\-tab
@@ -178,6 +223,8 @@ or a list of them. An empty list leaves the action without a key.
 .B even\-panes
 .B fill\-the\-tab
 .B pane\-to\-tab
+.B tab\-there
+.B split\-there
 .B open\-palette
 .B open\-window
 .B open\-settings

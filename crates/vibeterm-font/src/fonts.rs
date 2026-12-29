@@ -1,6 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
-    fs,
+    collections::HashMap,
     num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::{
@@ -11,21 +10,19 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use swash::{Attributes, FontRef, StringId, Style, Weight};
+use swash::{Attributes, FontRef, Setting, StringId, Style, Tag, tag_from_bytes};
 
 use crate::{
     Error, Face, Hinting, Manner, Result,
     preferences::Preferences,
-    remembered::{Known, Remembered, Stamp, remember},
-    sfnt::tables_alone,
+    remembered::{Folder, Remembered, remember},
+    sfnt::{tables_alone, tables_of},
 };
 
-const EXTENSIONS: [&str; 4] = ["ttf", "otf", "ttc", "otc"];
 const NAMING: [&[u8; 4]; 4] = [b"name", b"OS/2", b"post", b"head"];
 const MAPPING: [&[u8; 4]; 2] = [b"cmap", b"head"];
 const COLOURED: [&[u8; 4]; 3] = [b"CBDT", b"COLR", b"sbix"];
 const A_LETTER: u32 = 'M' as u32;
-const DEEPEST_FOLDER: usize = 12;
 const MOST_READERS: usize = 8;
 const BATCH: usize = 16;
 
@@ -51,43 +48,85 @@ pub struct Fonts {
     installed: Vec<Installed>,
     coverage: OnceLock<Vec<Coverage>>,
     read: Mutex<HashMap<(usize, Manner), Arc<Face>>>,
-    typefaces: Mutex<HashMap<String, Weak<Faces>>>,
+    typefaces: Mutex<HashMap<(String, Styles), Weak<Faces>>>,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct Weights {
+    pub plain: u16,
+    pub bold: u16,
+}
+
+#[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
+pub struct Styles {
+    pub bold: Option<String>,
+    pub italic: Option<String>,
+    pub bold_italic: Option<String>,
+    pub weights: Weights,
+}
+
+impl Default for Weights {
+    fn default() -> Self {
+        Self {
+            plain: 400,
+            bold: 700,
+        }
+    }
+}
+
+impl Weights {
+    const fn of(self, manner: Manner) -> u16 {
+        if manner.is_bold() {
+            self.bold
+        } else {
+            self.plain
+        }
+    }
+}
+
+impl Styles {
+    fn family_of(&self, manner: Manner) -> Option<&str> {
+        match manner {
+            Manner::Plain => None,
+            Manner::Bold => self.bold.as_deref(),
+            Manner::Italic => self.italic.as_deref(),
+            Manner::BoldItalic => self.bold_italic.as_deref(),
+        }
+    }
+
+    pub fn families(&self) -> impl Iterator<Item = &str> {
+        [&self.bold, &self.italic, &self.bold_italic]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+    }
 }
 
 impl Fonts {
     pub fn installed() -> Self {
         let preferences = Preferences::of_the_desktop();
-        let files = font_files(&preferences.folders);
-        let faces = in_parallel(&files, |path| read_names(path));
+        let found = Remembered::default().found_again(&preferences.folders, names_in);
 
-        Self::with(preferences, faces)
+        Self::with(preferences, found.folders)
     }
 
     pub fn installed_or_remembered(file: &Path) -> Self {
         let preferences = Preferences::of_the_desktop();
-        let files = font_files(&preferences.folders);
-        let remembered = Remembered::read(file);
+        let found = Remembered::read(file).found_again(&preferences.folders, names_in);
 
-        let known: Vec<(Known, bool)> = in_parallel(&files, |path| known(path, &remembered))
-            .into_iter()
-            .flatten()
-            .collect();
-
-        let is_news = known.len() != remembered.len() || known.iter().any(|(_, is_new)| *is_new);
-        let known: Vec<Known> = known.into_iter().map(|(known, _)| known).collect();
-
-        if is_news {
-            let _ = remember(&known, file);
+        if found.is_news {
+            let _ = remember(&found.folders, file);
         }
 
-        Self::with(
-            preferences,
-            known.into_iter().map(|known| known.faces).collect(),
-        )
+        Self::with(preferences, found.folders)
     }
 
-    fn with(preferences: Preferences, faces: Vec<Vec<Installed>>) -> Self {
-        let mut installed: Vec<Installed> = faces.into_iter().flatten().collect();
+    fn with(preferences: Preferences, folders: Vec<Folder>) -> Self {
+        let mut installed: Vec<Installed> = folders
+            .into_iter()
+            .flat_map(|folder| folder.files)
+            .flat_map(|file| file.faces)
+            .collect();
 
         installed.sort_by(|one, other| (&one.path, one.index).cmp(&(&other.path, other.index)));
 
@@ -105,9 +144,18 @@ impl Fonts {
     }
 
     pub fn family(&self, family: &str) -> Result<Typeface> {
-        self.typeface(family).ok_or_else(|| Error::FamilyMissing {
-            family: family.to_owned(),
-        })?
+        self.family_in(family, &Styles::default())
+    }
+
+    pub fn family_in(&self, family: &str, styles: &Styles) -> Result<Typeface> {
+        self.typeface(family, styles)
+            .ok_or_else(|| Error::FamilyMissing {
+                family: family.to_owned(),
+            })?
+    }
+
+    pub fn has(&self, family: &str) -> bool {
+        self.of_the_family(&spelled(family)).next().is_some()
     }
 
     pub fn interface(&self) -> Option<Typeface> {
@@ -116,13 +164,17 @@ impl Fonts {
         FIRST
             .into_iter()
             .chain(self.preferences.proportional.iter().map(String::as_str))
-            .find_map(|family| self.typeface(family)?.ok())
+            .find_map(|family| self.typeface(family, &Styles::default())?.ok())
     }
 
     pub fn monospace(&self) -> Result<Typeface> {
+        self.monospace_in(&Styles::default())
+    }
+
+    pub fn monospace_in(&self, styles: &Styles) -> Result<Typeface> {
         for family in &self.preferences.monospace {
             if self.writes_letters(family)
-                && let Some(found) = self.typeface(family)
+                && let Some(found) = self.typeface(family, styles)
             {
                 return found;
             }
@@ -133,7 +185,7 @@ impl Fonts {
             .filter(|face| face.is_monospaced)
             .filter_map(|face| face.families.first())
             .find(|family| self.writes_letters(family))
-            .and_then(|family| self.typeface(family))
+            .and_then(|family| self.typeface(family, styles))
             .ok_or(Error::NoMonospace)?
     }
 
@@ -166,7 +218,13 @@ impl Fonts {
         families
     }
 
-    pub fn covering(&self, letters: &str, manner: Manner, is_wide: bool) -> Option<Arc<Face>> {
+    pub fn covering(
+        &self,
+        letters: &str,
+        manner: Manner,
+        is_wide: bool,
+        before: &[String],
+    ) -> Option<Arc<Face>> {
         let coverage = self.coverage.get_or_init(|| self.read_coverage());
         let wants_colour = letters.contains('\u{fe0f}') || letters.chars().any(is_an_emoji);
         let wanted: Vec<u32> = letters
@@ -192,9 +250,13 @@ impl Fonts {
                 (
                     coverage.is_coloured != wants_colour,
                     missing,
+                    before
+                        .iter()
+                        .position(|family| face.is_of(family))
+                        .unwrap_or(before.len()),
                     !is_wide && face.is_wide(),
                     self.rank(face, wants_colour),
-                    face.distance(manner),
+                    face.distance(manner, Weights::default()),
                 )
             })?;
 
@@ -202,7 +264,7 @@ impl Fonts {
             return Some(Arc::clone(face));
         }
 
-        let face = Arc::new(Face::read(face, manner).ok()?);
+        let face = Arc::new(Face::read(face, manner, Weights::default().of(manner)).ok()?);
 
         self.read.lock().insert((place, manner), Arc::clone(&face));
         Some(face)
@@ -243,24 +305,43 @@ impl Fonts {
         }
     }
 
-    fn typeface(&self, family: &str) -> Option<Result<Typeface>> {
+    fn of_the_family(&self, wanted: &str) -> impl Iterator<Item = &Installed> {
+        self.installed
+            .iter()
+            .filter(move |face| face.families.iter().any(|named| is_spelled(named, wanted)))
+    }
+
+    fn typeface(&self, family: &str, styles: &Styles) -> Option<Result<Typeface>> {
         let wanted = spelled(family);
+        let nearest_in = |family: &str, manner: Manner| {
+            self.of_the_family(family)
+                .min_by_key(|face| face.distance(manner, styles.weights))
+        };
+
         let nearest = |manner: Manner| {
-            self.installed
-                .iter()
-                .filter(|face| face.families.iter().any(|named| spelled(named) == wanted))
-                .min_by_key(|face| face.distance(manner))
+            styles
+                .family_of(manner)
+                .and_then(|family| nearest_in(&spelled(family), manner))
+                .or_else(|| nearest_in(&wanted, manner))
         };
         let plain = nearest(Manner::Plain)?;
         let family = plain.families.first()?.clone();
 
+        let typeface = |faces| Typeface {
+            family,
+            faces,
+            fallback: Arc::default(),
+            features: Arc::default(),
+        };
+        let known_as = (wanted.clone(), styles.clone());
+
         let mut typefaces = self.typefaces.lock();
 
-        if let Some(faces) = typefaces.get(&wanted).and_then(Weak::upgrade) {
-            return Some(Ok(Typeface { family, faces }));
+        if let Some(faces) = typefaces.get(&known_as).and_then(Weak::upgrade) {
+            return Some(Ok(typeface(faces)));
         }
 
-        let read = match Face::read(plain, Manner::Plain) {
+        let read = match Face::read(plain, Manner::Plain, styles.weights.plain) {
             Ok(read) => read,
             Err(error) => return Some(Err(error)),
         };
@@ -268,20 +349,21 @@ impl Fonts {
             plain: Arc::new(read),
             others: Manner::ALL.map(|manner| Later {
                 from: nearest(manner).unwrap_or(plain).clone(),
+                weight: styles.weights.of(manner),
                 read: OnceLock::new(),
             }),
         });
 
         typefaces.retain(|_, faces| faces.strong_count() > 0);
-        typefaces.insert(wanted, Arc::downgrade(&faces));
-        Some(Ok(Typeface { family, faces }))
+        typefaces.insert(known_as, Arc::downgrade(&faces));
+        Some(Ok(typeface(faces)))
     }
 
     fn writes_letters(&self, family: &str) -> bool {
         self.installed
             .iter()
             .filter(|face| face.families.iter().any(|named| named == family))
-            .min_by_key(|face| face.distance(Manner::Plain))
+            .min_by_key(|face| face.distance(Manner::Plain, Weights::default()))
             .is_some_and(|face| read_coverage(face).has(A_LETTER))
     }
 
@@ -293,6 +375,7 @@ impl Fonts {
 #[derive(Debug)]
 struct Later {
     from: Installed,
+    weight: u16,
     read: OnceLock<Option<Arc<Face>>>,
 }
 
@@ -306,9 +389,35 @@ struct Faces {
 pub struct Typeface {
     pub family: String,
     faces: Arc<Faces>,
+    pub(crate) fallback: Arc<[String]>,
+    pub(crate) features: Arc<[Setting<u16>]>,
 }
 
 impl Typeface {
+    pub fn falling_back_on(self, families: &[String]) -> Self {
+        Self {
+            fallback: families.into(),
+            ..self
+        }
+    }
+
+    pub fn with_features(self, features: &[([u8; 4], u16)]) -> Self {
+        Self {
+            features: features
+                .iter()
+                .map(|(tag, value)| Setting {
+                    tag: tag_from_bytes(tag) as Tag,
+                    value: *value,
+                })
+                .collect(),
+            ..self
+        }
+    }
+
+    pub fn fallback(&self) -> &Arc<[String]> {
+        &self.fallback
+    }
+
     pub fn face(&self, manner: Manner) -> &Arc<Face> {
         let Faces { plain, others } = &*self.faces;
 
@@ -316,17 +425,11 @@ impl Typeface {
             return plain;
         }
 
-        let Later { from, read } = &others[manner as usize];
+        let Later { from, weight, read } = &others[manner as usize];
 
-        read.get_or_init(|| Face::read(from, manner).ok().map(Arc::new))
+        read.get_or_init(|| Face::read(from, manner, *weight).ok().map(Arc::new))
             .as_ref()
             .unwrap_or(plain)
-    }
-
-    pub fn read_every_face(&self) {
-        for manner in Manner::ALL {
-            self.face(manner);
-        }
     }
 
     pub(crate) fn has(&self, face: &Arc<Face>) -> bool {
@@ -341,28 +444,43 @@ impl Typeface {
 }
 
 fn spelled(family: &str) -> String {
+    letters_of(family).collect()
+}
+
+fn is_spelled(family: &str, wanted: &str) -> bool {
+    let begins_apart = family
+        .bytes()
+        .zip(wanted.bytes())
+        .next()
+        .is_some_and(|(ours, theirs)| {
+            ours.is_ascii_alphanumeric() && !ours.eq_ignore_ascii_case(&theirs)
+        });
+
+    !begins_apart && letters_of(family).eq(wanted.chars())
+}
+
+fn letters_of(family: &str) -> impl Iterator<Item = char> {
     family
         .chars()
         .filter(|letter| letter.is_alphanumeric())
         .flat_map(char::to_lowercase)
-        .collect()
 }
 
 impl Installed {
+    fn is_of(&self, family: &str) -> bool {
+        let wanted = spelled(family);
+
+        self.families.iter().any(|named| is_spelled(named, &wanted))
+    }
+
     fn is_wide(&self) -> bool {
         self.families.iter().any(|family| family.contains("CJK"))
     }
 
-    fn distance(&self, manner: Manner) -> (bool, u16) {
-        let weight = if manner.is_bold() {
-            Weight::BOLD
-        } else {
-            Weight::NORMAL
-        };
-
+    fn distance(&self, manner: Manner, weights: Weights) -> (bool, u16) {
         (
             self.is_slanted != manner.is_italic(),
-            self.weight.abs_diff(weight.0),
+            self.weight.abs_diff(weights.of(manner)),
         )
     }
 }
@@ -375,61 +493,8 @@ impl Coverage {
     }
 }
 
-fn font_files(folders: &[PathBuf]) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    let mut seen = HashSet::new();
-    let mut waiting: VecDeque<(PathBuf, usize)> =
-        folders.iter().map(|folder| (folder.clone(), 0)).collect();
-
-    while let Some((folder, depth)) = waiting.pop_front() {
-        let is_new = folder
-            .canonicalize()
-            .is_ok_and(|folder| seen.insert(folder));
-
-        if !is_new || depth > DEEPEST_FOLDER {
-            continue;
-        }
-
-        let Ok(entries) = fs::read_dir(&folder) else {
-            continue;
-        };
-
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let is_a_font = path.extension().is_some_and(|extension| {
-                EXTENSIONS
-                    .iter()
-                    .any(|known| extension.eq_ignore_ascii_case(known))
-            });
-
-            if is_a_font {
-                files.push(path);
-            } else if entry
-                .file_type()
-                .is_ok_and(|kind| kind.is_dir() || kind.is_symlink() && path.is_dir())
-            {
-                waiting.push_back((path, depth + 1));
-            }
-        }
-    }
-
-    files
-}
-
-fn known(path: &Path, remembered: &Remembered) -> Option<(Known, bool)> {
-    let stamp = Stamp::of(path)?;
-
-    if let Some(known) = remembered.faces_of(path, stamp) {
-        return Some((known.clone(), false));
-    }
-
-    let known = Known {
-        path: path.to_path_buf(),
-        stamp,
-        faces: read_names(path),
-    };
-
-    Some((known, true))
+fn names_in(files: &[PathBuf]) -> Vec<Vec<Installed>> {
+    in_parallel(files, |path| read_names(path))
 }
 
 fn read_names(path: &Path) -> Vec<Installed> {
@@ -481,14 +546,10 @@ fn is_fixed_pitch(font: &FontRef<'_>) -> bool {
 }
 
 fn read_coverage(face: &Installed) -> Coverage {
-    let wanted: Vec<&[u8; 4]> = MAPPING.into_iter().chain(COLOURED).collect();
-    let Ok(faces) = tables_alone(&face.path, &wanted[..MAPPING.len()]) else {
+    let Ok(tables) = tables_of(&face.path, face.index, &MAPPING) else {
         return Coverage::default();
     };
-    let Some(font) = faces
-        .get(face.index)
-        .and_then(|data| FontRef::from_index(data, 0))
-    else {
+    let Some(font) = FontRef::from_index(&tables, 0) else {
         return Coverage::default();
     };
 
@@ -592,7 +653,7 @@ mod tests {
 
     use std::{env, fs, process, sync::Arc};
 
-    use super::Fonts;
+    use super::{Fonts, Styles, Weights};
     use crate::{Error, Manner};
 
     fn is_required() -> bool {
@@ -608,7 +669,7 @@ mod tests {
             none.family("Iosevka"),
             Err(Error::FamilyMissing { family }) if family == "Iosevka"
         ));
-        assert!(none.covering("a", Manner::Plain, false).is_none());
+        assert!(none.covering("a", Manner::Plain, false, &[]).is_none());
     }
 
     #[test]
@@ -650,6 +711,61 @@ mod tests {
     }
 
     #[test]
+    fn a_manner_is_written_in_the_family_and_the_weight_chosen_for_it() {
+        let fonts = Fonts::installed();
+
+        let Ok(usual) = fonts.monospace() else {
+            assert!(!is_required());
+
+            return;
+        };
+        let families = fonts.monospace_families();
+
+        let Some(other) = families.into_iter().find(|family| *family != usual.family) else {
+            return;
+        };
+
+        let styles = Styles {
+            italic: Some(other.to_owned()),
+            weights: Weights {
+                bold: 500,
+                ..Weights::default()
+            },
+            ..Styles::default()
+        };
+        let chosen = fonts.family_in(&usual.family, &styles).unwrap();
+        let its_own = fonts.family(other).unwrap();
+
+        assert_eq!(chosen.family, usual.family);
+        assert_eq!(
+            chosen.face(Manner::Italic).data(),
+            its_own.face(Manner::Italic).data()
+        );
+        assert!(!chosen.face(Manner::Bold).is_thickened);
+        assert!(fonts.has(other));
+        assert!(!fonts.has("Nowhere Mono"));
+    }
+
+    #[test]
+    fn a_family_chosen_to_fall_back_on_comes_before_the_others() {
+        let fonts = Fonts::installed();
+        let families = fonts.families();
+
+        let Some(usual) = fonts.covering("A", Manner::Plain, false, &[]) else {
+            assert!(!is_required());
+
+            return;
+        };
+        let other = families.into_iter().find_map(|family| {
+            let face = fonts.covering("A", Manner::Plain, false, &[family.to_owned()])?;
+
+            (!Arc::ptr_eq(&face, &usual)).then_some(face)
+        });
+
+        assert!(other.is_some());
+    }
+
+    #[test]
     fn fonts_remembered_are_those_found_by_reading_them() {
         let file = env::temp_dir().join(format!("vibeterm-remembered-{}", process::id()));
         let read = Fonts::installed_or_remembered(&file);
@@ -684,15 +800,19 @@ mod tests {
     fn a_letter_a_font_lacks_is_found_in_another_and_an_emoji_in_colour() {
         let fonts = Fonts::installed();
 
-        let Some(emoji) = fonts.covering("🚀", Manner::Plain, true) else {
+        let Some(emoji) = fonts.covering("🚀", Manner::Plain, true, &[]) else {
             assert!(!is_required());
 
             return;
         };
-        let letter = fonts.covering("M", Manner::Plain, false).unwrap();
+        let letter = fonts.covering("M", Manner::Plain, false, &[]).unwrap();
 
         assert!(emoji.is_coloured());
         assert!(!letter.is_coloured());
-        assert!(fonts.covering("\u{10ffff}", Manner::Plain, false).is_none());
+        assert!(
+            fonts
+                .covering("\u{10ffff}", Manner::Plain, false, &[])
+                .is_none()
+        );
     }
 }

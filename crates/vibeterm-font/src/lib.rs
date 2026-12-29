@@ -13,7 +13,7 @@ pub use crate::{
     error::{Error, Result},
     face::{Face, Manner},
     fitted::Hinting,
-    fonts::{Fonts, Typeface},
+    fonts::{Fonts, Styles, Typeface, Weights},
     prose::{Line, Placed, Prose, Sign},
-    typesetter::{Glyph, Ink, Lettering, Metrics, Set, Typesetter},
+    typesetter::{Glyph, Ink, Lettering, Metrics, Set, Typesetter, pixels_of},
 };

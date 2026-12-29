@@ -1,13 +1,7 @@
 use std::time::{Duration, Instant};
 
-use vibeterm_config::Design;
-
 use super::Room;
-use crate::{
-    Entrance, Ink, Rect, Size, Sketch,
-    chrome::{draw_island, island_of, leave_island},
-    geometry::longest,
-};
+use crate::{Entrance, Ink, Moving, Rect, Sketch, Tint, geometry::longest};
 
 const LASTS: Duration = Duration::from_secs(6);
 const BRIEF_ONE_LASTS: Duration = Duration::from_millis(700);
@@ -17,6 +11,7 @@ const MOST_LINES: usize = 10;
 pub struct Message {
     pub text: String,
     pub until: Instant,
+    pub drains_from: Option<Instant>,
 }
 
 impl Message {
@@ -24,6 +19,7 @@ impl Message {
         Self {
             text: text.to_owned(),
             until: now + LASTS,
+            drains_from: None,
         }
     }
 
@@ -37,127 +33,50 @@ impl Message {
     pub fn draw(&self, room: &Room, on: &mut Sketch<'_>) {
         let wear = *on.wear;
 
-        if let (Design::Ledger, Some(line)) = (room.design, room.gap) {
-            let aside = on.of(9.0);
-            let inner = Rect {
-                x: line.x + aside,
-                width: line.width - 2.0 * aside,
-                ..line
-            };
-
-            on.enter(Entrance::Message, (0.0, 6.0));
-            on.fill(line, wear.raised, 0.0);
-
-            let taken = on.left(inner, "!", Ink::of(wear.accent_ink, wear.raised).bold()) + aside;
-            let text = self.text.lines().collect::<Vec<&str>>().join("  ");
-
-            on.left(
-                Rect {
-                    x: inner.x + taken,
-                    width: inner.width - taken,
-                    ..inner
-                },
-                &text,
-                Ink::of(wear.text, wear.raised),
-            );
-            on.entered();
-            return;
-        }
-
         let aside = on.of(13.0);
-        let size = if matches!(room.design, Design::Rail | Design::Hairline) {
-            Size::Small
-        } else {
-            Size::Plain
-        };
-        let widest = match (room.design, room.gap) {
-            (Design::Rail, Some(gap)) => gap.width,
-            (Design::Hairline, _) => room.window.width * 0.6,
-            (Design::Island, _) => room.window.width - on.of(48.0),
-            _ => room.body.width - on.of(28.0),
-        };
+        let widest = room.body.width - on.of(28.0);
 
-        let line = on.measure.letters(size).height + on.of(2.0);
-        let width_of = |text: &str| on.measure.width_in(size, text);
+        let line = on.measure.plain.height + on.of(2.0);
+        let width_of = |text: &str| on.measure.width_of(text);
         let lines = wrapped(&self.text, widest - 2.0 * aside, MOST_LINES, width_of);
         let longest = lines
             .iter()
-            .map(|line| on.measure.width_in(size, line))
+            .map(|line| on.measure.width_of(line))
             .fold(0.0, f32::max);
         let width = (longest + 2.0 * aside).ceil();
 
         let height = line * lines.len() as f32;
 
-        let card = match (room.design, room.gap) {
-            (Design::Rail, Some(gap)) => {
-                let height = (height + on.of(20.0)).min(gap.height);
-                let card = Rect {
-                    y: gap.bottom() - height,
-                    height,
-                    ..gap
-                };
+        let margin = on.of(14.0);
+        let tall = height + on.of(18.0);
 
-                on.enter(Entrance::Message, (0.0, 8.0));
-                on.fill(card, wear.raised, on.of(9.0));
-                card
-            }
+        let card = Rect::new(
+            room.body.x + margin,
+            (room.body.bottom() - margin - tall).round(),
+            width,
+            tall,
+        );
 
-            (Design::Hairline, _) => {
-                let is_right = room
-                    .from
-                    .is_some_and(|from| from.x < room.window.width / 2.0);
-                let left = if is_right {
-                    room.window.width - on.of(10.0) - width
-                } else {
-                    on.of(10.0)
-                };
-                let card = Rect::new(left.round(), room.body.y, width, height + on.of(8.0));
-                let radius = on.of(7.0);
+        on.enter(Entrance::Message, (0.0, 8.0));
+        on.card(card, wear.raised, on.of(9.0));
 
-                on.enter(Entrance::Message, (0.0, -12.0));
-                on.fill(card, wear.lifted, radius);
-                on.fill(
-                    Rect {
-                        height: radius,
-                        ..card
-                    },
-                    wear.lifted,
-                    0.0,
-                );
-                card
-            }
+        if let Some(from) = self.drains_from {
+            let aside = on.of(9.0);
+            let line = Rect {
+                x: card.x + aside,
+                y: card.bottom() - on.of(4.0),
+                width: card.width - 2.0 * aside,
+                height: on.of(2.0).max(1.0),
+            };
 
-            (Design::Island, _) => {
-                let height = (height + on.of(12.0)).max(on.of(30.0));
-                let card = island_of(width + on.of(10.0), height, room.window, on.measure);
+            on.moving(Moving::Drain {
+                rect: line,
+                tint: Tint::solid(wear.accent),
+                from,
+                until: self.until,
+            });
+        }
 
-                draw_island(card, on);
-                on.enter(Entrance::Message, (0.0, 0.0));
-                card
-            }
-
-            _ => {
-                let aside = on.of(14.0);
-                let height = height + on.of(18.0);
-
-                let card = Rect::new(
-                    room.body.x + aside,
-                    (room.body.bottom() - aside - height).round(),
-                    width,
-                    height,
-                );
-
-                on.enter(Entrance::Message, (0.0, 8.0));
-                on.card(card, wear.raised, on.of(9.0));
-                card
-            }
-        };
-
-        let behind = if room.design == Design::Hairline {
-            wear.lifted
-        } else {
-            wear.raised
-        };
         let top = card.y + ((card.height - height) / 2.0).round();
 
         for (place, text) in lines.iter().enumerate() {
@@ -168,26 +87,10 @@ impl Message {
                 line,
             );
 
-            if room.design == Design::Island {
-                on.middle(
-                    Rect {
-                        x: card.x,
-                        width: card.width,
-                        ..row
-                    },
-                    text,
-                    Ink::of(wear.text, behind).sized(size),
-                );
-            } else {
-                on.left(row, text, Ink::of(wear.text, behind).sized(size));
-            }
+            on.left(row, text, Ink::of(wear.text, wear.raised));
         }
 
         on.entered();
-
-        if room.design == Design::Island {
-            leave_island(on);
-        }
     }
 }
 
@@ -235,12 +138,11 @@ fn wrapped(text: &str, across: f32, most: usize, width_of: impl Fn(&str) -> f32)
 mod tests {
     use std::time::Instant;
 
-    use vibeterm_config::Design;
     use vibeterm_theme::Catalog;
 
     use super::{Message, wrapped};
     use crate::{
-        Cover, Shape, Sketch, Tabs, Wear, columns,
+        Shape, Sketch, Tabs, Wear, columns,
         overlay::tests::{WINDOW, measure, room},
     };
 
@@ -263,7 +165,7 @@ mod tests {
     }
 
     #[test]
-    fn in_every_design_a_message_is_written_within_the_window() {
+    fn a_message_is_written_within_the_window() {
         let catalog = Catalog::shipped();
         let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
         let measure = measure();
@@ -274,31 +176,29 @@ mod tests {
             Instant::now(),
         );
 
-        for design in Design::ALL {
-            let room = room(design, &tabs, Cover::Message);
-            let mut sketch = Sketch::new(&wear, &measure);
+        let room = room(&tabs, None);
+        let mut sketch = Sketch::new(&wear, &measure);
 
-            message.draw(&room, &mut sketch);
+        message.draw(&room, &mut sketch);
 
-            let mut written = String::new();
+        let mut written = String::new();
 
-            for shape in &sketch.shapes {
-                if let Shape::Text {
-                    x, y, text, size, ..
-                } = shape
-                {
-                    let width = measure.width_in(*size, text);
+        for shape in &sketch.shapes {
+            if let Shape::Text {
+                x, y, text, size, ..
+            } = shape
+            {
+                let width = measure.width_in(*size, text);
 
-                    assert!(*x >= 0.0 && x + width <= WINDOW.width, "{design:?} {text}");
-                    assert!(*y >= 0.0 && *y < WINDOW.height, "{design:?} {text}");
+                assert!(*x >= 0.0 && x + width <= WINDOW.width, "{text}");
+                assert!(*y >= 0.0 && *y < WINDOW.height, "{text}");
 
-                    written.push_str(text);
-                    written.push(' ');
-                }
+                written.push_str(text);
+                written.push(' ');
             }
-
-            assert!(written.contains("Iosevka"), "{design:?}");
-            assert!(written.contains("Another"), "{design:?}");
         }
+
+        assert!(written.contains("Iosevka"));
+        assert!(written.contains("Another"));
     }
 }

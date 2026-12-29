@@ -1,16 +1,19 @@
+mod labels;
 mod message;
 mod palette;
 mod question;
 mod search;
+mod secret;
 
-use vibeterm_config::Design;
 use vibeterm_core::Rgb;
 
 pub use self::{
+    labels::{Label, Labelled, Labels},
     message::Message,
     palette::{Entry, Palette, Picked},
     question::{Answer, Question},
     search::{Search, Searched},
+    secret::Secret,
 };
 use crate::{Chrome, Glider, Ink, Measure, Part, Rect, Sketch, TabId, TextField};
 
@@ -18,22 +21,18 @@ const PALETTE_TOP: f32 = 56.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Room {
-    pub design: Design,
     pub window: Rect,
     pub body: Rect,
     pub chrome: Rect,
-    gap: Option<Rect>,
     from: Option<Rect>,
 }
 
 impl Room {
-    pub fn within(chrome: Option<&Chrome>, design: Design, window: Rect, body: Rect) -> Self {
+    pub fn within(chrome: Option<&Chrome>, window: Rect, body: Rect) -> Self {
         Self {
-            design,
             window,
             body,
             chrome: chrome.map_or(Rect::default(), |chrome| chrome.whole),
-            gap: chrome.and_then(|chrome| chrome.gap),
             from: None,
         }
     }
@@ -43,14 +42,6 @@ impl Room {
             tab.and_then(|tab| chrome.tab_rect(tab))
                 .or_else(|| chrome.part_rect(Part::Close))
         });
-
-        Self { from, ..self }
-    }
-
-    pub fn opposite(self, chrome: Option<&Chrome>, waiting: Option<TabId>) -> Self {
-        let from = chrome
-            .zip(waiting)
-            .and_then(|(chrome, waiting)| chrome.part_rect(Part::Tab(waiting)));
 
         Self { from, ..self }
     }
@@ -86,7 +77,13 @@ pub fn draw_field(
 
     let caret = on.of(2.0).max(1.0);
 
-    if field.text.is_empty() {
+    let composing = if is_focused { on.composing } else { "" };
+    let before = field.before_the_cursor();
+    let after = &field.text[before.len()..];
+
+    let text = [before, composing, after].concat();
+
+    if text.is_empty() {
         let aside = 2.0 * caret;
 
         on.left(
@@ -100,31 +97,33 @@ pub fn draw_field(
         );
     }
 
-    let before = on.measure.width_of(field.before_the_cursor());
+    let composes_from = on.measure.width_of(before);
+    let before = on.measure.width_of(&text[..before.len() + composing.len()]);
     let scrolled = (before + caret - rect.width).max(0.0);
 
     let outer = on.clip_within(rect);
 
-    on.write(
-        rect.x - scrolled,
-        y,
-        &field.text,
-        Ink::of(wear.text, behind),
-    );
+    on.write(rect.x - scrolled, y, &text, Ink::of(wear.text, behind));
 
     if is_focused {
         let above = on.of(3.0);
+        let top = y + letters.baseline - letters.capital - above;
+        let tall = letters.capital + 2.0 * above;
+        let start = (rect.x + composes_from - scrolled).max(rect.x).round();
+        let end = (rect.x + before - scrolled).round();
 
-        on.fill(
-            Rect::new(
-                (rect.x + before - scrolled).round(),
-                y + letters.baseline - letters.capital - above,
-                caret,
-                letters.capital + 2.0 * above,
-            ),
-            wear.accent_ink,
-            0.0,
-        );
+        on.typed_at = Some(Rect::new(start, top, caret, tall));
+        on.fill(Rect::new(end, top, caret, tall), wear.accent_ink, 0.0);
+
+        if !composing.is_empty() {
+            let thin = on.thin();
+
+            on.fill(
+                Rect::new(start, top + tall - thin, end - start, thin),
+                wear.accent_ink,
+                0.0,
+            );
+        }
     }
 
     on.clip_to(outer);
@@ -155,10 +154,8 @@ fn draw_choice(
 
 #[cfg(test)]
 pub mod tests {
-    use vibeterm_config::Design;
-
     use super::Room;
-    use crate::{Chrome, ChromeLook, Cover, Measure, Rect, Tabs};
+    use crate::{Chrome, ChromeLook, Measure, Rect, TabId, Tabs};
 
     pub const WINDOW: Rect = Rect::new(0.0, 0.0, 1000.0, 600.0);
 
@@ -166,19 +163,13 @@ pub mod tests {
         Measure::like(1.0, 8.0, 17.0)
     }
 
-    pub fn room(design: Design, tabs: &Tabs, cover: Cover) -> Room {
+    pub fn room(tabs: &Tabs, about: Option<TabId>) -> Room {
         let look = ChromeLook {
-            cover: Some(cover),
             can_maximize: true,
             can_minimize: true,
             ..ChromeLook::default()
         };
-        let chrome = Chrome::laid_out(design, tabs, WINDOW, &measure(), look);
-        let about = match cover {
-            Cover::Question(tab) => tab,
-            _ => None,
-        };
-
-        Room::within(Some(&chrome), design, WINDOW, chrome.body).hung_from(Some(&chrome), about)
+        let chrome = Chrome::laid_out(tabs, WINDOW, &measure(), look);
+        Room::within(Some(&chrome), WINDOW, chrome.body).hung_from(Some(&chrome), about)
     }
 }

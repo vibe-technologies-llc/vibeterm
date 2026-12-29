@@ -1,21 +1,21 @@
+mod aloud;
 mod controls;
-mod faces;
+mod face;
 mod fields;
-mod keyboard;
 mod page;
-mod pictures;
+mod specimen;
 
-use controls::{Style, can_copy_at, families_in, is_pictured, options_in, steps, track_of};
-use faces::Face;
+use controls::{Style, copy_in, options_in, steps, track_of};
+use face::Face;
 use fields::{Control, Field, is_of};
 use page::{Asked as Sought, Page};
-use vibeterm_config::{Change, Chord, Config, Design, Said, Themes};
+use vibeterm_config::{Change, Chord, Config, Said, Themes};
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
 use vibeterm_theme::Theme;
 
 use crate::{
-    Along, Entrance, Glider, Ink, Measure, Rect, Room, Sketch, TextField, overlay::draw_field,
-    sketch::named,
+    Along, Entrance, Glider, Ink, Lettered, Measure, Rect, Room, Shape, Sketch, TextField, Tint,
+    overlay::draw_field, sketch::named,
 };
 
 const LISTED: usize = 9;
@@ -61,6 +61,8 @@ pub enum Asked {
     Leave,
 }
 
+const FAMILY: &str = "font.family";
+const SIZE: &str = "font.size";
 const INTERFACE: &str = "font.interface";
 
 #[derive(Clone, Copy, Debug)]
@@ -90,12 +92,6 @@ pub struct Around<'a> {
     pub measure: &'a Measure,
 }
 
-impl Around<'_> {
-    fn design(&self) -> Design {
-        self.room.design
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 enum Doing {
     Text {
@@ -114,19 +110,16 @@ enum Doing {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hit {
-    Leave,
     Seek,
-    Nav(Option<Section>),
-    Held(Modifiers),
-    Modifier(Modifiers),
+    Nav(Section),
     Undo(usize),
     Option(usize, usize),
     Less(usize),
     More(usize),
     Slider(usize),
+    Family(usize, usize),
     Card(usize, usize),
     Copy(usize, usize),
-    Family(usize, usize),
     Control(usize),
     Row(usize),
     Nothing,
@@ -140,9 +133,9 @@ impl Hit {
             | Self::Less(place)
             | Self::More(place)
             | Self::Slider(place)
+            | Self::Family(place, _)
             | Self::Card(place, _)
             | Self::Copy(place, _)
-            | Self::Family(place, _)
             | Self::Control(place)
             | Self::Row(place) => Some(place),
             _ => None,
@@ -150,80 +143,24 @@ impl Hit {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Panel {
-    section: Option<Section>,
+    section: Section,
     focused: Option<usize>,
     card: usize,
     is_among_the_cards: bool,
     scrolled: f32,
+    families_scrolled: Option<f32>,
+    sized: Option<f64>,
     seek: TextField,
     struck: Option<Chord>,
-    held: Modifiers,
     doing: Option<Doing>,
     hover: Option<Hit>,
     sliding: Option<String>,
     is_scrolled_by_hand: bool,
-    has_the_keys: bool,
-}
-
-impl Default for Panel {
-    fn default() -> Self {
-        Self {
-            section: None,
-            focused: None,
-            card: 0,
-            is_among_the_cards: false,
-            scrolled: 0.0,
-            seek: TextField::default(),
-            struck: None,
-            held: keyboard::unless_chosen(),
-            doing: None,
-            hover: None,
-            sliding: None,
-            is_scrolled_by_hand: false,
-            has_the_keys: true,
-        }
-    }
-}
-
-const fn has_every_section_in_one(design: Design) -> bool {
-    matches!(design, Design::Beside | Design::Ledger)
-}
-
-const fn chooses_from_the_start(design: Design) -> bool {
-    matches!(design, Design::Hairline | Design::Ledger)
 }
 
 impl Panel {
-    pub fn for_a(design: Design) -> Self {
-        Self {
-            section: matches!(design, Design::Rail | Design::Island).then_some(Section::Appearance),
-            ..Self::default()
-        }
-    }
-
-    pub fn beside_the_terminal(design: Design, body: Rect, measure: &Measure) -> f32 {
-        page::sheet_width(design, body, measure)
-    }
-
-    pub const fn covers_the_terminal(design: Design) -> bool {
-        matches!(design, Design::Rail | Design::Ledger)
-    }
-
-    pub const fn has_the_keys(&self) -> bool {
-        self.has_the_keys
-    }
-
-    pub const fn take_the_keys(&mut self) {
-        self.has_the_keys = true;
-    }
-
-    pub fn give_the_keys_back(&mut self) {
-        self.has_the_keys = false;
-        self.doing = None;
-    }
-
     pub fn is_typing(&self) -> bool {
         self.doing.is_some()
     }
@@ -236,46 +173,54 @@ impl Panel {
         self.struck.is_some() || !self.seek.text.trim().is_empty()
     }
 
-    fn at(&self) -> usize {
-        self.focused.unwrap_or(0)
+    fn shown_section(&self) -> Option<Section> {
+        (!self.is_seeking()).then_some(self.section)
     }
 
-    pub fn wear_another_design(&mut self, around: &Around<'_>) {
-        *self = Self {
-            has_the_keys: self.has_the_keys,
-            ..Self::for_a(around.design())
+    fn lettered(&self, fields: &[Field], told: &Told<'_>) -> (Lettered, bool) {
+        let font = &told.config.font;
+        let worn = font.size.points();
+        let points = self.sized.map_or(worn, |points| points as f32);
+
+        let listed = fields.iter().enumerate().find_map(|(place, field)| {
+            if field.key != FAMILY {
+                return None;
+            }
+
+            match &field.control {
+                Control::Pick(families, chosen) => Some((place, families, chosen)),
+                _ => None,
+            }
+        });
+        let tried = listed.and_then(|(place, families, _)| match self.hover {
+            Some(Hit::Family(_, row)) => families.get(row),
+            _ if self.focused == Some(place) => families.get(self.card),
+            _ => None,
+        });
+        let chosen = listed.map_or("", |(.., chosen)| chosen.as_str());
+
+        let family = tried.map_or(chosen, String::as_str);
+
+        let lettered = Lettered {
+            family: family.into(),
+            points,
+            letter_spacing: font.letter_spacing.pixels().into(),
+            line_spacing: font.line_spacing.pixels().into(),
+            joins: font.ligatures,
         };
 
-        if chooses_from_the_start(around.design()) || has_every_section_in_one(around.design()) {
-            self.section = None;
-        }
-
-        let place = self
-            .fields(around)
-            .iter()
-            .position(|field| matches!(field.control, Control::Designs(_)));
-
-        self.focused = place;
-        self.show_the_focused(around);
+        (lettered, family == chosen && points == worn)
     }
 
     fn fields(&self, around: &Around<'_>) -> Vec<Field> {
         let told = &around.told;
-        let design = around.design();
-
-        let listed = match self.section {
-            Some(section) if !self.is_seeking() && !has_every_section_in_one(design) => {
-                fields::of(section, told)
-            }
-
-            _ => fields::all(told),
-        };
 
         let words = self.seek.text.trim();
-        let names_with = |words: &str| -> Vec<usize> {
-            (0..told.themes.len())
-                .filter(|place| told.themes[*place].0.contains(&words.to_lowercase()))
-                .collect()
+        let has_the_words = |name: &str| name.to_lowercase().contains(&words.to_lowercase());
+
+        let listed = match self.shown_section() {
+            Some(section) => fields::of(section, told),
+            None => fields::all(told),
         };
 
         listed
@@ -289,28 +234,29 @@ impl Panel {
                     return Some(field);
                 }
 
-                let Control::Themes(_) = field.control else {
-                    return None;
-                };
-                let names = names_with(words);
+                let control = match field.control {
+                    Control::Themes(names) => Control::Themes(
+                        names
+                            .into_iter()
+                            .filter(|name| has_the_words(&told.themes[*name].0))
+                            .collect(),
+                    ),
 
-                (!names.is_empty()).then_some(Field {
-                    control: Control::Themes(names),
-                    ..field
-                })
-            })
-            .filter(|field| {
-                design != Design::Island
-                    || self.is_seeking()
-                    || field.section != Section::Keys
-                    || keyboard::is_struck_with(field, self.held)
-            })
-            .flat_map(|field| {
-                if design == Design::Rail {
-                    by_day_and_by_night(field, told)
-                } else {
-                    vec![field]
-                }
+                    Control::Pick(families, chosen) if field.key == FAMILY => Control::Pick(
+                        families
+                            .into_iter()
+                            .filter(|family| has_the_words(family))
+                            .collect(),
+                        chosen,
+                    ),
+
+                    _ => return None,
+                };
+
+                let has_none = matches!(&control, Control::Themes(names) if names.is_empty())
+                    || matches!(&control, Control::Pick(families, _) if families.is_empty());
+
+                (!has_none).then_some(Field { control, ..field })
             })
             .collect()
     }
@@ -319,17 +265,25 @@ impl Panel {
         Page::of(
             &Sought {
                 fields,
-                section: self.section,
-                is_seeking: self.is_seeking(),
+                section: self.shown_section(),
                 scrolled: self.scrolled,
-                focused: self.at(),
+                families_scrolled: self.families_scrolled,
             },
             around,
         )
     }
 
-    pub fn scroll(&mut self, by: f32, is_by_hand: bool, around: &Around<'_>) {
+    pub fn scroll(&mut self, by: f32, (x, y): (f32, f32), is_by_hand: bool, around: &Around<'_>) {
         let page = self.page(&self.fields(around), around);
+
+        if let Some(families) = page
+            .families
+            .filter(|families| families.most > 0.0 && families.within.holds(x, y))
+        {
+            self.families_scrolled = Some((families.scrolled + by).clamp(0.0, families.most));
+            self.is_scrolled_by_hand = is_by_hand;
+            return;
+        }
 
         self.scrolled = (page.scrolled + by).clamp(0.0, page.most);
         self.is_scrolled_by_hand = is_by_hand;
@@ -352,10 +306,7 @@ impl Panel {
         }
 
         let fields = self.fields(around);
-        let focused = self
-            .focused
-            .or_else(|| chooses_from_the_start(around.design()).then_some(0))
-            .and_then(|place| fields.get(place));
+        let focused = self.focused.and_then(|place| fields.get(place));
         let held = event.modifiers.without_locks();
         let is_a_chord =
             !(held & !Modifiers::SHIFT).is_empty() || matches!(event.key, Key::Function(_));
@@ -381,7 +332,7 @@ impl Panel {
             Key::Escape => vec![Asked::Leave],
 
             Key::Tab => {
-                self.go_to_the_next(held.has(Modifiers::SHIFT), &fields, around);
+                self.go_to_the_next(held.has(Modifiers::SHIFT));
                 return Vec::new();
             }
 
@@ -458,58 +409,21 @@ impl Panel {
         self.scrolled = 0.0;
     }
 
-    fn go_to_the_next(&mut self, is_back: bool, fields: &[Field], around: &Around<'_>) {
-        let has_all = around.design() == Design::Hairline;
-        let stops: Vec<Option<Section>> = has_all
-            .then_some(None)
-            .into_iter()
-            .chain(Section::ALL.map(Some))
-            .collect();
-        let shown = if has_every_section_in_one(around.design()) {
-            self.focused
-                .and_then(|place| fields.get(place))
-                .map(|field| field.section)
-                .or_else(|| {
-                    self.page(fields, around)
-                        .section_seen(fields, around.measure)
-                })
-        } else {
-            self.section
-        };
+    fn go_to_the_next(&mut self, is_back: bool) {
+        let place = Section::ALL
+            .iter()
+            .position(|section| *section == self.section)
+            .unwrap_or(0);
+        let step = if is_back { Section::ALL.len() - 1 } else { 1 };
 
-        let place = stops.iter().position(|stop| *stop == shown).unwrap_or(0);
-        let step = if is_back { stops.len() - 1 } else { 1 };
-
-        self.go_to(stops[(place + step) % stops.len()], around);
+        self.go_to(Section::ALL[(place + step) % Section::ALL.len()]);
     }
 
-    fn go_to(&mut self, section: Option<Section>, around: &Around<'_>) {
+    fn go_to(&mut self, section: Section) {
         self.seek_nothing();
         self.card = 0;
-
-        if !has_every_section_in_one(around.design()) {
-            self.section = section;
-            return;
-        }
-
-        let fields = self.fields(around);
-
-        let Some(first) = fields
-            .iter()
-            .position(|field| Some(field.section) == section)
-        else {
-            return;
-        };
-        let page = self.page(&fields, around);
-        let above = around.measure.of(if around.design() == Design::Beside {
-            36.0
-        } else {
-            40.0
-        });
-
-        self.focused = chooses_from_the_start(around.design()).then_some(first);
-        self.scrolled =
-            (page.scrolled + page.items[first].row.y - page.view.y - above).clamp(0.0, page.most);
+        self.families_scrolled = None;
+        self.section = section;
     }
 
     fn go(&mut self, key: Key, fields: &[Field], around: &Around<'_>) {
@@ -526,28 +440,25 @@ impl Panel {
         };
 
         for _ in 0..steps {
-            if !self.step(is_down, fields, &page, around.design()) {
+            if !self.step(is_down, fields, &page) {
                 break;
             }
         }
     }
 
-    fn step(&mut self, is_down: bool, fields: &[Field], page: &Page, design: Design) -> bool {
-        let Some(place) = self
-            .focused
-            .or_else(|| chooses_from_the_start(design).then_some(0))
-        else {
+    fn step(&mut self, is_down: bool, fields: &[Field], page: &Page) -> bool {
+        let Some(place) = self.focused else {
             if is_down {
-                self.enter(0, true, fields, page, design);
+                self.enter(0, true, fields, page);
             }
 
             return is_down;
         };
 
         let place = place.min(fields.len() - 1);
-        let cards = page.items[place].cards;
+        let cards = page.cards_of(place);
 
-        if cards.count > 0 && (self.is_among_the_cards || design != Design::Ledger) {
+        if cards.count > 0 {
             if is_down && self.card + cards.across < cards.count {
                 self.card += cards.across;
                 self.focused = Some(place);
@@ -559,16 +470,6 @@ impl Panel {
                 self.card -= cards.across;
                 return true;
             }
-
-            if !is_down && design == Design::Ledger {
-                self.is_among_the_cards = false;
-                return true;
-            }
-        } else if cards.count > 0 && is_down {
-            self.is_among_the_cards = true;
-            self.card = 0;
-            self.focused = Some(place);
-            return true;
         }
 
         if is_down {
@@ -576,9 +477,9 @@ impl Panel {
                 return false;
             }
 
-            self.enter(place + 1, true, fields, page, design);
+            self.enter(place + 1, true, fields, page);
         } else if place > 0 {
-            self.enter(place - 1, false, fields, page, design);
+            self.enter(place - 1, false, fields, page);
         } else {
             self.focused = None;
             self.is_among_the_cards = false;
@@ -588,30 +489,35 @@ impl Panel {
         true
     }
 
-    fn enter(
-        &mut self,
-        place: usize,
-        is_from_above: bool,
-        fields: &[Field],
-        page: &Page,
-        design: Design,
-    ) {
-        let cards = page.items[place].cards;
-        let has_cards = matches!(fields[place].control, Control::Themes(_));
+    fn enter(&mut self, place: usize, is_from_above: bool, fields: &[Field], page: &Page) {
+        let cards = page.cards_of(place);
+        let worn = match &fields[place].control {
+            Control::Pick(options, chosen) if cards.count > 0 => {
+                options.iter().position(|option| option == chosen)
+            }
+
+            _ => None,
+        };
 
         self.focused = Some(place);
-        self.is_among_the_cards = has_cards && (design != Design::Ledger || !is_from_above);
-        self.card = if is_from_above {
-            0
-        } else {
-            cards.count.saturating_sub(1)
+        self.is_among_the_cards = cards.count > 0;
+        self.card = match worn {
+            Some(worn) => worn,
+            None if is_from_above => 0,
+            None => cards.count.saturating_sub(1),
         };
     }
 
     fn turn(&mut self, field: &Field, by: f64) -> Vec<Asked> {
-        if let Control::Themes(names) = &field.control {
+        let listed = match &field.control {
+            Control::Themes(names) => Some(names.len()),
+            Control::Pick(families, _) if field.key == FAMILY => Some(families.len()),
+            _ => None,
+        };
+
+        if let Some(count) = listed {
             self.card = if by > 0.0 {
-                (self.card + 1).min(names.len().saturating_sub(1))
+                (self.card + 1).min(count.saturating_sub(1))
             } else {
                 self.card.saturating_sub(1)
             };
@@ -653,22 +559,20 @@ impl Panel {
                 return vec![changed(&key, options[next].1.clone())];
             }
 
-            Control::Designs(design) => {
-                let place = Design::ALL
-                    .iter()
-                    .position(|one| one == design)
-                    .unwrap_or(0);
-                let next = Design::ALL[(place + 1) % Design::ALL.len()];
-
-                return vec![changed(&key, Said::Text(next.name().to_owned()))];
-            }
-
             Control::Text(text, _) => Some(Doing::Text {
                 key,
                 field: TextField::with(text),
             }),
 
             Control::Chords(_) => Some(Doing::Chord { key }),
+
+            Control::Pick(options, _) if field.key == FAMILY => {
+                return options
+                    .get(self.card)
+                    .map(|family| changed(&key, Said::Text(family.clone())))
+                    .into_iter()
+                    .collect();
+            }
 
             Control::Pick(options, chosen) => Some(Doing::List {
                 key,
@@ -804,45 +708,29 @@ impl Panel {
         around: &Around<'_>,
     ) -> Option<Hit> {
         let measure = around.measure;
-        let design = around.design();
-        let is_here = page.areas.iter().any(|area| area.holds(x, y))
-            || page.nav.iter().any(|(_, rect)| rect.holds(x, y));
 
-        if !is_here {
+        if !page.whole.holds(x, y) {
             return None;
-        }
-
-        if page.leave.holds(x, y) {
-            return Some(Hit::Leave);
         }
 
         if page.seek.holds(x, y) {
             return Some(Hit::Seek);
         }
 
-        if let Some((section, _)) = page.nav.iter().find(|(_, rect)| rect.holds(x, y)) {
+        if let Some((section, _)) = page.sections.iter().find(|(_, rect)| rect.holds(x, y)) {
             return Some(Hit::Nav(*section));
         }
 
-        let is_in_the_inspector = page.inspector.holds(x, y);
-
-        if !page.view.holds(x, y) && !is_in_the_inspector {
+        if !page.view.holds(x, y) {
             return Some(Hit::Nothing);
         }
 
-        if let Some(keyboard) = &page.keyboard {
-            let chip = keyboard
-                .chips(&around.told, measure)
-                .into_iter()
-                .find(|chip| chip.rect.holds(x, y));
-
-            if let Some(chip) = chip {
-                return Some(Hit::Held(chip.held));
-            }
-
-            if let Some(modifier) = keyboard.modifier_at(x, y, measure) {
-                return Some(Hit::Modifier(modifier));
-            }
+        if let Some(families) = page.families.filter(|families| families.within.holds(x, y)) {
+            return Some(
+                families
+                    .at(x, y)
+                    .map_or(Hit::Nothing, |row| Hit::Family(families.place, row)),
+            );
         }
 
         let hit = fields
@@ -855,10 +743,7 @@ impl Panel {
                 }
 
                 if let Some((card, rect)) = item.cards.all().find(|(_, rect)| rect.holds(x, y)) {
-                    let is_on_copy =
-                        can_copy_at(rect, design, measure).is_some_and(|copy| copy.holds(x, y));
-
-                    return Some(if is_on_copy {
+                    return Some(if copy_in(rect, measure).holds(x, y) {
                         Hit::Copy(place, card)
                     } else {
                         Hit::Card(place, card)
@@ -866,10 +751,10 @@ impl Panel {
                 }
 
                 if item.control.holds(x, y) {
-                    return Some(hit_in(place, field, item.control, (x, y), around));
+                    return Some(hit_in(place, field, item.control, (x, y)));
                 }
 
-                (!is_in_the_inspector && item.row.holds(x, y)).then_some(Hit::Row(place))
+                item.row.holds(x, y).then_some(Hit::Row(place))
             });
 
         hit.or(Some(Hit::Nothing))
@@ -910,31 +795,6 @@ impl Panel {
 
     pub fn is_over_what_is_typed(&self) -> bool {
         self.hover == Some(Hit::Seek)
-    }
-
-    pub fn tries<'a>(&self, around: &Around<'a>) -> Option<&'a str> {
-        let design = around.design();
-
-        if matches!(design, Design::Rail | Design::Island) {
-            return None;
-        }
-
-        let is_by_key = chooses_from_the_start(design) && self.is_among_the_cards;
-        let (place, card) = match self.hover {
-            Some(Hit::Card(place, card)) => (place, card),
-            _ if is_by_key => (self.focused?, self.card),
-            _ => return None,
-        };
-        let fields = self.fields(around);
-
-        let Control::Themes(names) = &fields.get(place)?.control else {
-            return None;
-        };
-
-        names
-            .get(card)
-            .and_then(|name| around.told.themes.get(*name))
-            .map(|(name, _)| name.as_str())
     }
 
     pub fn pressed(&mut self, x: f32, y: f32, around: &Around<'_>) -> Vec<Asked> {
@@ -990,32 +850,18 @@ impl Panel {
 
         if let Some(place) = hit.place() {
             self.focused = Some(place);
-            self.is_among_the_cards = matches!(hit, Hit::Card(..) | Hit::Copy(..));
+            self.is_among_the_cards =
+                matches!(hit, Hit::Card(..) | Hit::Copy(..) | Hit::Family(..));
         }
 
         let field = hit.place().and_then(|place| fields.get(place));
 
         match (hit, field) {
-            (Hit::Leave, _) => asked.push(Asked::Leave),
-            (Hit::Nav(section), _) => self.go_to(section, around),
+            (Hit::Nav(section), _) => self.go_to(section),
 
             (Hit::Seek, _) => {
                 self.focused = None;
                 self.is_among_the_cards = false;
-            }
-
-            (Hit::Held(held), _) => {
-                self.held = held;
-                self.focused = None;
-            }
-
-            (Hit::Modifier(modifier), _) => {
-                self.held = if self.held.has(modifier) {
-                    self.held & !modifier
-                } else {
-                    self.held | modifier
-                };
-                self.focused = None;
             }
 
             (Hit::Undo(_), Some(field)) => asked.push(changed(&field.key, Said::AsMade)),
@@ -1029,7 +875,10 @@ impl Panel {
 
             (Hit::Slider(place), Some(field)) => {
                 self.sliding = Some(field.key.clone());
-                asked.extend(slid_to(field, page.items[place].control, x, around));
+
+                if let Some(asked_for) = self.slide(field, page.items[place].control, x, around) {
+                    asked.push(asked_for);
+                }
             }
 
             (Hit::Card(_, card), Some(field)) => {
@@ -1048,14 +897,9 @@ impl Panel {
                 }
             }
 
-            (Hit::Family(_, family), Some(field)) => {
-                if let Control::Pick(options, _) = &field.control {
-                    asked.extend(
-                        options
-                            .get(family)
-                            .map(|family| changed(&field.key, Said::Text(family.clone()))),
-                    );
-                }
+            (Hit::Family(_, row), Some(field)) => {
+                self.card = row;
+                asked.extend(self.press(field, around));
             }
 
             (Hit::Control(_), Some(field)) => asked.extend(self.press(field, around)),
@@ -1066,7 +910,7 @@ impl Panel {
     }
 
     pub fn slid(&mut self, x: f32, around: &Around<'_>) -> Vec<Asked> {
-        let Some(key) = &self.sliding else {
+        let Some(key) = self.sliding.clone() else {
             return Vec::new();
         };
         let fields = self.fields(around);
@@ -1075,22 +919,61 @@ impl Panel {
         fields
             .iter()
             .zip(&page.items)
-            .find(|(field, _)| field.key == *key)
-            .and_then(|(field, item)| slid_to(field, item.control, x, around))
+            .find(|(field, _)| field.key == key)
+            .and_then(|(field, item)| self.slide(field, item.control, x, around))
             .into_iter()
             .collect()
     }
 
-    pub fn let_go(&mut self) {
+    fn slide(
+        &mut self,
+        field: &Field,
+        control: Rect,
+        x: f32,
+        around: &Around<'_>,
+    ) -> Option<Asked> {
+        let track = track_of(control, around.measure);
+        let share = f64::from((x - track.x) / track.width);
+        let wanted = field.control.at_a_share(share)?;
+
+        if field.key != SIZE {
+            return Some(changed(&field.key, wanted));
+        }
+
+        if let Said::Fraction(points) = wanted {
+            self.sized = Some(points);
+        }
+
+        None
+    }
+
+    pub fn let_go(&mut self, around: &Around<'_>) -> Vec<Asked> {
         self.sliding = None;
+
+        self.sized
+            .take()
+            .filter(|points| *points != f64::from(around.told.config.font.size.points()))
+            .map(|points| changed(SIZE, Said::Fraction(points)))
+            .into_iter()
+            .collect()
     }
 
     pub fn draw(&self, around: &Around<'_>, on: &mut Sketch<'_>) {
-        let fields = self.fields(around);
+        let mut fields = self.fields(around);
+
+        if let Some(points) = self.sized
+            && let Some(Control::Number { value, .. }) = fields
+                .iter_mut()
+                .find(|field| field.key == SIZE)
+                .map(|field| &mut field.control)
+        {
+            *value = points;
+        }
+
         let page = self.page(&fields, around);
         let style = Style {
             is_slid: self.is_sliding(),
-            ..Style::of(around.design(), on.wear, on.measure)
+            ..Style::of(on.wear, on.measure)
         };
 
         Face {
@@ -1146,19 +1029,32 @@ impl Panel {
 
         self.scrolled = page.scrolled;
 
-        let Some(item) = page
-            .items
-            .get(self.at())
-            .filter(|_| self.focused.is_some() || chooses_from_the_start(around.design()))
-        else {
+        let Some(item) = self.focused.and_then(|place| page.items.get(place)) else {
             return;
         };
+
+        if let Some(families) = page
+            .families
+            .filter(|families| self.focused == Some(families.place))
+        {
+            let row = families.rows.rect(self.card);
+            let above = families.within.y - row.y;
+            let below = row.bottom() - families.within.bottom();
+
+            self.families_scrolled = Some(if above > 0.0 {
+                families.scrolled - above
+            } else {
+                families.scrolled + below.max(0.0)
+            });
+        }
 
         let shown = if self.is_among_the_cards && item.cards.count > 0 {
             item.cards.rect(self.card)
         } else {
             item.row
         };
+        let margin = margin.min((page.view.height - shown.height).max(0.0) / 2.0);
+
         let above = page.view.y + margin - shown.y;
         let below = shown.bottom() + margin - page.view.bottom();
 
@@ -1168,17 +1064,8 @@ impl Panel {
     }
 }
 
-fn hit_in(
-    place: usize,
-    field: &Field,
-    control: Rect,
-    (x, y): (f32, f32),
-    around: &Around<'_>,
-) -> Hit {
-    let measure = around.measure;
-    let design = around.design();
-
-    let parts = options_in(field, control, design, measure);
+fn hit_in(place: usize, field: &Field, control: Rect, (x, y): (f32, f32)) -> Hit {
+    let parts = options_in(field, control);
 
     if !parts.is_empty() {
         return parts
@@ -1202,83 +1089,22 @@ fn hit_in(
             }
         }
 
-        Control::Pick(..) => families_in(field, control, design)
-            .into_iter()
-            .find(|(_, rect)| rect.holds(x, y))
-            .map_or(Hit::Control(place), |(family, _)| {
-                Hit::Family(place, family)
-            }),
-
         _ => Hit::Control(place),
     }
 }
 
 fn option_chosen(field: &Field, option: usize) -> Option<Asked> {
-    let said = match &field.control {
-        Control::Choice(options, chosen) => options
-            .get(option)
-            .filter(|_| option != *chosen)
-            .map(|(_, said)| said.clone())?,
-
-        Control::Designs(design) => {
-            let wanted = *Design::ALL.get(option)?;
-
-            (wanted != *design).then(|| Said::Text(wanted.name().to_owned()))?
-        }
-
-        Control::Switch { is_on, turned } if is_pictured(field, Design::Island) => {
-            (usize::from(*is_on) != option).then(|| turned.clone())?
-        }
-
-        _ => return None,
+    let Control::Choice(options, chosen) = &field.control else {
+        return None;
     };
 
-    Some(changed(&field.key, said))
-}
+    let (_, said) = options.get(option).filter(|_| option != *chosen)?;
 
-fn slid_to(field: &Field, control: Rect, x: f32, around: &Around<'_>) -> Option<Asked> {
-    let track = track_of(control, around.measure);
-    let share = f64::from((x - track.x) / track.width);
-
-    field
-        .control
-        .at_a_share(share)
-        .map(|said| changed(&field.key, said))
+    Some(changed(&field.key, said.clone()))
 }
 
 fn changed(key: &str, said: Said) -> Asked {
     Asked::Change(Change::of(key, said))
-}
-
-fn by_day_and_by_night(field: Field, told: &Told<'_>) -> Vec<Field> {
-    let Control::Themes(names) = &field.control else {
-        return vec![field];
-    };
-    let follows = told.config.theme.follows_the_desktop();
-    let labels = if follows {
-        [("By night", true), ("By day", false)]
-    } else {
-        [("Dark", true), ("Light", false)]
-    };
-
-    labels
-        .into_iter()
-        .map(|(label, is_dark)| {
-            let names: Vec<usize> = names
-                .iter()
-                .copied()
-                .filter(|name| is_of(&told.themes[*name].1, is_dark))
-                .collect();
-
-            Field {
-                label,
-                about: if is_dark { field.about } else { "" },
-                control: Control::Themes(names),
-                ..field.clone()
-            }
-        })
-        .filter(|field| matches!(&field.control, Control::Themes(names) if !names.is_empty()))
-        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1384,11 +1210,7 @@ fn draw_list(
     let first = first_listed(at);
 
     on.enter(Entrance::List, (0.0, -6.0));
-    on.card(
-        list,
-        wear.raised,
-        if radius > 0.0 { on.of(9.0) } else { 0.0 },
-    );
+    on.card(list, wear.raised, on.of(9.0));
     draw_field(
         typed,
         inner(line(0)),
@@ -1412,14 +1234,19 @@ fn draw_list(
                 Along::Down,
                 rect.inset(on.of(2.0)),
                 wear.accent,
-                (radius - on.of(1.0)).max(0.0),
+                radius - on.of(1.0),
             );
             Ink::of(wear.on_accent, wear.accent)
         } else {
             Ink::of(wear.text, wear.raised)
         };
 
-        on.left(inner(rect), family, ink);
+        on.shapes.push(Shape::Named {
+            rect: inner(rect),
+            family: family.as_str().into(),
+            tint: Tint::solid(ink.colour),
+            behind: ink.behind,
+        });
     }
 
     on.entered();

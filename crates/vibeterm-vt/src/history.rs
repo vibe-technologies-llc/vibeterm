@@ -1,126 +1,245 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    mem, str,
+};
 
 use crate::{
     Attributes, Colour, More, Row,
-    cell::{Cell, Span},
+    cell::{BLANK, Cell, Span},
     row::Marks,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Stretch {
-    cells: u16,
+const PAGE: usize = 1 << 16;
+const LONGEST_CELL: usize = 5;
+const FEW_CELLS: usize = 16;
+const WIDE: char = '\u{1}';
+const SECOND_HALF: char = '\u{2}';
+const LEFT_FOR_THE_NEXT_ROW: char = '\u{3}';
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Style {
     foreground: Colour,
     background: Colour,
     attributes: Attributes,
 }
 
-#[derive(Debug)]
-pub struct Packed {
-    letters: Box<str>,
-    stretches: Box<[Stretch]>,
-    spans: Box<[(u16, Span)]>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stretch {
+    cells: u16,
+    style: Style,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Beside {
     more: BTreeMap<u16, More>,
-    used: u16,
-    goes_on: bool,
     marks: Marks,
 }
 
-#[derive(Debug, Default)]
-pub struct Packing {
-    letters: String,
-    stretches: Vec<Stretch>,
-    spans: Vec<(u16, Span)>,
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    page: u32,
+    letters: u32,
+    length: u32,
+    stretches: u32,
+    stretch_count: u16,
+    used: u16,
+    is_plain: bool,
+    goes_on: bool,
+    has_beside: bool,
 }
 
-impl Packing {
-    pub fn packed(&mut self, row: &mut Row) -> Packed {
-        let used = row.used();
+#[derive(Debug, Default)]
+struct Page {
+    letters: Vec<u8>,
+    stretches: Vec<Stretch>,
+}
 
+#[derive(Clone, Copy, Debug)]
+pub struct Packed<'a> {
+    place: Place,
+    letters: &'a [u8],
+    stretches: &'a [Stretch],
+    beside: Option<&'a Beside>,
+}
+
+#[derive(Debug)]
+pub struct History {
+    rows: VecDeque<Place>,
+    beside: VecDeque<(u64, Beside)>,
+    pages: VecDeque<Page>,
+    first_page: u32,
+    spare: Option<Page>,
+    most: usize,
+    gone: u64,
+    failed: VecDeque<u64>,
+}
+
+impl Style {
+    fn of(cell: &Cell) -> Self {
+        Self {
+            foreground: cell.foreground,
+            background: cell.background,
+            attributes: cell.attributes,
+        }
+    }
+
+    fn cell(self, letter: char, span: Span) -> Cell {
+        Cell {
+            letter,
+            foreground: self.foreground,
+            background: self.background,
+            attributes: self.attributes,
+            span,
+            has_more: false,
+        }
+    }
+}
+
+impl Page {
+    fn begin_again(&mut self) {
         self.letters.clear();
         self.stretches.clear();
-        self.spans.clear();
+    }
 
-        let mut left = &row.cells[..used];
+    fn has_room_for(&self, cells: usize) -> bool {
+        self.letters.is_empty() || self.letters.len() + cells * LONGEST_CELL <= PAGE
+    }
+
+    fn take(&mut self, row: &Row, used: usize) -> bool {
+        let cells = &row.cells()[..used];
+
+        if !row.has_styles() {
+            return self.take_letters(cells, !row.has_other_letters());
+        }
+
+        let mut left = cells;
+        let mut is_plain = true;
 
         while let Some(first) = left.first() {
-            let goes_on = |cell: &&Cell| {
-                cell.foreground == first.foreground
-                    && cell.background == first.background
-                    && cell.attributes == first.attributes
-            };
-            let length = left.iter().take_while(goes_on).count();
+            let style = Style::of(first);
+            let length = left
+                .iter()
+                .position(|cell| Style::of(cell) != style)
+                .unwrap_or(left.len());
             let (stretch, rest) = left.split_at(length);
 
-            self.letters.extend(stretch.iter().map(|cell| cell.letter));
-            self.stretches.push(Stretch {
-                cells: length as u16,
-                foreground: first.foreground,
-                background: first.background,
-                attributes: first.attributes,
-            });
+            if length < cells.len() || style != Style::default() {
+                self.stretches.push(Stretch {
+                    cells: length as u16,
+                    style,
+                });
+            }
 
+            is_plain &= self.take_letters(stretch, false);
             left = rest;
         }
 
-        let has_other_spans = row.cells[..used].iter().any(|cell| cell.span != Span::One);
+        is_plain
+    }
 
-        if has_other_spans {
-            self.spans.extend(
-                (0..)
-                    .zip(&row.cells[..used])
-                    .filter(|(_, cell)| cell.span != Span::One)
-                    .map(|(column, cell)| (column, cell.span)),
-            );
+    fn take_letters(&mut self, cells: &[Cell], is_known_plain: bool) -> bool {
+        let is_plain = is_known_plain
+            || cells.iter().fold(true, |is_plain, cell| {
+                is_plain & cell.letter.is_ascii() & (cell.span == Span::One)
+            });
+
+        if is_plain {
+            let letters = cells.iter().map(|cell| cell.letter as u8);
+
+            if cells.len() < FEW_CELLS {
+                letters.for_each(|letter| self.letters.push(letter));
+            } else {
+                self.letters.extend(letters);
+            }
+
+            return true;
         }
 
-        Packed {
-            letters: Box::from(self.letters.as_str()),
-            stretches: Box::from(self.stretches.as_slice()),
-            spans: Box::from(self.spans.as_slice()),
-            more: std::mem::take(&mut row.more),
-            used: used as u16,
-            goes_on: row.goes_on,
-            marks: row.marks,
+        let mut end = self.letters.len();
+
+        self.letters.resize(end + cells.len() * LONGEST_CELL, 0);
+
+        for cell in cells {
+            let Some(room) = self.letters[end..].first_chunk_mut::<LONGEST_CELL>() else {
+                break;
+            };
+
+            end += match cell.span {
+                Span::One if cell.letter.is_ascii() => {
+                    room[0] = cell.letter as u8;
+                    1
+                }
+
+                Span::One => cell.letter.encode_utf8(room).len(),
+
+                Span::Two => {
+                    room[0] = WIDE as u8;
+                    1 + cell.letter.encode_utf8(&mut room[1..]).len()
+                }
+
+                Span::SecondHalf => {
+                    room[0] = SECOND_HALF as u8;
+                    1
+                }
+
+                Span::LeftForTheNextRow => {
+                    room[0] = LEFT_FOR_THE_NEXT_ROW as u8;
+                    1
+                }
+            };
         }
+
+        self.letters.truncate(end);
+        false
     }
 }
 
-impl Packed {
-    pub fn of(row: &mut Row) -> Self {
-        Packing::default().packed(row)
-    }
-
+impl Packed<'_> {
     pub fn unpack_into(&self, row: &mut Row, columns: usize) {
-        row.cells.clear();
-        row.more.clone_from(&self.more);
-        row.goes_on = self.goes_on;
-        row.marks = self.marks;
+        row.empty();
+        row.goes_on = self.place.goes_on;
+        row.marks = self.marks();
 
-        let mut letters = self.letters.chars();
+        let whole = [Stretch {
+            cells: self.place.used,
+            style: Style::default(),
+        }];
+        let stretches = if self.stretches.is_empty() {
+            &whole
+        } else {
+            self.stretches
+        };
 
-        for stretch in &self.stretches {
-            for letter in letters.by_ref().take(usize::from(stretch.cells)) {
-                row.cells.push(Cell {
-                    letter,
-                    foreground: stretch.foreground,
-                    background: stretch.background,
-                    attributes: stretch.attributes,
-                    ..Cell::default()
-                });
+        if self.place.is_plain {
+            let mut letters = self.letters;
+
+            for Stretch { cells, style } in stretches {
+                let (stretch, rest) = letters.split_at(usize::from(*cells));
+
+                row.extend(
+                    stretch
+                        .iter()
+                        .map(|letter| style.cell(char::from(*letter), Span::One)),
+                );
+                letters = rest;
             }
-        }
+        } else {
+            let mut letters = str::from_utf8(self.letters).unwrap_or_default().chars();
 
-        for (column, span) in &self.spans {
-            row.cells[usize::from(*column)].span = *span;
-        }
-
-        for column in self.more.keys() {
-            if let Some(cell) = row.cells.get_mut(usize::from(*column)) {
-                cell.has_more = true;
+            for Stretch { cells, style } in stretches {
+                row.extend((0..*cells).map(|_| next_cell(&mut letters, *style)));
             }
         }
 
         row.resize(columns);
+
+        if let Some(beside) = self.beside {
+            for (column, more) in &beside.more {
+                if usize::from(*column) < columns {
+                    row.keep_more(*column, more.clone());
+                }
+            }
+        }
     }
 
     pub fn unpacked(&self, columns: usize) -> Row {
@@ -131,32 +250,26 @@ impl Packed {
     }
 
     pub fn goes_on(&self) -> bool {
-        self.goes_on
+        self.place.goes_on
     }
 
     pub fn marks(&self) -> Marks {
-        self.marks
+        self.beside.map_or(Marks::default(), |beside| beside.marks)
     }
 
     pub fn used(&self) -> usize {
-        usize::from(self.used)
+        usize::from(self.place.used)
     }
-}
-
-#[derive(Debug)]
-pub struct History {
-    rows: VecDeque<Packed>,
-    packing: Packing,
-    most: usize,
-    gone: u64,
-    failed: VecDeque<u64>,
 }
 
 impl History {
     pub fn keeping(most: usize) -> Self {
         Self {
             rows: VecDeque::new(),
-            packing: Packing::default(),
+            beside: VecDeque::new(),
+            pages: VecDeque::new(),
+            first_page: 0,
+            spare: None,
             most,
             gone: 0,
             failed: VecDeque::new(),
@@ -175,28 +288,39 @@ impl History {
         self.gone + self.rows.len() as u64
     }
 
-    pub fn row(&self, line: u64) -> Option<&Packed> {
-        let place = line.checked_sub(self.gone)?;
+    pub fn row(&self, line: u64) -> Option<Packed<'_>> {
+        let index = usize::try_from(line.checked_sub(self.gone)?).ok()?;
+        let place = *self.rows.get(index)?;
 
-        self.rows.get(usize::try_from(place).ok()?)
+        let page = &self.pages[place.page.wrapping_sub(self.first_page) as usize];
+        let letters = place.letters as usize;
+        let stretches = place.stretches as usize;
+
+        Some(Packed {
+            place,
+            letters: &page.letters[letters..letters + place.length as usize],
+            stretches: &page.stretches[stretches..stretches + usize::from(place.stretch_count)],
+            beside: if place.has_beside {
+                self.beside_of(line)
+            } else {
+                None
+            },
+        })
     }
 
     pub fn end_the_last_prompt_with(&mut self, how: Marks) {
         let last = self
-            .rows
+            .beside
             .iter_mut()
-            .enumerate()
             .rev()
-            .find(|(_, row)| row.marks.has(Marks::PROMPT));
+            .find(|(_, beside)| beside.marks.has(Marks::PROMPT));
 
-        if let Some((place, row)) = last {
-            let line = self.gone + place as u64;
-
-            row.marks.end_with(how);
-            self.failed.retain(|failed| *failed != line);
+        if let Some((line, beside)) = last {
+            beside.marks.end_with(how);
+            self.failed.retain(|failed| failed != line);
 
             if how.has(Marks::FAILED) {
-                self.failed.push_back(line);
+                self.failed.push_back(*line);
             }
         }
     }
@@ -211,35 +335,140 @@ impl History {
     }
 
     pub fn push(&mut self, row: &mut Row) {
-        let packed = self.packing.packed(row);
+        let used = row.used();
+        let goes_on = row.goes_on;
+        let has_beside = !row.more.is_empty() || row.marks != Marks::default();
 
-        self.push_packed(packed);
-    }
+        if has_beside {
+            let beside = Beside {
+                more: mem::take(&mut row.more),
+                marks: row.marks,
+            };
 
-    pub fn push_packed(&mut self, row: Packed) {
-        if row.marks.has(Marks::FAILED) {
-            self.failed.push_back(self.end());
+            self.keep_beside(beside);
         }
 
-        self.rows.push_back(row);
+        let number = self.page_with_room_for(used);
+        let page = &mut self.pages[number.wrapping_sub(self.first_page) as usize];
+        let letters = page.letters.len();
+        let stretches = page.stretches.len();
+        let is_plain = page.take(row, used);
+
+        let place = Place {
+            page: number,
+            letters: letters as u32,
+            length: (page.letters.len() - letters) as u32,
+            stretches: stretches as u32,
+            stretch_count: (page.stretches.len() - stretches) as u16,
+            used: used as u16,
+            is_plain,
+            goes_on,
+            has_beside,
+        };
+
+        self.rows.push_back(place);
+        self.drop_what_is_over();
+    }
+
+    pub fn push_packed(&mut self, row: &Packed<'_>) {
+        if let Some(beside) = row.beside {
+            self.keep_beside(beside.clone());
+        }
+
+        let number = self.page_with_room_for(row.used());
+        let page = &mut self.pages[number.wrapping_sub(self.first_page) as usize];
+
+        let place = Place {
+            page: number,
+            letters: page.letters.len() as u32,
+            stretches: page.stretches.len() as u32,
+            ..row.place
+        };
+
+        page.letters.extend_from_slice(row.letters);
+        page.stretches.extend_from_slice(row.stretches);
+        self.rows.push_back(place);
         self.drop_what_is_over();
     }
 
     pub fn clear(&mut self) {
-        self.gone += self.rows.len() as u64;
-        self.rows.clear();
-        self.failed.clear();
+        *self = Self {
+            gone: self.end(),
+            ..Self::keeping(self.most)
+        };
     }
 
-    pub fn take_all(&mut self) -> VecDeque<Packed> {
-        self.failed.clear();
-        std::mem::take(&mut self.rows)
+    pub fn take_all(&mut self) -> Self {
+        let fresh = Self {
+            gone: self.gone,
+            ..Self::keeping(self.most)
+        };
+
+        mem::replace(self, fresh)
+    }
+
+    fn beside_of(&self, line: u64) -> Option<&Beside> {
+        self.beside
+            .binary_search_by_key(&line, |(line, _)| *line)
+            .ok()
+            .map(|index| &self.beside[index].1)
+    }
+
+    fn keep_beside(&mut self, beside: Beside) {
+        let line = self.end();
+
+        if beside.marks.has(Marks::FAILED) {
+            self.failed.push_back(line);
+        }
+
+        self.beside.push_back((line, beside));
+    }
+
+    fn page_with_room_for(&mut self, cells: usize) -> u32 {
+        if self
+            .pages
+            .back()
+            .is_none_or(|page| !page.has_room_for(cells))
+        {
+            let page = self.spare.take().unwrap_or_else(|| Page {
+                letters: Vec::with_capacity(PAGE),
+                stretches: Vec::new(),
+            });
+
+            self.pages.push_back(page);
+        }
+
+        self.first_page.wrapping_add(self.pages.len() as u32 - 1)
+    }
+
+    fn has_a_page_left_behind(&self) -> bool {
+        self.pages.len() > 1
+            && self
+                .rows
+                .front()
+                .is_none_or(|row| row.page != self.first_page)
     }
 
     fn drop_what_is_over(&mut self) {
         while self.rows.len() > self.most {
             self.rows.pop_front();
             self.gone += 1;
+
+            while self.has_a_page_left_behind()
+                && let Some(mut page) = self.pages.pop_front()
+            {
+                page.begin_again();
+                self.spare = Some(page);
+                self.first_page = self.first_page.wrapping_add(1);
+            }
+        }
+
+        while self
+            .beside
+            .front()
+            .is_some_and(|(line, _)| *line < self.gone)
+        {
+            self.beside.pop_front();
         }
 
         while self.failed.front().is_some_and(|line| *line < self.gone) {
@@ -248,9 +477,18 @@ impl History {
     }
 }
 
+fn next_cell(letters: &mut str::Chars<'_>, style: Style) -> Cell {
+    match letters.next().unwrap_or(BLANK) {
+        WIDE => style.cell(letters.next().unwrap_or(BLANK), Span::Two),
+        SECOND_HALF => style.cell(BLANK, Span::SecondHalf),
+        LEFT_FOR_THE_NEXT_ROW => style.cell(BLANK, Span::LeftForTheNextRow),
+        letter => style.cell(letter, Span::One),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{History, Packed};
+    use super::{History, PAGE};
     use crate::{Attributes, Colour, Pen, Row};
 
     const COLUMNS: usize = 20;
@@ -274,13 +512,53 @@ mod tests {
 
     #[test]
     fn a_row_comes_back_out_as_it_went_in() {
-        let row = colourful();
+        let mut history = History::keeping(9);
+        let mut plain = Row::blank(COLUMNS);
+        let mut cut = Row::blank(COLUMNS);
 
-        assert_eq!(Packed::of(&mut row.clone()).unpacked(COLUMNS), row);
-        assert_eq!(
-            Packed::of(&mut Row::blank(COLUMNS)).unpacked(COLUMNS),
-            Row::blank(COLUMNS)
-        );
+        plain.write_plain(3, b"plain", &Pen::default());
+        cut.leave_for_the_next_row(COLUMNS as u16 - 1);
+
+        let rows = [colourful(), Row::blank(COLUMNS), plain, cut];
+
+        for row in &rows {
+            history.push(&mut row.clone());
+        }
+
+        for (line, row) in (0..).zip(&rows) {
+            assert_eq!(history.row(line).unwrap().unpacked(COLUMNS), *row);
+        }
+
+        let before = history.take_all();
+
+        assert_eq!(history.len(), 0);
+
+        for (line, row) in (0..).zip(&rows) {
+            history.push_packed(&before.row(line).unwrap());
+
+            assert_eq!(history.row(line).unwrap().unpacked(COLUMNS), *row);
+        }
+    }
+
+    #[test]
+    fn pages_are_used_again_once_their_rows_are_dropped() {
+        for most in [0, 3, 1_000] {
+            let mut history = History::keeping(most);
+            let mut written = 0;
+
+            while written < 8 * PAGE {
+                let mut row = colourful();
+
+                history.push(&mut row);
+                written += COLUMNS;
+            }
+
+            let last = history.end() - 1;
+            let row = history.row(last).map(|row| row.unpacked(COLUMNS));
+
+            assert!(history.pages.len() <= 2, "{}", history.pages.len());
+            assert_eq!(row, (most > 0).then(colourful));
+        }
     }
 
     #[test]

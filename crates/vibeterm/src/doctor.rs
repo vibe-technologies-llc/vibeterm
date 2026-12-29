@@ -11,8 +11,6 @@ use crate::{
     error::{Error, Result},
 };
 
-pub const PIXELS_A_POINT: f32 = 96.0 / 72.0;
-
 pub fn report(config: &Config) -> Result<()> {
     let checks = [compositor(), devices(), font(config)];
     let missing = checks.into_iter().filter(|passed| !passed).count();

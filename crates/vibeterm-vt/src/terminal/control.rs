@@ -730,6 +730,7 @@ impl Terminal {
         self.screen_mut().cursor = cursor;
         self.offset = 0;
         self.selection = None;
+        self.marker = None;
         self.matches.clear();
         self.is_all_changed = true;
     }

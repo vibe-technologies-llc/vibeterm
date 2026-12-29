@@ -9,12 +9,27 @@ const RECORD: usize = 16;
 
 pub fn tables_alone(path: &Path, wanted: &[&[u8; 4]]) -> io::Result<Vec<Vec<u8>>> {
     let file = File::open(path)?;
+
+    faces_in(&file)?
+        .into_iter()
+        .map(|offset| face_at(&file, offset, wanted))
+        .collect()
+}
+
+pub fn tables_of(path: &Path, index: usize, wanted: &[&[u8; 4]]) -> io::Result<Vec<u8>> {
+    let file = File::open(path)?;
+    let offset = faces_in(&file)?.get(index).copied();
+
+    face_at(&file, offset.ok_or(io::ErrorKind::NotFound)?, wanted)
+}
+
+fn faces_in(file: &File) -> io::Result<Vec<u64>> {
     let mut start = [0; HEADER];
 
     file.read_exact_at(&mut start, 0)?;
 
     if &start[..4] != COLLECTION {
-        return Ok(vec![face_at(&file, 0, wanted)?]);
+        return Ok(vec![0]);
     }
 
     let count = number(&start, 8).min(MOST_FACES);
@@ -22,9 +37,9 @@ pub fn tables_alone(path: &Path, wanted: &[&[u8; 4]]) -> io::Result<Vec<Vec<u8>>
 
     file.read_exact_at(&mut offsets, HEADER as u64)?;
 
-    (0..count as usize)
-        .map(|face| face_at(&file, u64::from(number(&offsets, 4 * face)), wanted))
-        .collect()
+    Ok((0..count as usize)
+        .map(|face| u64::from(number(&offsets, 4 * face)))
+        .collect())
 }
 
 fn face_at(file: &File, offset: u64, wanted: &[&[u8; 4]]) -> io::Result<Vec<u8>> {

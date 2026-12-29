@@ -44,14 +44,19 @@ paths:
   prefers is tried, in its order.
 - **`Atlas`** holds glyphs rasterized by `swash`, keyed by letter, manner and room. Coverage and colour (emoji)
   are pages apart. A full one drops the page least lately used.
+- **A `Typeface` is all that is chosen of a font**: its family, others for bold and italic (`Styles`), the weights, the
+  features and what to fall back on first. With a feature asked for, a letter alone is shaped too, since that is where `zero` and
+  its like show.
 - **A letter the font lacks is found in another** by what each covers, read once in the background after the first frame. A symbol
   is fitted by its ink, kept at its height, and may spill over a blank cell after it (`Room`): the
   bullets and spinners of harnesses are a cell wide and drawn for two.
 - **Box drawing, blocks, braille, sextants and Powerline separators are drawn by us**, never from the font,
   so they meet at any size.
 - **A screen between two lines** has a row more, drawn shifted and clipped to the cells.
+- **A pane on its way is moved as a whole** by its batches (`Look::moved`) and cut to its `Tile`, so its rows are not set
+  again. Its ground, its veil and the edge of its card are drawn with it.
 - **A cursor on its way** is a `Smear`: the hull of where it is and where its tail is, fainter toward the tail.
-- **How commands went is drawn in the margin** (`Marks`), in the manner of the design, and never over the
+- **How commands went is drawn in the margin** (`Marks`) and never over the
   text: what is said at the end of a row is left out where the row is too long for it.
 - **The interface has sizes of its own** (`Size`), each a glyph set. Its text is set by `Prose`, shared by the window
   thread that measures and the render thread that draws, and never reads a file: a letter its font lacks keeps a
