@@ -2,12 +2,13 @@ use vibeterm_config::Config;
 use vibeterm_core::CellSize;
 use vibeterm_font::Fonts;
 use vibeterm_pty::Program;
+use vibeterm_render::metrics_at;
 use vibeterm_vk::{BASELINE, Instance};
 use vibeterm_wayland::{Compositor, Need, Protocol};
 
 use crate::error::{Error, Result};
 
-const PIXELS_A_POINT: f32 = 96.0 / 72.0;
+pub const PIXELS_A_POINT: f32 = 96.0 / 72.0;
 
 pub fn report(config: &Config) -> Result<()> {
     let checks = [compositor(), devices(), font(config)];
@@ -80,14 +81,16 @@ fn font(config: &Config) -> bool {
         Some(family) => fonts.family(family),
         None => fonts.monospace(),
     };
-    let measured = found.and_then(|face| {
-        face.cell(config.font.size.points() * PIXELS_A_POINT)
-            .map(|cell| (face.family, cell))
-    });
 
-    match measured {
-        Ok((family, CellSize { width, height })) => {
-            println!("  {family}: a cell is {width} by {height} pixels");
+    match found {
+        Ok(typeface) => {
+            let pixels = config.font.size.points() * PIXELS_A_POINT;
+            let CellSize { width, height } = metrics_at(&typeface, pixels).cell;
+
+            println!(
+                "  {}: a cell is {width} by {height} pixels",
+                typeface.family
+            );
             true
         }
 

@@ -9,9 +9,43 @@ use crate::{Error, Result, Theme};
 pub const DEFAULT: &str = "vibe-dark";
 
 const EXTENSION: &str = "toml";
-const SHIPPED: [(&str, &str); 2] = [
+const SHIPPED: [(&str, &str); 15] = [
     (DEFAULT, include_str!("../themes/vibe-dark.toml")),
     ("vibe-light", include_str!("../themes/vibe-light.toml")),
+    (
+        "catppuccin-latte",
+        include_str!("../themes/catppuccin-latte.toml"),
+    ),
+    (
+        "catppuccin-mocha",
+        include_str!("../themes/catppuccin-mocha.toml"),
+    ),
+    ("dracula", include_str!("../themes/dracula.toml")),
+    (
+        "everforest-dark",
+        include_str!("../themes/everforest-dark.toml"),
+    ),
+    ("gruvbox-dark", include_str!("../themes/gruvbox-dark.toml")),
+    (
+        "gruvbox-light",
+        include_str!("../themes/gruvbox-light.toml"),
+    ),
+    ("kanagawa", include_str!("../themes/kanagawa.toml")),
+    ("nord", include_str!("../themes/nord.toml")),
+    ("rose-pine", include_str!("../themes/rose-pine.toml")),
+    (
+        "rose-pine-dawn",
+        include_str!("../themes/rose-pine-dawn.toml"),
+    ),
+    (
+        "solarized-dark",
+        include_str!("../themes/solarized-dark.toml"),
+    ),
+    (
+        "solarized-light",
+        include_str!("../themes/solarized-light.toml"),
+    ),
+    ("tokyo-night", include_str!("../themes/tokyo-night.toml")),
 ];
 
 #[derive(Debug, Default)]

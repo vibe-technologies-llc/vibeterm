@@ -19,7 +19,7 @@ stops the gate from building. `check` runs the format check, the advisories, cli
 the quickest to the slowest, and never rewrites what it checks. A missing tool is named before any
 step runs. A new step goes in `task.rs`, `USAGE` and `.github/workflows/ci.yml`.
 
-What reads the tree runs as tests of its `suite`: `comments`, `manifests`, `layering`,
+What reads the tree runs as tests of its `suite`: `comments`, `manifests`, `layering`, `packages`,
 `processor` and `rules`. A
 rule a machine can check becomes one of these: a library function returning findings, a test over the
 tree, and tests over inputs that break it.
@@ -34,8 +34,8 @@ tree, and tests over inputs that break it.
 
 ## CI
 
-`.github/workflows/ci.yml` runs on `master` and on pull requests: `format`, `audit` and `test`, the last
-with Mesa's software Vulkan. Actions are pinned to a whole version. Stable Rust is updated first, since
+`.github/workflows/ci.yml` runs on `master` and on pull requests: `format`, `audit`, `test`, with Mesa's
+software Vulkan, and `packages`. Actions are pinned to a whole version. Stable Rust is updated first, since
 the runner's is often a release behind and the manifests are written for the current one. It builds for
 `x86-64-v2` through `RUSTFLAGS`, which overrides the `target-cpu=native` of `.cargo/config.toml`: a cached
 build must run on whatever machine the next run gets.
@@ -52,9 +52,24 @@ handed to others is built for a baseline.
   `cargo install --git` reads no configuration of ours either, and is not offered.
 - A program built so may not start on another machine: it is never uploaded or cached for one.
 
+## Packages
+
+- **`packaging/install.sh` is the one list of what is installed** beside the program: the desktop entry, the
+  icon, the AppStream metainfo, two manuals, completions for three shells, the README and the licence.
+  Every recipe calls it.
+- **The manual and the completions come from the command line's own grammar**, written by the binary's build
+  script. `install.sh` finds them under the build folder.
+- **Recipes**: `PKGBUILD` (from `master`, built `native`), `release/PKGBUILD` (a tagged source, `native`),
+  `release/bin/PKGBUILD` (the tarball), `vibeterm.spec`, `deb/build.sh`, `tarball.sh`. The last four are built
+  for `x86-64-v3`, on Debian 12 where the libc must be old enough.
+- **The version is said once**, in the root manifest. A test holds the recipes to it, and a tag that disagrees
+  is refused.
+- `packages.yml` builds each, lints it, installs it in a clean container and runs it. `release.yml` does the
+  same for a `v*` tag and drafts a release with the checksums and the recipes that carry them.
+
 ## Profiles
 
-- `dev` optimizes every dependency, and `vibeterm-vt` and `vibeterm-image` a little, since a terminal
-  that parses at `opt-level = 0` cannot be judged by using it.
+- `dev` optimizes every dependency, and `vibeterm-vt`, `vibeterm-image` and `vibeterm-font` a little, since a
+  terminal that parses at `opt-level = 0` cannot be judged by using it.
 - `release` is one codegen unit with fat LTO, and keeps no path of the machine that built it.
 - `profiling` is `release` with symbols.

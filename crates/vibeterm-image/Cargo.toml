@@ -8,6 +8,10 @@ license.workspace = true
 doctest = false
 
 [dependencies]
+base64.workspace = true
+flate2.workspace = true
+png.workspace = true
+rustix.workspace = true
 thiserror.workspace = true
 vibeterm-core.workspace = true
 

@@ -1,0 +1,177 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use vibeterm_core::KeyEvent;
+
+use crate::Chord;
+
+macro_rules! actions {
+    ($($action:ident $name:literal $about:literal [$($chord:literal),*]),* $(,)?) => {
+        #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
+        pub enum Action {
+            $($action),*
+        }
+
+        impl Action {
+            pub const ALL: &'static [Self] = &[$(Self::$action),*];
+
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $(Self::$action => $name),*
+                }
+            }
+
+            pub const fn about(self) -> &'static str {
+                match self {
+                    $(Self::$action => $about),*
+                }
+            }
+
+            const fn unless_said(self) -> &'static [&'static str] {
+                match self {
+                    $(Self::$action => &[$($chord),*]),*
+                }
+            }
+        }
+    };
+}
+
+actions! {
+    Copy "copy" "Copy the selection" ["ctrl+shift+c"],
+    Paste "paste" "Paste from the clipboard" ["ctrl+shift+v"],
+    PasteSelection "paste-selection" "Paste what was last selected" ["shift+insert"],
+    SelectAll "select-all" "Select everything" ["ctrl+shift+a"],
+    Search "search" "Search the scrollback" ["ctrl+shift+f"],
+    OpenTab "open-tab" "Open a tab" ["ctrl+shift+t"],
+    CloseTab "close-tab" "Close the tab" ["ctrl+shift+w"],
+    NextTab "next-tab" "Go to the next tab" ["ctrl+tab", "ctrl+page-down"],
+    PreviousTab "previous-tab" "Go to the previous tab" ["ctrl+shift+tab", "ctrl+page-up"],
+    MoveTabRight "move-tab-right" "Move the tab right" ["ctrl+shift+page-down"],
+    MoveTabLeft "move-tab-left" "Move the tab left" ["ctrl+shift+page-up"],
+    TabOne "tab-1" "Go to the first tab" ["alt+1"],
+    TabTwo "tab-2" "Go to the second tab" ["alt+2"],
+    TabThree "tab-3" "Go to the third tab" ["alt+3"],
+    TabFour "tab-4" "Go to the fourth tab" ["alt+4"],
+    TabFive "tab-5" "Go to the fifth tab" ["alt+5"],
+    TabSix "tab-6" "Go to the sixth tab" ["alt+6"],
+    TabSeven "tab-7" "Go to the seventh tab" ["alt+7"],
+    TabEight "tab-8" "Go to the eighth tab" ["alt+8"],
+    LastTab "last-tab" "Go to the last tab" ["alt+9"],
+    OpenWindow "open-window" "Open a window" ["ctrl+shift+n"],
+    OpenSettings "open-settings" "Open the settings" ["ctrl+,"],
+    ScrollUp "scroll-up" "Scroll up a line" ["ctrl+shift+up"],
+    ScrollDown "scroll-down" "Scroll down a line" ["ctrl+shift+down"],
+    ScrollPageUp "scroll-page-up" "Scroll up a page" ["shift+page-up"],
+    ScrollPageDown "scroll-page-down" "Scroll down a page" ["shift+page-down"],
+    ScrollToTheTop "scroll-to-the-top" "Scroll to the top" ["shift+home"],
+    ScrollToTheBottom "scroll-to-the-bottom" "Scroll to the bottom" ["shift+end"],
+    LargerText "larger-text" "Make the text larger" ["ctrl+plus", "ctrl+="],
+    SmallerText "smaller-text" "Make the text smaller" ["ctrl+minus"],
+    TextAsSet "text-as-set" "Make the text as large as set" ["ctrl+0"],
+    FullScreen "full-screen" "Fill the screen" ["f11"],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum Chords {
+    One(Chord),
+    Several(Vec<Chord>),
+}
+
+impl Chords {
+    fn as_slice(&self) -> &[Chord] {
+        match self {
+            Self::One(chord) => std::slice::from_ref(chord),
+            Self::Several(chords) => chords,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct Keys(BTreeMap<String, Chords>);
+
+impl Keys {
+    pub fn of(&self, action: Action) -> Vec<Chord> {
+        match self.0.get(action.name()) {
+            Some(chords) => chords.as_slice().to_vec(),
+
+            None => {
+                let said: Vec<Chord> = self
+                    .0
+                    .values()
+                    .flat_map(|chords| chords.as_slice().iter().copied())
+                    .collect();
+
+                action
+                    .unless_said()
+                    .iter()
+                    .filter_map(|chord| chord.parse().ok())
+                    .filter(|chord| !said.contains(chord))
+                    .collect()
+            }
+        }
+    }
+
+    pub fn is_said(&self, action: Action) -> bool {
+        self.0.contains_key(action.name())
+    }
+
+    pub fn struck_by(&self, event: &KeyEvent) -> Option<Action> {
+        Action::ALL.iter().copied().find(|action| {
+            self.of(*action)
+                .iter()
+                .any(|chord| chord.is_struck_by(event))
+        })
+    }
+
+    pub(crate) fn unknown(&self) -> impl Iterator<Item = &str> {
+        self.0
+            .keys()
+            .map(String::as_str)
+            .filter(|name| !Action::ALL.iter().any(|action| action.name() == *name))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use vibeterm_core::{Key, KeyEvent, Modifiers};
+
+    use super::{Action, Keys};
+
+    #[test]
+    fn every_action_has_a_name_and_a_chord_of_its_own() {
+        let names: BTreeSet<&str> = Action::ALL.iter().map(|action| action.name()).collect();
+        let keys = Keys::default();
+        let mut chords = BTreeSet::new();
+
+        assert_eq!(names.len(), Action::ALL.len());
+
+        for action in Action::ALL {
+            assert_eq!(
+                keys.of(*action).len(),
+                action.unless_said().len(),
+                "{action:?}"
+            );
+
+            for chord in keys.of(*action) {
+                assert!(chords.insert(chord), "{chord} is struck for two actions");
+            }
+        }
+    }
+
+    #[test]
+    fn a_chord_said_for_one_action_is_taken_from_the_other_and_none_unbinds() {
+        let keys: Keys =
+            toml::from_str("open-tab = \"ctrl+shift+c\"\npaste = []\nsearch = [\"f3\", \"f4\"]\n")
+                .unwrap();
+        let struck = KeyEvent::pressed(Key::Letter('c'), Modifiers::CONTROL | Modifiers::SHIFT);
+
+        assert_eq!(keys.struck_by(&struck), Some(Action::OpenTab));
+        assert!(keys.of(Action::Copy).is_empty());
+        assert!(keys.of(Action::Paste).is_empty());
+        assert_eq!(keys.of(Action::Search).len(), 2);
+    }
+}

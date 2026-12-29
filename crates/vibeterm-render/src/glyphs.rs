@@ -1,0 +1,224 @@
+use std::{collections::HashMap, sync::Arc};
+
+use vibeterm_font::{Fonts, Glyph, Ink, Manner, Metrics, Set, Typeface, Typesetter};
+use vibeterm_ui::Icon;
+use vibeterm_vk::{Painter, Sheet};
+
+use crate::{
+    atlas::{Atlas, Slot},
+    icons,
+};
+
+const ASCII: usize = 128;
+const MANNERS: usize = 4;
+const NOT_A_LETTER: &str = "\u{fffd}";
+
+type Kept = Option<Slot>;
+
+pub struct Glyphs {
+    fonts: Arc<Fonts>,
+    typesetter: Typesetter,
+    ascii: Vec<Option<Kept>>,
+    letters: HashMap<(char, Manner, Room), Kept>,
+    clusters: HashMap<(Box<str>, Manner, Room), Kept>,
+    icons: HashMap<(Icon, u32), Kept>,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub enum Room {
+    OneCell,
+    OneCellAndABlankOne,
+    TwoCells,
+}
+
+impl Room {
+    pub fn of(cells: usize) -> Self {
+        if cells > 1 {
+            Self::TwoCells
+        } else {
+            Self::OneCell
+        }
+    }
+
+    fn cells(self) -> u32 {
+        if self == Self::TwoCells { 2 } else { 1 }
+    }
+}
+
+pub struct Setting<'a> {
+    pub atlas: &'a mut Atlas,
+    pub painter: &'a mut Painter,
+}
+
+impl Glyphs {
+    pub fn new(fonts: Arc<Fonts>, typeface: Typeface, pixels: f32) -> Self {
+        Self {
+            fonts,
+            typesetter: Typesetter::new(typeface, pixels),
+            ascii: vec![None; ASCII * MANNERS],
+            letters: HashMap::new(),
+            clusters: HashMap::new(),
+            icons: HashMap::new(),
+        }
+    }
+
+    pub fn metrics(&self) -> Metrics {
+        self.typesetter.metrics()
+    }
+
+    pub fn forget_page(&mut self, sheet: Sheet, page: u32) {
+        let is_there =
+            |kept: &Kept| kept.is_some_and(|slot| slot.sheet == sheet && slot.page == page);
+
+        for kept in &mut self.ascii {
+            if kept.as_ref().is_some_and(is_there) {
+                *kept = None;
+            }
+        }
+
+        self.letters.retain(|_, kept| !is_there(kept));
+        self.clusters.retain(|_, kept| !is_there(kept));
+        self.icons.retain(|_, kept| !is_there(kept));
+    }
+
+    pub fn letter(
+        &mut self,
+        letter: char,
+        manner: Manner,
+        room: Room,
+        with: &mut Setting<'_>,
+    ) -> Kept {
+        let place = letter
+            .is_ascii()
+            .then_some(manner as usize * ASCII + letter as usize);
+        let kept = match place {
+            Some(place) => self.ascii[place],
+            None => self.letters.get(&(letter, manner, room)).copied(),
+        };
+
+        if let Some(kept) = kept {
+            return touched(kept, with);
+        }
+
+        let set = self.set(letter.encode_utf8(&mut [0; 4]), manner, room, with);
+
+        match place {
+            Some(place) => self.ascii[place] = Some(set),
+
+            None => {
+                self.letters.insert((letter, manner, room), set);
+            }
+        }
+
+        set
+    }
+
+    pub fn cluster(
+        &mut self,
+        letter: char,
+        joined: &str,
+        manner: Manner,
+        room: Room,
+        with: &mut Setting<'_>,
+    ) -> Kept {
+        if joined.is_empty() {
+            return self.letter(letter, manner, room, with);
+        }
+
+        let key = (format!("{letter}{joined}").into_boxed_str(), manner, room);
+
+        if let Some(kept) = self.clusters.get(&key) {
+            return touched(*kept, with);
+        }
+
+        let set = self.set(&key.0, manner, room, with);
+
+        self.clusters.insert(key, set);
+        set
+    }
+
+    pub fn icon(&mut self, icon: Icon, side: u32, with: &mut Setting<'_>) -> Kept {
+        if let Some(kept) = self.icons.get(&(icon, side)) {
+            return touched(*kept, with);
+        }
+
+        let pixels = icons::drawn(icon, side);
+        let slot = with
+            .atlas
+            .placed(Sheet::Coverage, (side, side), &pixels, with.painter);
+
+        self.icons.insert((icon, side), slot);
+        slot
+    }
+
+    fn set(&mut self, cluster: &str, manner: Manner, room: Room, with: &mut Setting<'_>) -> Kept {
+        let set = match self.typesetter.set(cluster, manner, room.cells()) {
+            Set::NotInTheFont => self.set_elsewhere(cluster, manner, room),
+            set => set,
+        };
+
+        let Set::Glyph(glyph) = set else {
+            return None;
+        };
+
+        placed(&glyph, with)
+    }
+
+    fn set_elsewhere(&mut self, cluster: &str, manner: Manner, room: Room) -> Set {
+        let mut set_by_another = |cluster: &str| {
+            let face = self
+                .fonts
+                .covering(cluster, manner, room == Room::TwoCells)?;
+            let symbol =
+                symbol_in(cluster).filter(|_| room != Room::TwoCells && !face.is_coloured());
+
+            Some(match symbol {
+                Some(symbol) => {
+                    self.typesetter
+                        .set_a_symbol(&face, symbol, room == Room::OneCellAndABlankOne)
+                }
+                None => self.typesetter.set_in(&face, cluster, room.cells()),
+            })
+        };
+
+        set_by_another(cluster)
+            .or_else(|| set_by_another(NOT_A_LETTER))
+            .unwrap_or(Set::Blank)
+    }
+}
+
+fn symbol_in(cluster: &str) -> Option<char> {
+    const AS_TEXT: char = '\u{fe0e}';
+
+    let mut letters = cluster.chars().filter(|letter| *letter != AS_TEXT);
+    let first = letters.next()?;
+
+    (letters.next().is_none() && !first.is_alphanumeric()).then_some(first)
+}
+
+fn placed(glyph: &Glyph, with: &mut Setting<'_>) -> Kept {
+    let sheet = match glyph.ink {
+        Ink::Coverage => Sheet::Coverage,
+        Ink::Colour => Sheet::Coloured,
+    };
+    let slot = with.atlas.placed(
+        sheet,
+        (glyph.width, glyph.height),
+        &glyph.pixels,
+        with.painter,
+    )?;
+
+    Some(Slot {
+        left: glyph.left,
+        top: glyph.top,
+        ..slot
+    })
+}
+
+fn touched(kept: Kept, with: &mut Setting<'_>) -> Kept {
+    if let Some(slot) = &kept {
+        with.atlas.touch(slot);
+    }
+
+    kept
+}

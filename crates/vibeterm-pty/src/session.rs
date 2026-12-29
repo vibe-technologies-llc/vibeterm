@@ -1,19 +1,28 @@
 use std::{
     env,
     ffi::OsString,
+    fs, io,
     io::{Read, Write},
-    path::PathBuf,
+    os::fd::{AsFd, OwnedFd},
+    path::{Path, PathBuf},
     process::Child,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
+use parking_lot::Mutex;
 use pty_process::{
     Size,
     blocking::{Command, Pty},
 };
-use rustix::io::Errno;
+use rustix::{
+    event::{EventfdFlags, PollFd, PollFlags, eventfd, poll},
+    io::{Errno, ioctl_fionbio},
+    process::{Pid, PidfdFlags, Signal, kill_process_group, pidfd_open},
+    termios::tcgetpgrp,
+};
 use vibeterm_core::{CellSize, GridSize};
 
-use crate::{Error, Result};
+use crate::{Error, Result, signals};
 
 const SHELL_VARIABLE: &str = "SHELL";
 const SHELL_UNLESS_SAID: &str = "/bin/sh";
@@ -32,10 +41,16 @@ pub struct Program {
 
 impl Program {
     pub fn shell_of_this_person() -> Self {
-        Self {
-            path: env::var_os(SHELL_VARIABLE)
+        Self::shell(
+            env::var_os(SHELL_VARIABLE)
                 .filter(|shell| !shell.is_empty())
                 .map_or_else(|| PathBuf::from(SHELL_UNLESS_SAID), PathBuf::from),
+        )
+    }
+
+    pub fn shell(path: PathBuf) -> Self {
+        Self {
+            path,
             args: Vec::new(),
         }
     }
@@ -43,27 +58,61 @@ impl Program {
 
 pub struct Session {
     pty: Pty,
-    pub child: Child,
+    leader: Pid,
+    child: Mutex<Child>,
+    exited: OwnedFd,
+    woken: OwnedFd,
+    unwritten: Mutex<Vec<u8>>,
+    is_hung_up: AtomicBool,
 }
 
 impl Session {
-    pub fn start(program: &Program, grid: GridSize, cell: CellSize) -> Result<Self> {
+    pub fn start(
+        program: &Program,
+        folder: Option<&Path>,
+        grid: GridSize,
+        cell: CellSize,
+    ) -> Result<Self> {
         let (pty, terminal) =
             pty_process::blocking::open().map_err(|source| Error::Open { source })?;
 
         pty.resize(told(grid, cell))
             .map_err(|source| Error::Resize { source })?;
 
-        let child = Command::new(&program.path)
+        let mut command = Command::new(&program.path)
             .args(&program.args)
             .envs(SPOKEN)
-            .spawn(terminal)
-            .map_err(|source| Error::Start {
-                program: program.path.clone(),
-                source,
-            })?;
+            .env_remove("XDG_ACTIVATION_TOKEN")
+            .env_remove("DESKTOP_STARTUP_ID");
 
-        Ok(Self { pty, child })
+        if let Some(folder) = folder.filter(|folder| folder.is_dir()) {
+            command = command.current_dir(folder);
+        }
+
+        signals::give_none_ignored();
+
+        let child = command.spawn(terminal).map_err(|source| Error::Start {
+            program: program.path.clone(),
+            source,
+        })?;
+
+        let leader = Pid::from_child(&child);
+        let watch_error = |error: Errno| Error::Watch {
+            source: error.into(),
+        };
+
+        ioctl_fionbio(&pty, true).map_err(watch_error)?;
+
+        Ok(Self {
+            pty,
+            leader,
+            child: Mutex::new(child),
+            exited: pidfd_open(leader, PidfdFlags::empty()).map_err(watch_error)?,
+            woken: eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)
+                .map_err(watch_error)?,
+            unwritten: Mutex::new(Vec::new()),
+            is_hung_up: AtomicBool::new(false),
+        })
     }
 
     pub fn resize(&self, grid: GridSize, cell: CellSize) -> Result<()> {
@@ -73,21 +122,159 @@ impl Session {
     }
 
     pub fn read(&self, into: &mut [u8]) -> Result<usize> {
-        match (&self.pty).read(into) {
-            Err(source) if is_the_end(&source) => Ok(0),
-            read => read.map_err(|source| Error::Read { source }),
+        loop {
+            match (&self.pty).read(into) {
+                Ok(length) => return Ok(length),
+                Err(error) if is_the_end(&error) => return Ok(0),
+                Err(error) if is_not_yet(&error) => {}
+                Err(source) => return Err(Error::Read { source }),
+            }
+
+            if self.is_hung_up.load(Ordering::Acquire) {
+                return Ok(0);
+            }
+
+            if !self.wait_for_more()? {
+                return match (&self.pty).read(into) {
+                    Ok(length) => Ok(length),
+                    Err(_) => Ok(0),
+                };
+            }
         }
     }
 
+    fn wait_for_more(&self) -> Result<bool> {
+        let has_unwritten = !self.unwritten.lock().is_empty();
+        let wanted = if has_unwritten {
+            PollFlags::IN | PollFlags::OUT
+        } else {
+            PollFlags::IN
+        };
+        let mut watched = [
+            PollFd::new(&self.pty, wanted),
+            PollFd::new(&self.woken, PollFlags::IN),
+            PollFd::new(&self.exited, PollFlags::IN),
+        ];
+
+        match poll(&mut watched, None) {
+            Ok(_) | Err(Errno::INTR) => {}
+
+            Err(error) => {
+                return Err(Error::Read {
+                    source: error.into(),
+                });
+            }
+        }
+
+        let [pty, woken, exited] = watched.map(|watched| watched.revents());
+
+        if !woken.is_empty() {
+            let _ = rustix::io::read(&self.woken, &mut [0_u8; 8]);
+        }
+
+        if pty.contains(PollFlags::OUT) {
+            self.write_what_is_left()?;
+        }
+
+        Ok(exited.is_empty() || pty.contains(PollFlags::IN))
+    }
+
     pub fn write(&self, bytes: &[u8]) -> Result<()> {
-        (&self.pty)
-            .write_all(bytes)
-            .map_err(|source| Error::Write { source })
+        let mut unwritten = self.unwritten.lock();
+
+        unwritten.extend_from_slice(bytes);
+        self.write_from(&mut unwritten)?;
+
+        if !unwritten.is_empty() {
+            self.wake();
+        }
+
+        Ok(())
+    }
+
+    fn write_what_is_left(&self) -> Result<()> {
+        self.write_from(&mut self.unwritten.lock())
+    }
+
+    fn write_from(&self, unwritten: &mut Vec<u8>) -> Result<()> {
+        let mut written = 0;
+
+        let result = loop {
+            if written == unwritten.len() {
+                break Ok(());
+            }
+
+            match (&self.pty).write(&unwritten[written..]) {
+                Ok(length) => written += length,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) if is_not_yet(&error) => break Ok(()),
+
+                Err(source) => {
+                    written = unwritten.len();
+                    break Err(Error::Write { source });
+                }
+            }
+        };
+
+        unwritten.drain(..written);
+        result
+    }
+
+    pub fn running(&self) -> Option<String> {
+        let foreground = tcgetpgrp(self.pty.as_fd()).ok()?;
+
+        if foreground == self.leader {
+            return None;
+        }
+
+        let name = fs::read_to_string(process_file(foreground, "comm")).ok()?;
+
+        Some(name.trim().to_owned())
+    }
+
+    pub fn folder(&self) -> Option<PathBuf> {
+        let foreground = tcgetpgrp(self.pty.as_fd()).unwrap_or(self.leader);
+
+        [foreground, self.leader]
+            .into_iter()
+            .find_map(|process| fs::read_link(process_file(process, "cwd")).ok())
+            .filter(|folder| folder.is_dir())
+    }
+
+    pub fn hang_up(&self) {
+        self.is_hung_up.store(true, Ordering::Release);
+
+        let foreground = tcgetpgrp(self.pty.as_fd()).ok();
+
+        for group in [Some(self.leader), foreground].into_iter().flatten() {
+            let _ = kill_process_group(group, Signal::HUP);
+        }
+
+        self.wake();
+    }
+
+    pub fn bury(&self) {
+        let _ = self.child.lock().wait();
+    }
+
+    fn wake(&self) {
+        let _ = rustix::io::write(&self.woken, &1_u64.to_ne_bytes());
     }
 }
 
-fn is_the_end(error: &std::io::Error) -> bool {
+fn process_file(process: Pid, file: &str) -> PathBuf {
+    PathBuf::from(format!("/proc/{}/{file}", process.as_raw_nonzero()))
+}
+
+fn is_the_end(error: &io::Error) -> bool {
     error.raw_os_error() == Some(Errno::IO.raw_os_error())
+}
+
+fn is_not_yet(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+    )
 }
 
 fn told(grid: GridSize, cell: CellSize) -> Size {
@@ -104,7 +291,12 @@ fn told(grid: GridSize, cell: CellSize) -> Size {
 
 #[cfg(test)]
 mod tests {
-    use std::{num::NonZeroU32, path::PathBuf};
+    use std::{
+        num::NonZeroU32,
+        path::PathBuf,
+        thread,
+        time::{Duration, Instant},
+    };
 
     use vibeterm_core::{CellSize, GridSize};
 
@@ -122,7 +314,7 @@ mod tests {
             args: vec!["-c".into(), script.into()],
         };
 
-        Session::start(&program, GridSize::CLASSIC, CELL).unwrap()
+        Session::start(&program, None, GridSize::CLASSIC, CELL).unwrap()
     }
 
     fn all_it_wrote(session: &Session) -> String {
@@ -171,8 +363,64 @@ mod tests {
         };
 
         assert!(matches!(
-            Session::start(&nowhere, GridSize::CLASSIC, CELL).map(|_| ()),
+            Session::start(&nowhere, None, GridSize::CLASSIC, CELL).map(|_| ()),
             Err(Error::Start { program, .. }) if program == nowhere.path
         ));
+    }
+
+    #[test]
+    fn more_than_a_program_reads_is_kept_and_holds_no_one() {
+        let session = started("stty raw -echo; echo ready; sleep 0.3; head -c 300000 | wc -c");
+        let mut greeting = [0; 6];
+        let mut read = 0;
+
+        while read < greeting.len() {
+            read += session.read(&mut greeting[read..]).unwrap();
+        }
+
+        let begun = Instant::now();
+
+        session.write(&[b'x'; 300_000]).unwrap();
+
+        assert!(begun.elapsed() < Duration::from_millis(200));
+        assert_eq!(all_it_wrote(&session).trim(), "300000");
+    }
+
+    #[test]
+    fn a_session_ends_with_its_shell_though_something_else_holds_the_terminal() {
+        let session = started("sleep 30 & echo gone");
+        let begun = Instant::now();
+
+        assert_eq!(all_it_wrote(&session), "gone\r\n");
+        assert!(begun.elapsed() < Duration::from_secs(10));
+
+        session.hang_up();
+        session.bury();
+    }
+
+    #[test]
+    fn a_child_is_interrupted_though_vibeterm_was_started_deaf_to_it() {
+        let session = started("trap 'echo heard; exit' INT; kill -INT $$; echo deaf");
+
+        assert_eq!(all_it_wrote(&session), "heard\r\n");
+    }
+
+    #[test]
+    fn what_runs_in_front_is_named_and_a_hang_up_ends_it() {
+        let session = started("set -m; cd /tmp; echo ready; sleep 30");
+        let mut greeting = [0; 7];
+
+        while session.running().as_deref() != Some("sleep") {
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        assert_eq!(session.folder(), Some(PathBuf::from("/tmp")));
+
+        session.hang_up();
+        session.read(&mut greeting).unwrap();
+
+        while session.read(&mut greeting).unwrap() > 0 {}
+
+        session.bury();
     }
 }

@@ -16,6 +16,7 @@ A dropped key is a defect in vibeterm, and so is a late frame. A change is held 
 - [`rust-formatter`](https://github.com/vibe-technologies-llc/rust-formatter),
   [`cargo-nextest`](https://nexte.st) and `cargo-audit`
 - libwayland with its headers, and `pkg-config`
+- `slangc`, on the path or named by `SLANGC`
 
 ## Writing the change
 

@@ -8,9 +8,12 @@ license.workspace = true
 doctest = false
 
 [dependencies]
+parking_lot.workspace = true
 pty-process.workspace = true
 rustix.workspace = true
+signal-hook.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 vibeterm-core.workspace = true
 
 [lints]

@@ -3,14 +3,25 @@ name = "vibeterm-render"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+autotests = false
 
 [lib]
 doctest = false
 
+[[test]]
+name = "suite"
+path = "tests/suite.rs"
+
 [dependencies]
+thiserror.workspace = true
 vibeterm-core.workspace = true
-vibeterm-theme.workspace = true
+vibeterm-font.workspace = true
+vibeterm-ui.workspace = true
+vibeterm-vk.workspace = true
 vibeterm-vt.workspace = true
+
+[dev-dependencies]
+vibeterm-theme.workspace = true
 
 [lints]
 workspace = true

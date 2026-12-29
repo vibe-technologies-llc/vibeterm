@@ -1,10 +1,33 @@
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct TabId(u64);
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Working {
+    #[default]
+    Not,
+    Somewhat(u8),
+    Going,
+    Failed,
+    Paused(u8),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tab {
     pub id: TabId,
     pub title: String,
+    pub is_marked: bool,
+    pub working: Working,
+}
+
+impl Tab {
+    fn new(id: TabId, title: String) -> Self {
+        Self {
+            id,
+            title,
+            is_marked: false,
+            working: Working::Not,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,10 +47,7 @@ pub struct Tabs {
 impl Tabs {
     pub fn with_one(title: String) -> Self {
         Self {
-            open: vec![Tab {
-                id: TabId(0),
-                title,
-            }],
+            open: vec![Tab::new(TabId(0), title)],
             focused: 0,
             next: 1,
         }
@@ -46,26 +66,51 @@ impl Tabs {
 
         self.next += 1;
         self.focused += 1;
-        self.open.insert(self.focused, Tab { id, title });
+        self.open.insert(self.focused, Tab::new(id, title));
 
         id
     }
 
+    pub fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
+        self.open.iter_mut().find(|tab| tab.id == id)
+    }
+
     pub fn focus(&mut self, id: TabId) -> bool {
-        let Some(place) = self.place_of(id) else {
+        self.place_of(id).is_some_and(|place| self.focus_at(place))
+    }
+
+    pub fn focus_at(&mut self, place: usize) -> bool {
+        let Some(tab) = self.open.get_mut(place) else {
             return false;
         };
 
+        tab.is_marked = false;
         self.focused = place;
         true
     }
 
     pub fn focus_the_next(&mut self) {
-        self.focused = (self.focused + 1) % self.open.len();
+        self.focus_at((self.focused + 1) % self.open.len());
     }
 
     pub fn focus_the_previous(&mut self) {
-        self.focused = (self.focused + self.open.len() - 1) % self.open.len();
+        self.focus_at((self.focused + self.open.len() - 1) % self.open.len());
+    }
+
+    pub fn move_to(&mut self, id: TabId, place: usize) {
+        let Some(from) = self.place_of(id) else {
+            return;
+        };
+
+        let focused = self.focused().id;
+        let tab = self.open.remove(from);
+
+        self.open.insert(place.min(self.open.len()), tab);
+        self.focused = self.place_of(focused).unwrap_or(0);
+    }
+
+    pub fn focused_place(&self) -> usize {
+        self.focused
     }
 
     pub fn close(&mut self, id: TabId) -> Closed {
@@ -86,7 +131,7 @@ impl Tabs {
         Closed::OneOfSeveral
     }
 
-    fn place_of(&self, id: TabId) -> Option<usize> {
+    pub fn place_of(&self, id: TabId) -> Option<usize> {
         self.open.iter().position(|tab| tab.id == id)
     }
 }
@@ -155,5 +200,34 @@ mod tests {
         assert_eq!(tabs.focused().id, first);
         assert_eq!(tabs.close(third), Closed::NotOpen);
         assert_eq!(tabs.close(first), Closed::TheLast);
+    }
+
+    #[test]
+    fn a_tab_moved_keeps_the_focus_where_it_was() {
+        let (mut tabs, [first, second, third]) = three();
+        let order = |tabs: &Tabs| tabs.open().iter().map(|tab| tab.id).collect::<Vec<TabId>>();
+
+        assert!(tabs.focus(second));
+
+        tabs.move_to(third, 0);
+
+        assert_eq!(order(&tabs), [third, first, second]);
+        assert_eq!(tabs.focused().id, second);
+
+        tabs.move_to(second, 90);
+        tabs.move_to(second, 1);
+
+        assert_eq!(order(&tabs), [third, second, first]);
+        assert_eq!(tabs.focused().id, second);
+    }
+
+    #[test]
+    fn a_mark_goes_when_its_tab_is_looked_at() {
+        let (mut tabs, [first, ..]) = three();
+
+        tabs.tab_mut(first).unwrap().is_marked = true;
+
+        assert!(tabs.focus(first));
+        assert!(!tabs.focused().is_marked);
     }
 }

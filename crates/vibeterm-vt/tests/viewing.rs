@@ -1,0 +1,171 @@
+use vibeterm_vt::{By, Point, Reason, Scroll, Terminal, View};
+
+use crate::{CELL, fed, feed};
+
+fn seen(terminal: &mut Terminal, view: &mut View) -> Vec<usize> {
+    terminal.look(view, None);
+    view.rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.has_changed)
+        .map(|(place, _)| place)
+        .collect()
+}
+
+fn point(terminal: &Terminal, row: u64, column: u16) -> Point {
+    Point {
+        line: terminal.first_line_seen() + row,
+        column,
+        is_past_the_middle: false,
+    }
+}
+
+fn selected(terminal: &mut Terminal, by: By, from: (u64, u16), to: (u64, u16)) -> String {
+    let start = point(terminal, from.0, from.1);
+    let end = point(terminal, to.0, to.1);
+
+    terminal.select(by, start);
+    terminal.select_to(end);
+    terminal.selected_text().unwrap_or_default()
+}
+
+#[test]
+fn only_the_rows_that_changed_are_looked_at_again() {
+    let mut terminal = fed(8, 4, "one\r\ntwo");
+    let mut view = View::new(terminal.size(), CELL);
+
+    assert_eq!(seen(&mut terminal, &mut view), [0, 1, 2, 3]);
+    assert_eq!(seen(&mut terminal, &mut view), []);
+
+    feed(&mut terminal, "x");
+
+    assert_eq!(seen(&mut terminal, &mut view), [1]);
+    assert_eq!(view.rows[1].row.text_in(0..4), "twox");
+
+    let start = point(&terminal, 0, 0);
+
+    terminal.select(By::Word, start);
+
+    assert_eq!(seen(&mut terminal, &mut view), [0]);
+    assert_eq!(view.rows[0].highlights[0].reason, Reason::Selected);
+
+    terminal.select_nothing();
+
+    assert_eq!(seen(&mut terminal, &mut view), [0]);
+}
+
+#[test]
+fn what_is_read_back_does_not_move_while_more_is_written() {
+    let mut terminal = fed(8, 2, "a\r\nb\r\nc\r\nd");
+
+    terminal.scroll(Scroll::Up(1));
+
+    let before = terminal.text_seen();
+
+    assert_eq!(before, ["b", "c"]);
+
+    feed(&mut terminal, "\r\ne\r\nf\r\ng");
+
+    assert_eq!(terminal.text_seen(), before);
+
+    let mut view = View::new(terminal.size(), CELL);
+
+    terminal.look(&mut view, None);
+
+    assert_eq!(view.rows[0].row.text_in(0..1), "b");
+    assert!(view.cursor.is_none());
+
+    terminal.scroll(Scroll::ToTheBottom);
+
+    assert_eq!(terminal.text_seen(), ["f", "g"]);
+}
+
+#[test]
+fn a_row_changed_and_then_scrolled_away_is_seen_as_it_became() {
+    let mut terminal = fed(8, 2, "a\r\nb\r\nc");
+    let mut view = View::new(terminal.size(), CELL);
+
+    terminal.scroll(Scroll::Up(1));
+    terminal.look(&mut view, None);
+    feed(&mut terminal, "\x1b[1;1HB\x1b[2;1H\r\nd");
+    terminal.look(&mut view, None);
+
+    assert_eq!(view.rows[1].row.text_in(0..1), "B");
+}
+
+#[test]
+fn text_is_selected_by_letter_word_line_and_block() {
+    let mut terminal = fed(10, 4, "cargo run --all\r\nls ~/a-b (x)");
+
+    assert_eq!(terminal.text_seen()[0], "cargo run");
+    assert_eq!(selected(&mut terminal, By::Letter, (0, 1), (0, 4)), "arg");
+    assert_eq!(selected(&mut terminal, By::Letter, (0, 4), (0, 1)), "arg");
+    assert_eq!(
+        selected(&mut terminal, By::Letter, (0, 6), (2, 2)),
+        "run --all\nls"
+    );
+    assert_eq!(selected(&mut terminal, By::Word, (2, 4), (2, 4)), "~/a-b");
+    assert_eq!(selected(&mut terminal, By::Word, (2, 9), (3, 0)), "(x");
+    assert_eq!(
+        selected(&mut terminal, By::Line, (0, 6), (0, 6)),
+        "cargo run --all"
+    );
+    assert_eq!(selected(&mut terminal, By::Block, (0, 1), (1, 3)), "ar\n-a");
+}
+
+#[test]
+fn a_selection_stays_on_its_text_as_the_screen_scrolls() {
+    let mut terminal = fed(8, 2, "one\r\ntwo");
+
+    assert_eq!(selected(&mut terminal, By::Word, (1, 1), (1, 1)), "two");
+
+    feed(&mut terminal, "\r\nthree\r\nfour");
+
+    assert_eq!(terminal.selected_text().as_deref(), Some("two"));
+
+    feed(&mut terminal, "\x1b[3J");
+
+    assert_eq!(terminal.selected_text(), None);
+}
+
+#[test]
+fn a_search_finds_text_over_wrapped_rows_and_goes_to_it() {
+    let mut terminal = fed(6, 3, "xxNeedle\r\n\r\n\r\n\r\nneedle\r\nend");
+
+    assert_eq!(terminal.search("needle"), 2);
+    assert_eq!(terminal.next_match(false), 0);
+    assert_eq!(terminal.text_seen()[0], "xxNeed");
+    assert_eq!(terminal.search("Needle"), 1);
+    assert_eq!(terminal.search("nothing"), 0);
+}
+
+#[test]
+fn an_address_in_the_text_is_a_link_without_what_ends_the_sentence() {
+    let mut terminal = fed(
+        20,
+        3,
+        "(see https://a.org/x_(y)). \x1b]8;;https://b.org\x07here\x1b]8;;\x07",
+    );
+    let top = terminal.first_line_seen();
+    let link = |terminal: &Terminal, row: u64, column| {
+        terminal.link_at(top + row, column).map(|link| link.address)
+    };
+
+    assert_eq!(
+        link(&terminal, 0, 8).as_deref(),
+        Some("https://a.org/x_(y)")
+    );
+    assert_eq!(
+        link(&terminal, 1, 1).as_deref(),
+        Some("https://a.org/x_(y)")
+    );
+    assert_eq!(link(&terminal, 0, 2), None);
+    assert_eq!(link(&terminal, 1, 8).as_deref(), Some("https://b.org"));
+
+    let linked = terminal.link_at(top + 1, 8);
+    let mut view = View::new(terminal.size(), CELL);
+
+    terminal.look(&mut view, linked.as_ref());
+
+    assert_eq!(view.rows[1].highlights[0].columns, 7..11);
+}

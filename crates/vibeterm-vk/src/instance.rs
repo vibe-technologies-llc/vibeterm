@@ -1,6 +1,10 @@
-use std::ffi::CStr;
+use std::{
+    ffi::{CStr, c_char, c_void},
+    sync::Arc,
+};
 
-use ash::{Entry, vk};
+use ash::{Entry, ext, khr, vk};
+use parking_lot::Mutex;
 
 use crate::{
     error::{Error, Op, Result},
@@ -8,6 +12,7 @@ use crate::{
 };
 
 const NAME: &CStr = c"vibeterm";
+const VALIDATION: &CStr = c"VK_LAYER_KHRONOS_validation";
 const BEFORE_VERSIONS_COULD_BE_ASKED: u32 = vk::API_VERSION_1_0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,13 +25,23 @@ pub enum Kind {
 }
 
 impl Kind {
-    const fn of(kind: vk::PhysicalDeviceType) -> Self {
+    pub(crate) const fn of(kind: vk::PhysicalDeviceType) -> Self {
         match kind {
             vk::PhysicalDeviceType::DISCRETE_GPU => Self::Discrete,
             vk::PhysicalDeviceType::INTEGRATED_GPU => Self::Integrated,
             vk::PhysicalDeviceType::VIRTUAL_GPU => Self::Virtual,
             vk::PhysicalDeviceType::CPU => Self::Software,
             _ => Self::Other,
+        }
+    }
+
+    const fn woken_last(self) -> u8 {
+        match self {
+            Self::Integrated => 0,
+            Self::Virtual => 1,
+            Self::Other => 2,
+            Self::Discrete => 3,
+            Self::Software => 4,
         }
     }
 }
@@ -44,18 +59,39 @@ impl Adapter {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wanted {
+    pub named: Option<String>,
+    pub compositors: Option<u64>,
+}
+
+struct Checking {
+    messenger: vk::DebugUtilsMessengerEXT,
+    calls: ext::debug_utils::Instance,
+    complaints: Box<Mutex<Vec<String>>>,
+}
+
 pub struct Instance {
-    raw: ash::Instance,
-    _loader: Entry,
+    pub(crate) raw: ash::Instance,
+    checking: Option<Checking>,
+    pub(crate) loader: Entry,
 }
 
 impl Instance {
     pub fn open() -> Result<Self> {
+        Self::opened(false)
+    }
+
+    pub fn open_checked() -> Result<Self> {
+        Self::opened(true)
+    }
+
+    fn opened(is_checked: bool) -> Result<Self> {
         let loader = unsafe { Entry::load() }.map_err(|source| Error::LoaderMissing {
             source: Box::new(source),
         })?;
         let offered = unsafe { loader.try_enumerate_instance_version() }
-            .map_err(failed(Op::AskingTheLoaderItsVersion))?
+            .map_err(Op::AskingTheLoaderItsVersion.failed())?
             .unwrap_or(BEFORE_VERSIONS_COULD_BE_ASKED);
         let found = Version::unpacked(offered);
 
@@ -66,51 +102,196 @@ impl Instance {
             });
         }
 
+        let has_extension = |layer: Option<&CStr>, wanted: &CStr| {
+            unsafe { loader.enumerate_instance_extension_properties(layer) }
+                .unwrap_or_default()
+                .iter()
+                .any(|offered| offered.extension_name_as_c_str() == Ok(wanted))
+        };
+        let has_validation = is_checked
+            && unsafe { loader.enumerate_instance_layer_properties() }
+                .unwrap_or_default()
+                .iter()
+                .any(|layer| layer.layer_name_as_c_str() == Ok(VALIDATION));
+
+        let mut extensions: Vec<*const c_char> = [khr::surface::NAME, khr::wayland_surface::NAME]
+            .into_iter()
+            .filter(|name| has_extension(None, name))
+            .map(CStr::as_ptr)
+            .collect();
+        let mut layers = Vec::new();
+
+        if has_validation {
+            layers.push(VALIDATION.as_ptr());
+            extensions.push(ext::debug_utils::NAME.as_ptr());
+        }
+
         let application = vk::ApplicationInfo::default()
             .application_name(NAME)
             .engine_name(NAME)
             .api_version(BASELINE.packed());
-        let asked = vk::InstanceCreateInfo::default().application_info(&application);
+        let asked = vk::InstanceCreateInfo::default()
+            .application_info(&application)
+            .enabled_extension_names(&extensions)
+            .enabled_layer_names(&layers);
         let raw = unsafe { loader.create_instance(&asked, None) }
-            .map_err(failed(Op::CreatingTheInstance))?;
+            .map_err(Op::CreatingTheInstance.failed())?;
 
-        Ok(Self {
+        let mut instance = Self {
             raw,
-            _loader: loader,
-        })
+            checking: None,
+            loader,
+        };
+
+        if has_validation {
+            instance.listen()?;
+        }
+
+        Ok(instance)
+    }
+
+    fn listen(&mut self) -> Result<()> {
+        let calls = ext::debug_utils::Instance::new(&self.loader, &self.raw);
+        let complaints = Box::new(Mutex::new(Vec::new()));
+        let asked = vk::DebugUtilsMessengerCreateInfoEXT::default()
+            .message_severity(
+                vk::DebugUtilsMessageSeverityFlagsEXT::ERROR
+                    | vk::DebugUtilsMessageSeverityFlagsEXT::WARNING,
+            )
+            .message_type(vk::DebugUtilsMessageTypeFlagsEXT::VALIDATION)
+            .pfn_user_callback(Some(complained))
+            .user_data((&raw const *complaints).cast_mut().cast());
+        let messenger = unsafe { calls.create_debug_utils_messenger(&asked, None) }
+            .map_err(Op::CreatingTheInstance.failed())?;
+
+        self.checking = Some(Checking {
+            messenger,
+            calls,
+            complaints,
+        });
+        Ok(())
+    }
+
+    pub fn is_checked(&self) -> bool {
+        self.checking.is_some()
+    }
+
+    pub fn complaints(&self) -> Vec<String> {
+        self.checking
+            .as_ref()
+            .map(|checking| checking.complaints.lock().clone())
+            .unwrap_or_default()
     }
 
     pub fn adapters(&self) -> Result<Vec<Adapter>> {
-        let devices =
-            unsafe { self.raw.enumerate_physical_devices() }.map_err(failed(Op::ListingDevices))?;
-
-        Ok(devices
+        Ok(self
+            .devices()?
             .into_iter()
-            .map(|device| {
-                let said = unsafe { self.raw.get_physical_device_properties(device) };
-
-                Adapter {
-                    name: said
-                        .device_name_as_c_str()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned(),
-                    kind: Kind::of(said.device_type),
-                    version: Version::unpacked(said.api_version),
-                }
-            })
+            .map(|device| self.adapter(device))
             .collect())
+    }
+
+    pub(crate) fn devices(&self) -> Result<Vec<vk::PhysicalDevice>> {
+        unsafe { self.raw.enumerate_physical_devices() }.map_err(Op::ListingDevices.failed())
+    }
+
+    pub(crate) fn by_preference(&self, wanted: &Wanted) -> Result<Vec<vk::PhysicalDevice>> {
+        let mut devices: Vec<(vk::PhysicalDevice, Adapter)> = self
+            .devices()?
+            .into_iter()
+            .map(|device| (device, self.adapter(device)))
+            .filter(|(_, adapter)| adapter.can_draw_vibeterm())
+            .collect();
+
+        devices.sort_by_key(|(device, adapter)| {
+            let is_named = wanted
+                .named
+                .as_ref()
+                .is_some_and(|named| adapter.name.to_lowercase().contains(&named.to_lowercase()));
+            let is_the_compositors = wanted
+                .compositors
+                .is_some_and(|node| self.nodes(*device).contains(&Some(node)));
+
+            (!is_named, !is_the_compositors, adapter.kind.woken_last())
+        });
+
+        Ok(devices.into_iter().map(|(device, _)| device).collect())
+    }
+
+    fn adapter(&self, device: vk::PhysicalDevice) -> Adapter {
+        let said = unsafe { self.raw.get_physical_device_properties(device) };
+
+        Adapter {
+            name: said
+                .device_name_as_c_str()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            kind: Kind::of(said.device_type),
+            version: Version::unpacked(said.api_version),
+        }
+    }
+
+    fn nodes(&self, device: vk::PhysicalDevice) -> [Option<u64>; 2] {
+        let says_nodes = unsafe { self.raw.enumerate_device_extension_properties(device) }
+            .unwrap_or_default()
+            .iter()
+            .any(|offered| offered.extension_name_as_c_str() == Ok(ext::physical_device_drm::NAME));
+
+        if !says_nodes {
+            return [None; 2];
+        }
+
+        let mut nodes = vk::PhysicalDeviceDrmPropertiesEXT::default();
+        let mut said = vk::PhysicalDeviceProperties2::default().push_next(&mut nodes);
+
+        unsafe { self.raw.get_physical_device_properties2(device, &mut said) };
+
+        let numbered = |has: vk::Bool32, major: i64, minor: i64| {
+            (has == vk::TRUE).then(|| rustix::fs::makedev(major as u32, minor as u32))
+        };
+
+        [
+            numbered(nodes.has_render, nodes.render_major, nodes.render_minor),
+            numbered(nodes.has_primary, nodes.primary_major, nodes.primary_minor),
+        ]
+    }
+
+    pub(crate) fn shared(self) -> Arc<Self> {
+        Arc::new(self)
     }
 }
 
 impl Drop for Instance {
     fn drop(&mut self) {
+        if let Some(checking) = &self.checking {
+            unsafe {
+                checking
+                    .calls
+                    .destroy_debug_utils_messenger(checking.messenger, None);
+            }
+        }
+
         unsafe { self.raw.destroy_instance(None) };
     }
 }
 
-fn failed(op: Op) -> impl FnOnce(vk::Result) -> Error {
-    move |source| Error::Vulkan { op, source }
+unsafe extern "system" fn complained(
+    _: vk::DebugUtilsMessageSeverityFlagsEXT,
+    _: vk::DebugUtilsMessageTypeFlagsEXT,
+    said: *const vk::DebugUtilsMessengerCallbackDataEXT<'_>,
+    complaints: *mut c_void,
+) -> vk::Bool32 {
+    let message = unsafe { said.as_ref() }.and_then(|said| unsafe { said.message_as_c_str() });
+    let complaints = unsafe { complaints.cast::<Mutex<Vec<String>>>().as_ref() };
+
+    if let (Some(message), Some(complaints)) = (message, complaints) {
+        complaints
+            .lock()
+            .push(message.to_string_lossy().into_owned());
+    }
+
+    vk::FALSE
 }
 
 #[cfg(test)]

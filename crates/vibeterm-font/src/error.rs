@@ -1,13 +1,21 @@
+use std::{io, path::PathBuf};
+
 pub type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("no font of the family `{family}` is installed")]
     FamilyMissing { family: String },
     #[error("no monospace font is installed")]
     NoMonospace,
-    #[error("the font `{family}` could not be read")]
-    Unreadable { family: String },
+    #[error("the font {} could not be read", path.display())]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("{} is not a font", path.display())]
+    NotAFont { path: PathBuf },
 }
 
 #[cfg(test)]

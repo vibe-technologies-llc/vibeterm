@@ -11,41 +11,49 @@ paths:
 
 The first aim of the project. Where another rule disagrees with this one, this one wins.
 
-## Built
-
-`Grid` marks the rows written and `Grid::take_damage` hands them over once.
-
-## Decided
-
 **The budget.** From a key arriving to its bytes written to the pseudo-terminal: the same turn of the
 loop. From a program's answer arriving to the frame showing it being handed to the compositor: before
-the next refresh, where the GPU can. Nothing is measured yet, and no number is claimed until
-something measures it.
+the next refresh.
 
-**Threads.**
+**What was measured** (2026-12-29, `vibeterm latency` in KWin's virtual output at 60 Hz, a Radeon RX
+7600): from a key to its presentation 1.0 ms at least, 8.9 ms in the median and 16.9 ms at most over 200
+keys, so every key made the next refresh. A first frame is drawn some 50 ms after the compositor is
+reached. `cat` of 60 MB of text took 0.45 s.
 
-- *The window thread* reads Wayland, turns keys into bytes and writes them to the pseudo-terminal
-  itself. It never waits for the GPU, a font, a file or a lock held for longer than a copy.
-- *One reader a session* reads the pseudo-terminal in large pieces, parses them and writes the grid
-  under that session's lock, letting go between pieces.
-- *The render thread* takes the lock, copies the damaged rows, lets go, and then builds and presents.
-- *Workers* decode pictures and rasterize glyphs a frame could not wait for.
+## Threads
 
-A flood in one tab may not slow a key in it: the reader yields the lock to whoever waits, so the lock
-is a fair one.
+- *The window thread* (`App`) reads Wayland, turns keys into bytes and writes them to the pseudo-terminal
+  itself. It never waits for the GPU, a font or a slow peer. `Session::write` keeps what the
+  pseudo-terminal does not take yet, and the reader writes it later.
+- *One reader a session* (`Shell`) reads the pseudo-terminal, parses each piece under that session's lock
+  and lets go between pieces with `unlock_fair`, so a flood in one tab may not slow a key in it.
+  A picture is decoded on this thread with the lock let go: `Terminal::read` pauses and hands back a
+  `Job`, and only the program that sent the picture waits for it.
+- *The render thread* (`Artist`) takes the lock, copies the damaged rows into its `View`, lets go, and then
+  builds and presents.
+- What the others tell the window thread is `News`, sent through a `Herald`, which wakes it.
 
-**When a frame is drawn.** Only when something changed: damage, the cursor, a selection, the interface.
-An idle terminal draws nothing and wakes for nothing; a blinking cursor stops blinking after a while
-without a key. Output after a key is drawn at once. A flood is drawn once a refresh. A program between
-the start and the end of a synchronized update (mode 2026) is not drawn until its end, or a short time
-limit, so one that dies midway does not freeze the picture.
+## When a frame is drawn
+
+`Stage` is what is to be seen next, and says when the render thread's turn is.
+
+- **Only when something changed**: damage, the cursor, a selection, the interface. An idle terminal draws
+  nothing and wakes for nothing. A blinking cursor rests, shown, ten seconds after the last key.
+- **Once a refresh** by the compositor's frame callback, which a hidden window never gets.
+- **At once after a key**: `Stage::struck` owes the next change a frame that waits for no callback. So does
+  a change of size.
+- **A synchronized update (mode 2026) is never seen half done.** `Shell::look` waits for its end, at most
+  150 ms from its start. `Terminal::read` pauses at the end of one so that a program sending them back to
+  back cannot keep every frame from being taken.
 
 **How it is presented.** Mailbox where offered, so handing over a frame never blocks and the newest one
-is shown; else FIFO with one frame in flight. One frame is in flight either way. A hidden window is
-drawn for no one: the compositor's frame callback says whether it is seen.
+is shown; else FIFO. One frame is in flight either way.
 
-**Memory.** A frame allocates nothing once warm. Buffers are sized to the grid and kept.
+**Memory.** A frame allocates next to nothing once warm. Buffers are sized to the grid and kept.
 
-**How it is measured.** A bench of the parser over recorded output, in bytes a second. A hidden command
-that types into itself and times the key to the presentation the compositor reports. Both land with the
-code they time, and a change to the path of a key says what it did to them.
+## Measuring
+
+- `vibeterm latency`, a hidden command: a window that types into `cat` and times each key to the
+  presentation the compositor reports. A change to the path of a key says what it did to them.
+- `cargo bench -p vibeterm-vt`: the parser and the screen over a recorded session, source code and
+  coloured text, in bytes a second.

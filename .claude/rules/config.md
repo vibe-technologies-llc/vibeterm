@@ -7,8 +7,6 @@ paths:
 
 # Settings and themes
 
-## Built
-
 - **`$XDG_CONFIG_HOME/vibeterm/config.toml`**, else under `~/.config`; `--config` names another file, and
   the themes stay where they are. A file never written is the defaults.
 - **Every key may be left out.** Keys are kebab-case. A value nothing could use is refused, by a type of
@@ -21,10 +19,14 @@ paths:
   stands in for one shipped. A broken one is passed over with a warning, and the others load.
 - **A theme says six colours and the sixteen named ones.** The 240 above them are xterm's, as programs
   count on. The shipped themes are such files too (`crates/vibeterm-theme/themes`), read by the same code.
-
-## Decided
-
-- **A saved file is taken up at once**, settings and themes alike. A file that does not load leaves what is
-  in effect, and says so in the window.
-- **A key nobody knows is told of**, with the line it is on, and changes nothing.
-- **A light and a dark theme may be named together**, following the desktop.
+- **A saved file is taken up at once**, settings and themes alike (`tell_of_changes`, by inotify, a folder
+  not yet made included). A file that does not load leaves what is in effect, and says so in the window.
+- **A key nobody knows is told of** (`Stranger`), with the line it is on, and changes nothing.
+- **The panel writes one key at a time** (`Change`), keeping the comments, the order and the unknown keys of
+  the file, through a file beside it that takes its place whole. A symbolic link is followed.
+- **A light and a dark theme may be named together** (`Themes`), following the desktop through its settings
+  portal, and programs that asked are told of the change.
+- **A key of an action replaces its chords**, and a chord given to one action is taken from the defaults of
+  the others.
+- **The manual of the settings** is `packaging/vibeterm-config.5`, and a test holds it to name every key and
+  action.

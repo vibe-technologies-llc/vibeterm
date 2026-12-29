@@ -1,0 +1,144 @@
+use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextField {
+    pub text: String,
+    cursor: usize,
+}
+
+impl TextField {
+    pub fn with(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            cursor: text.len(),
+        }
+    }
+
+    pub fn before_the_cursor(&self) -> &str {
+        &self.text[..self.cursor]
+    }
+
+    pub fn insert(&mut self, text: &str) {
+        let shown: String = text.chars().filter(|letter| !letter.is_control()).collect();
+
+        self.text.insert_str(self.cursor, &shown);
+        self.cursor += shown.len();
+    }
+
+    pub fn typed(&mut self, event: &KeyEvent) -> bool {
+        if event.stroke == Stroke::Release {
+            return false;
+        }
+
+        let held = event.modifiers.without_locks();
+        let by_word = held == Modifiers::CONTROL;
+
+        match event.key {
+            Key::Backspace => {
+                let start = self.left_of_the_cursor(by_word);
+
+                self.text.replace_range(start..self.cursor, "");
+                self.cursor = start;
+            }
+
+            Key::Delete => {
+                let end = self.right_of_the_cursor(by_word);
+
+                self.text.replace_range(self.cursor..end, "");
+            }
+
+            Key::Left => self.cursor = self.left_of_the_cursor(by_word),
+            Key::Right => self.cursor = self.right_of_the_cursor(by_word),
+            Key::Home => self.cursor = 0,
+            Key::End => self.cursor = self.text.len(),
+
+            _ if (held & !Modifiers::SHIFT).is_empty() && !event.text.is_empty() => {
+                self.insert(&event.text);
+            }
+
+            _ => return false,
+        }
+
+        true
+    }
+
+    fn left_of_the_cursor(&self, by_word: bool) -> usize {
+        let before = &self.text[..self.cursor];
+
+        if by_word {
+            return before
+                .trim_end()
+                .rfind(char::is_whitespace)
+                .map_or(0, |space| space + 1);
+        }
+
+        before
+            .char_indices()
+            .next_back()
+            .map_or(0, |(place, _)| place)
+    }
+
+    fn right_of_the_cursor(&self, by_word: bool) -> usize {
+        let after = &self.text[self.cursor..];
+
+        if by_word {
+            let word = after.trim_start();
+            let skipped = after.len() - word.len();
+
+            return self.cursor + skipped + word.find(char::is_whitespace).unwrap_or(word.len());
+        }
+
+        after
+            .chars()
+            .next()
+            .map_or(self.cursor, |letter| self.cursor + letter.len_utf8())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vibeterm_core::{Key, KeyEvent, Modifiers};
+
+    use super::TextField;
+
+    fn press(field: &mut TextField, key: Key, held: Modifiers) {
+        assert!(field.typed(&KeyEvent::pressed(key, held)));
+    }
+
+    #[test]
+    fn a_field_is_edited_by_letter_and_by_word() {
+        let mut field = TextField::with("one twö three");
+
+        press(&mut field, Key::Backspace, Modifiers::CONTROL);
+
+        assert_eq!(field.text, "one twö ");
+
+        press(&mut field, Key::Left, Modifiers::NONE);
+        press(&mut field, Key::Backspace, Modifiers::NONE);
+
+        assert_eq!(field.text, "one tw ");
+
+        press(&mut field, Key::Home, Modifiers::NONE);
+        press(&mut field, Key::Right, Modifiers::CONTROL);
+        press(&mut field, Key::Delete, Modifiers::NONE);
+
+        assert_eq!(field.text, "onetw ");
+        assert_eq!(field.before_the_cursor(), "one");
+
+        field.insert("a\nb\x1b");
+
+        assert_eq!(field.text, "oneabtw ");
+    }
+
+    #[test]
+    fn a_key_with_a_modifier_is_left_to_others() {
+        let mut field = TextField::default();
+        let event = KeyEvent {
+            text: "c".to_owned(),
+            ..KeyEvent::pressed(Key::Letter('c'), Modifiers::CONTROL)
+        };
+
+        assert!(!field.typed(&event));
+        assert_eq!(field.text, "");
+    }
+}

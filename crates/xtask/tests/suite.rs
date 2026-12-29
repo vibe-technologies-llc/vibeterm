@@ -1,6 +1,7 @@
 mod comments;
 mod layering;
 mod manifests;
+mod packages;
 mod processor;
 mod rules;
 

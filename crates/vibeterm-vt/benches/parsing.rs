@@ -1,0 +1,71 @@
+use std::{
+    fs,
+    num::NonZeroU32,
+    time::{Duration, Instant},
+};
+
+use vibeterm_core::{CellSize, GridSize};
+use vibeterm_vt::{Colours, CursorShape, Settings, Terminal};
+
+const LENGTH: usize = 16 << 20;
+const PIECE: usize = 1 << 12;
+const LASTS: Duration = Duration::from_secs(2);
+const CELL: CellSize = CellSize {
+    width: NonZeroU32::new(10).unwrap(),
+    height: NonZeroU32::new(20).unwrap(),
+};
+
+fn main() {
+    let recorded = fs::read("tests/recorded/claude-code.bytes").expect("a recorded session");
+    let source = fs::read_to_string("src/terminal/control.rs")
+        .expect("a source file")
+        .replace('\n', "\r\n")
+        .into_bytes();
+    let coloured: Vec<u8> = (0..=255)
+        .flat_map(|index| {
+            format!("\x1b[38;5;{index}mword \x1b[1;4mmore\x1b[0m é漢\r\n").into_bytes()
+        })
+        .collect();
+
+    for (name, sample) in [
+        ("a harness", recorded),
+        ("source code", source),
+        ("colours", coloured),
+    ] {
+        println!("{name}: {:.0} MB a second", speed_over(&sample));
+    }
+}
+
+fn speed_over(sample: &[u8]) -> f64 {
+    let bytes: Vec<u8> = sample.iter().copied().cycle().take(LENGTH).collect();
+    let begun = Instant::now();
+    let mut read = 0;
+
+    while begun.elapsed() < LASTS {
+        let mut terminal = Terminal::new(
+            Settings {
+                size: GridSize::CLASSIC,
+                cell: CELL,
+                scrollback_lines: 10_000,
+                cursor: CursorShape::Block,
+                cursor_blinks: false,
+            },
+            Colours::default(),
+        );
+
+        for piece in bytes.chunks(PIECE) {
+            let mut left = piece;
+
+            while !left.is_empty() {
+                left = &left[terminal.read(left).length..];
+            }
+
+            terminal.take_replies();
+            terminal.take_events();
+        }
+
+        read += bytes.len();
+    }
+
+    read as f64 / begun.elapsed().as_secs_f64() / 1e6
+}

@@ -1,11 +1,39 @@
+use std::io;
+
 pub type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("a picture of {width} by {height} pixels is not between 1 and {most} on each side")]
     SizeOutOfRange { width: u32, height: u32, most: u32 },
     #[error("a picture of {expected} bytes came with {found}")]
     WrongLength { expected: usize, found: usize },
+    #[error("a picture is not written in base64")]
+    NotBase64 {
+        #[source]
+        source: base64::DecodeError,
+    },
+    #[error("a picture does not decompress")]
+    NotCompressed {
+        #[source]
+        source: io::Error,
+    },
+    #[error("a picture takes more than {most} bytes")]
+    TooLarge { most: usize },
+    #[error("a picture is not the PNG it is said to be")]
+    NotPng {
+        #[source]
+        source: Box<png::DecodingError>,
+    },
+    #[error("the file of a picture is not named by a path")]
+    NotAPath,
+    #[error("the file of a picture could not be read")]
+    Unreadable {
+        #[source]
+        source: io::Error,
+    },
+    #[error("the file of a picture is not a regular one")]
+    NotARegularFile,
 }
 
 #[cfg(test)]

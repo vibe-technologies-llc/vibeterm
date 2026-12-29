@@ -1,0 +1,434 @@
+use std::{
+    env,
+    ffi::OsStr,
+    fs::{self, File},
+    io::{Cursor, Read, Seek, SeekFrom},
+    os::unix::ffi::OsStrExt,
+    path::{Path, PathBuf},
+};
+
+use flate2::read::ZlibDecoder;
+use rustix::fs::{Mode, OFlags};
+use vibeterm_core::PixelSize;
+
+use crate::{
+    Error, Picture, Result, base64,
+    kitty::{Command, Format, Medium},
+};
+
+const MOST_BYTES: usize = 400 << 20;
+const SHARED_MEMORY: &str = "/dev/shm";
+const NAMED_FOR_THE_PROTOCOL: &str = "tty-graphics-protocol";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Job {
+    pub command: Command,
+}
+
+#[derive(Debug)]
+pub struct Done {
+    pub command: Command,
+    pub picture: Result<Picture>,
+}
+
+impl Job {
+    pub fn done(self) -> Done {
+        Done {
+            picture: decoded(&self.command),
+            command: Command {
+                payload: Vec::new(),
+                ..self.command
+            },
+        }
+    }
+}
+
+fn decoded(command: &Command) -> Result<Picture> {
+    let sent = base64::decoded(&command.payload)?;
+
+    let bytes = match command.medium {
+        Medium::Direct => sent,
+        Medium::File => read_from(&path_of(&sent)?, command)?,
+
+        Medium::TemporaryFile => {
+            let path = path_of(&sent)?;
+            let read = read_from(&path, command);
+
+            if may_be_deleted(&path) {
+                let _ = fs::remove_file(&path);
+            }
+
+            read?
+        }
+
+        Medium::SharedMemory => {
+            let path = shared_memory(&sent)?;
+            let read = read_from(&path, command);
+            let _ = fs::remove_file(&path);
+
+            read?
+        }
+    };
+
+    let bytes = if command.is_compressed {
+        read_at_most(ZlibDecoder::new(bytes.as_slice()), |source| {
+            Error::NotCompressed { source }
+        })?
+    } else {
+        bytes
+    };
+
+    let size = PixelSize {
+        width: command.width,
+        height: command.height,
+    };
+
+    match command.format {
+        Format::Png => png(&bytes),
+        Format::Rgb => Picture::from_rgb(size, whole_picture(&bytes, size, 3)),
+        Format::Rgba => Picture::from_rgba(size, whole_picture(&bytes, size, 4).to_vec()),
+    }
+}
+
+fn whole_picture(bytes: &[u8], size: PixelSize, bytes_a_pixel: usize) -> &[u8] {
+    let expected = (size.width as usize)
+        .saturating_mul(size.height as usize)
+        .saturating_mul(bytes_a_pixel);
+
+    bytes.get(..expected).unwrap_or(bytes)
+}
+
+fn png(bytes: &[u8]) -> Result<Picture> {
+    let not_png = |source| Error::NotPng {
+        source: Box::new(source),
+    };
+
+    let limits = png::Limits { bytes: MOST_BYTES };
+    let mut decoder = png::Decoder::new_with_limits(Cursor::new(bytes), limits);
+
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+
+    let mut reader = decoder.read_info().map_err(not_png)?;
+    let size = PixelSize {
+        width: reader.info().width,
+        height: reader.info().height,
+    };
+
+    let length = reader
+        .output_buffer_size()
+        .filter(|length| *length <= MOST_BYTES)
+        .ok_or(Error::TooLarge { most: MOST_BYTES })?;
+    let mut pixels = vec![0; length];
+    let frame = reader.next_frame(&mut pixels).map_err(not_png)?;
+
+    pixels.truncate(frame.buffer_size());
+
+    match frame.color_type {
+        png::ColorType::Rgba => Picture::from_rgba(size, pixels),
+        png::ColorType::Rgb | png::ColorType::Indexed => Picture::from_rgb(size, &pixels),
+
+        png::ColorType::Grayscale => Picture::from_rgba(
+            size,
+            pixels
+                .iter()
+                .flat_map(|grey| [*grey, *grey, *grey, u8::MAX])
+                .collect(),
+        ),
+
+        png::ColorType::GrayscaleAlpha => Picture::from_rgba(
+            size,
+            pixels
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .flat_map(|pixel| [pixel[0], pixel[0], pixel[0], pixel[1]])
+                .collect(),
+        ),
+    }
+}
+
+fn path_of(sent: &[u8]) -> Result<PathBuf> {
+    let path = PathBuf::from(OsStr::from_bytes(sent));
+
+    if sent.contains(&0) || !path.is_absolute() {
+        return Err(Error::NotAPath);
+    }
+
+    Ok(path)
+}
+
+fn shared_memory(sent: &[u8]) -> Result<PathBuf> {
+    let name = sent.strip_prefix(b"/").unwrap_or(sent);
+    let is_a_name = !name.is_empty() && !name.contains(&b'/') && !name.contains(&0);
+
+    if !is_a_name || matches!(name, b"." | b"..") {
+        return Err(Error::NotAPath);
+    }
+
+    Ok(Path::new(SHARED_MEMORY).join(OsStr::from_bytes(name)))
+}
+
+fn may_be_deleted(path: &Path) -> bool {
+    let Ok(real) = path.canonicalize() else {
+        return false;
+    };
+
+    let is_named_for_it = real
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().contains(NAMED_FOR_THE_PROTOCOL));
+
+    is_named_for_it
+        && [
+            PathBuf::from("/tmp"),
+            PathBuf::from(SHARED_MEMORY),
+            env::temp_dir(),
+        ]
+        .iter()
+        .any(|folder| real.starts_with(folder))
+}
+
+fn read_from(path: &Path, command: &Command) -> Result<Vec<u8>> {
+    let unreadable = |source| Error::Unreadable { source };
+
+    let never_waiting = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let opened = rustix::fs::open(path, never_waiting, Mode::empty())
+        .map_err(|error| unreadable(error.into()))?;
+    let mut file = File::from(opened);
+    let said = file.metadata().map_err(unreadable)?;
+
+    if !said.is_file() {
+        return Err(Error::NotARegularFile);
+    }
+
+    if command.start > 0 {
+        file.seek(SeekFrom::Start(u64::from(command.start)))
+            .map_err(unreadable)?;
+    }
+
+    if command.length > 0 {
+        read_at_most(file.take(u64::from(command.length)), unreadable)
+    } else {
+        read_at_most(file, unreadable)
+    }
+}
+
+fn read_at_most(from: impl Read, failed: impl Fn(std::io::Error) -> Error) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+
+    from.take(MOST_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(failed)?;
+
+    if bytes.len() > MOST_BYTES {
+        return Err(Error::TooLarge { most: MOST_BYTES });
+    }
+
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, fs, io::Write, path::PathBuf, process};
+
+    use flate2::{Compression, write::ZlibEncoder};
+    use vibeterm_core::PixelSize;
+
+    use super::Job;
+    use crate::{
+        Error, Picture, Result, base64,
+        kitty::{Command, Format, Medium},
+    };
+
+    const RED_AND_CLEAR: [u8; 8] = [255, 0, 0, 255, 0, 0, 0, 0];
+
+    fn as_png() -> Vec<u8> {
+        let mut written = Vec::new();
+        let mut encoder = png::Encoder::new(&mut written, 2, 1);
+
+        encoder.set_color(png::ColorType::Rgba);
+
+        let mut writer = encoder.write_header().unwrap();
+
+        writer.write_image_data(&RED_AND_CLEAR).unwrap();
+        writer.finish().unwrap();
+        written
+    }
+
+    fn done(command: Command, sent: &[u8]) -> Result<Picture> {
+        Job {
+            command: Command {
+                payload: base64::encoded(sent).into_bytes(),
+                ..command
+            },
+        }
+        .done()
+        .picture
+    }
+
+    fn two_by_one(format: Format) -> Command {
+        Command {
+            format,
+            width: 2,
+            height: 1,
+            ..Command::default()
+        }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        env::temp_dir().join(format!("vibeterm-{}-{name}", process::id()))
+    }
+
+    #[test]
+    fn every_format_becomes_the_same_picture() {
+        let mut compressed = ZlibEncoder::new(Vec::new(), Compression::fast());
+
+        compressed.write_all(&RED_AND_CLEAR).unwrap();
+
+        let squeezed = Command {
+            is_compressed: true,
+            ..two_by_one(Format::Rgba)
+        };
+        let sent = [
+            done(two_by_one(Format::Rgba), &RED_AND_CLEAR),
+            done(two_by_one(Format::Png), &as_png()),
+            done(squeezed, &compressed.finish().unwrap()),
+        ];
+
+        for picture in sent {
+            let picture = picture.unwrap();
+
+            assert_eq!(picture.rgba(), RED_AND_CLEAR);
+            assert_eq!(
+                picture.size(),
+                PixelSize {
+                    width: 2,
+                    height: 1
+                }
+            );
+        }
+
+        assert_eq!(
+            done(two_by_one(Format::Rgb), &[1, 2, 3, 4, 5, 6])
+                .unwrap()
+                .rgba(),
+            [1, 2, 3, 255, 4, 5, 6, 255]
+        );
+    }
+
+    #[test]
+    fn a_temporary_file_is_deleted_only_where_it_is_named_for_it() {
+        let named = scratch("tty-graphics-protocol");
+        let other = scratch("mine");
+        let command = Command {
+            medium: Medium::TemporaryFile,
+            ..two_by_one(Format::Rgba)
+        };
+
+        for path in [&named, &other] {
+            fs::write(path, RED_AND_CLEAR).unwrap();
+
+            let picture = done(command.clone(), path.as_os_str().as_encoded_bytes());
+
+            assert_eq!(picture.unwrap().rgba(), RED_AND_CLEAR);
+        }
+
+        let is_left = other.exists();
+
+        fs::remove_file(&other).unwrap();
+
+        assert!(!named.exists());
+        assert!(is_left);
+    }
+
+    #[test]
+    fn part_of_a_file_may_be_the_picture() {
+        let path = scratch("part");
+        let command = Command {
+            medium: Medium::File,
+            start: 3,
+            length: 8,
+            ..two_by_one(Format::Rgba)
+        };
+
+        fs::write(&path, [&[9, 9, 9], RED_AND_CLEAR.as_slice(), &[9]].concat()).unwrap();
+
+        let picture = done(command, path.as_os_str().as_encoded_bytes());
+
+        fs::remove_file(&path).unwrap();
+
+        assert_eq!(picture.unwrap().rgba(), RED_AND_CLEAR);
+    }
+
+    #[test]
+    fn a_device_a_folder_and_a_relative_path_are_never_read() {
+        let by = |medium, sent: &[u8]| {
+            done(
+                Command {
+                    medium,
+                    ..two_by_one(Format::Rgba)
+                },
+                sent,
+            )
+        };
+
+        assert!(matches!(
+            by(Medium::File, b"/dev/zero"),
+            Err(Error::NotARegularFile)
+        ));
+        assert!(matches!(
+            by(Medium::File, b"/tmp"),
+            Err(Error::NotARegularFile)
+        ));
+        assert!(matches!(
+            by(Medium::File, b"etc/passwd"),
+            Err(Error::NotAPath)
+        ));
+        assert!(matches!(
+            by(Medium::SharedMemory, b"/../../etc/passwd"),
+            Err(Error::NotAPath)
+        ));
+        assert!(matches!(
+            by(Medium::File, b"/nowhere/picture"),
+            Err(Error::Unreadable { .. })
+        ));
+    }
+
+    #[test]
+    fn a_picture_cut_short_is_refused() {
+        assert!(matches!(
+            done(two_by_one(Format::Rgba), &[0; 7]),
+            Err(Error::WrongLength { .. })
+        ));
+        assert!(matches!(
+            done(two_by_one(Format::Png), &as_png()[..40]),
+            Err(Error::NotPng { .. })
+        ));
+        assert!(matches!(
+            done(Command::default(), &[]),
+            Err(Error::SizeOutOfRange { .. })
+        ));
+    }
+
+    #[test]
+    fn no_png_however_broken_does_harm() {
+        let whole = as_png();
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+
+        for _ in 0..3000 {
+            let mut broken = whole.clone();
+
+            for _ in 0..=seed % 4 {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+
+                let place = seed as usize % broken.len();
+
+                broken[place] = (seed >> 32) as u8;
+            }
+
+            broken.truncate(1 + (seed >> 40) as usize % whole.len());
+            let _ = done(two_by_one(Format::Png), &broken);
+        }
+    }
+}

@@ -7,5 +7,14 @@ license.workspace = true
 [lib]
 doctest = false
 
+[dependencies]
+unicode-width.workspace = true
+vibeterm-config.workspace = true
+vibeterm-core.workspace = true
+vibeterm-theme.workspace = true
+
+[dev-dependencies]
+toml.workspace = true
+
 [lints]
 workspace = true

@@ -6,6 +6,9 @@ license.workspace = true
 
 [dependencies]
 clap.workspace = true
+futures-core.workspace = true
+parking_lot.workspace = true
+rustix.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 tracing.workspace = true
@@ -14,9 +17,19 @@ vibeterm-config.workspace = true
 vibeterm-core.workspace = true
 vibeterm-font.workspace = true
 vibeterm-pty.workspace = true
+vibeterm-render.workspace = true
 vibeterm-theme.workspace = true
+vibeterm-ui.workspace = true
 vibeterm-vk.workspace = true
+vibeterm-vt.workspace = true
 vibeterm-wayland.workspace = true
+zbus.workspace = true
+
+[build-dependencies]
+clap.workspace = true
+clap_complete.workspace = true
+clap_mangen.workspace = true
+tracing.workspace = true
 
 [lints]
 workspace = true

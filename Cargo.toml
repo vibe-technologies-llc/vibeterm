@@ -31,39 +31,77 @@ disallowed_types = "deny"
 
 [workspace.dependencies]
 ash = { version = "0.38.0", default-features = false, features = ["loaded", "std"] }
+base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 clap = {
     version = "4.6.10",
     default-features = false,
     features = ["derive", "error-context", "help", "std", "suggestions", "usage"]
 }
-fontdb = { version = "0.24.0", default-features = false, features = ["fontconfig", "fs", "std"] }
+clap_complete = { version = "4.6.12", default-features = false }
+clap_mangen = { version = "0.3.4", default-features = false }
+flate2 = { version = "1.2.0", default-features = false, features = ["rust_backend"] }
+fontconfig-parser = { version = "0.5.9", default-features = false }
+futures-core = { version = "0.3.34", default-features = false, features = ["std"] }
+kbvm = { version = "0.2.0", default-features = false, features = ["compose"] }
+parking_lot = { version = "0.13.0", default-features = false }
+png = { version = "0.18.1", default-features = false }
 pty-process = { version = "0.5.4", default-features = false }
-rustix = { version = "1.1.7", default-features = false, features = ["std"] }
+rustix = {
+    version = "1.1.7",
+    default-features = false,
+    features = [
+        "event",
+        "fs",
+        "pipe",
+        "process",
+        "std",
+        "system",
+        "termios",
+        "time"
+    ]
+}
 serde = { version = "1.0.230", default-features = false, features = ["derive", "std"] }
-swash = { version = "0.2.11", default-features = false, features = ["std"] }
+serde_ignored = { version = "0.1.14", default-features = false }
+signal-hook = { version = "0.4.7", default-features = false }
+swash = { version = "0.2.11", default-features = false, features = ["render", "scale", "std"] }
 thiserror = { version = "2.0.27", default-features = false, features = ["std"] }
 toml = {
     version = "1.2.3",
     default-features = false,
     features = ["display", "parse", "serde", "std"]
 }
+toml_edit = { version = "0.25.22", default-features = false, features = ["display", "parse"] }
 tracing = { version = "0.1.45", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["ansi", "fmt"] }
+unicode-segmentation = { version = "1.14.0", default-features = false }
+unicode-width = { version = "0.2.3", default-features = false }
 vibeterm-config = { version = "0.1.0", path = "crates/vibeterm-config" }
 vibeterm-core = { version = "0.1.0", path = "crates/vibeterm-core" }
 vibeterm-font = { version = "0.1.0", path = "crates/vibeterm-font" }
+vibeterm-image = { version = "0.1.0", path = "crates/vibeterm-image" }
 vibeterm-pty = { version = "0.1.0", path = "crates/vibeterm-pty" }
+vibeterm-render = { version = "0.1.0", path = "crates/vibeterm-render" }
 vibeterm-theme = { version = "0.1.0", path = "crates/vibeterm-theme" }
+vibeterm-ui = { version = "0.1.0", path = "crates/vibeterm-ui" }
 vibeterm-vk = { version = "0.1.0", path = "crates/vibeterm-vk" }
 vibeterm-vt = { version = "0.1.0", path = "crates/vibeterm-vt" }
 vibeterm-wayland = { version = "0.1.0", path = "crates/vibeterm-wayland" }
 wayland-client = { version = "0.31.15", default-features = false, features = ["system"] }
+wayland-protocols = {
+    version = "0.32.13",
+    default-features = false,
+    features = ["client", "staging", "unstable"]
+}
+zbus = { version = "6.10.0", default-features = false, features = ["default-rt"] }
 
 [profile.dev]
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 2
+
+[profile.dev.package.vibeterm-font]
+opt-level = 1
 
 [profile.dev.package.vibeterm-image]
 opt-level = 1

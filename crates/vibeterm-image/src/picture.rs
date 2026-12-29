@@ -36,6 +36,17 @@ impl Picture {
         Ok(Self { size, rgba })
     }
 
+    pub fn from_rgb(size: PixelSize, rgb: &[u8]) -> Result<Self> {
+        let rgba = rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|pixel| [pixel[0], pixel[1], pixel[2], u8::MAX])
+            .collect();
+
+        Self::from_rgba(size, rgba)
+    }
+
     pub fn size(&self) -> PixelSize {
         self.size
     }
@@ -61,13 +72,13 @@ mod tests {
         let picture = of(3, 2, 24).unwrap();
 
         assert_eq!(picture.rgba().len(), 24);
-        assert_eq!(
+        assert!(matches!(
             of(3, 2, 18),
             Err(Error::WrongLength {
                 expected: 24,
                 found: 18
             })
-        );
+        ));
     }
 
     #[test]

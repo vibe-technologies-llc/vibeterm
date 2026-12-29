@@ -20,6 +20,11 @@ pub enum Error {
         #[source]
         source: pty_process::Error,
     },
+    #[error("the program could not be watched")]
+    Watch {
+        #[source]
+        source: io::Error,
+    },
     #[error("could not read what the program wrote")]
     Read {
         #[source]

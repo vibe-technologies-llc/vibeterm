@@ -3,12 +3,25 @@ name = "vibeterm-vt"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+autobenches = false
+autotests = false
 
 [lib]
 doctest = false
 
+[[test]]
+name = "suite"
+path = "tests/suite.rs"
+
+[[bench]]
+name = "parsing"
+harness = false
+
 [dependencies]
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
 vibeterm-core.workspace = true
+vibeterm-image.workspace = true
 
 [lints]
 workspace = true

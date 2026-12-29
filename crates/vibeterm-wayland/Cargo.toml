@@ -8,8 +8,12 @@ license.workspace = true
 doctest = false
 
 [dependencies]
+kbvm.workspace = true
+rustix.workspace = true
 thiserror.workspace = true
+vibeterm-core.workspace = true
 wayland-client.workspace = true
+wayland-protocols.workspace = true
 
 [lints]
 workspace = true

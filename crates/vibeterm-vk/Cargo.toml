@@ -9,6 +9,12 @@ doctest = false
 
 [dependencies]
 ash.workspace = true
+parking_lot.workspace = true
+rustix.workspace = true
+thiserror.workspace = true
+wayland-client.workspace = true
+
+[build-dependencies]
 thiserror.workspace = true
 
 [lints.rust]

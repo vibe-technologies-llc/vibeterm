@@ -30,10 +30,9 @@ what wins when two of these disagree:
 
 Linux and Wayland only. No X11, no server-side decorations, no OpenGL or CPU fallback renderer.
 
-**It is a stub.** The crates, their seams and the checks stand, and `vibeterm doctor` says whether a
-machine can run it; there is no window, no parser and no picture yet. A rules file says under
-*Built* what the code does today and under *Decided* what is settled and not written. When an item
-lands, its lines move from the second to the first in the same commit.
+**It is young and whole**: a window with tabs, a terminal, pictures, notifications, settings and themes. No
+release has been made. A rules file says what the code does; what is settled and not written is under
+*Decided*, and moves up in the commit that lands it.
 
 `docs/ROADMAP.md` is the roadmap, open work only. A finished item is cut, never ticked; what it
 established goes into a rules file, what it left over becomes an item of its own.
@@ -46,7 +45,7 @@ established goes into a rules file, what it left over becomes an item of its own
 vibeterm              bin: the command line, the loop, wiring
   ├── vibeterm-render     what is seen, turned into what the GPU draws
   │     ├── vibeterm-vk       Vulkan behind a safe API; the one crate with `unsafe`
-  │     ├── vibeterm-font     finding fonts, cell metrics, later shaping and rasterizing
+  │     ├── vibeterm-font     finding fonts, cell metrics, shaping and rasterizing
   │     ├── vibeterm-ui       tabs, title bar, settings panel: state and layout, no drawing
   │     └── vibeterm-vt       parser, grid, scrollback, modes, damage
   │           └── vibeterm-image    image protocols and decoding
@@ -54,7 +53,7 @@ vibeterm              bin: the command line, the loop, wiring
   ├── vibeterm-pty        a child on a pseudo-terminal
   ├── vibeterm-config     the settings file and its migrations
   ├── vibeterm-theme      theme files and the shipped themes
-  └── vibeterm-core       colours, sizes, positions
+  └── vibeterm-core       colours, sizes, positions, keys
 xtask                 bin: the checks; reaches no workspace crate
 ```
 
@@ -80,6 +79,11 @@ What the layering protects:
 - `cargo run -- doctor` says what the compositor, the GPU and the fonts offer. An agent's shell does
   not inherit the desktop session: set `WAYLAND_DISPLAY` to the socket in `$XDG_RUNTIME_DIR` first.
 - `cargo run -- themes`, `cargo run -- config`: the themes, and the settings in effect.
+- `cargo run --release -- latency` times keys to their presentation; `cargo bench -p vibeterm-vt` the parser.
+- The build runs `slangc` (Arch's `shader-slang`); `SLANGC` names one that is not on the path.
+- **To try a change, never run it in the person's session**: `kwin_wayland --virtual --socket NAME` hosts one
+  unseen. Give vibeterm an `XDG_CONFIG_HOME` that is absolute, or it writes to the real settings, and a
+  `HOME` and `HISTFILE` of its own, or its shell writes to the real history.
 
 ## Commits
 

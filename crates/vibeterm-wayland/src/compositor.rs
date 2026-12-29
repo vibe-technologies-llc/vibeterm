@@ -38,7 +38,7 @@ const fn welcome(interface: &'static str, gives: &'static str) -> Protocol {
 }
 
 impl Protocol {
-    pub const SPOKEN: [Self; 11] = [
+    pub const SPOKEN: [Self; 12] = [
         required("wl_compositor", "a surface to draw on"),
         required("xdg_wm_base", "a window"),
         required("wl_seat", "keyboard and pointer"),
@@ -52,6 +52,7 @@ impl Protocol {
             "zwp_primary_selection_device_manager_v1",
             "paste by middle click",
         ),
+        welcome("zwp_linux_dmabuf_v1", "which GPU the compositor uses"),
         welcome("xdg_activation_v1", "asking for attention"),
     ];
 }

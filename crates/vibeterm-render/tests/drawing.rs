@@ -1,0 +1,98 @@
+use vibeterm_core::Rgb;
+use vibeterm_ui::{Rect, Shape, Tint};
+use vibeterm_vt::{By, Point};
+
+use crate::Stand;
+
+const RECORDED: &[u8] = include_bytes!("../../vibeterm-vt/tests/recorded/claude-code.bytes");
+const STEP: usize = 700;
+
+#[test]
+fn a_cell_shows_its_background_a_block_its_letter_and_a_cursor_its_own_colour() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+
+    stand.write(
+        "\x1b[48;2;10;200;30m \x1b[0m\x1b[38;2;200;10;30m█\x1b[0m \x1b[7m \x1b[0m".as_bytes(),
+    );
+
+    let pixels = stand.draw(&[]);
+    let colours = stand.terminal.colours().clone();
+
+    assert_eq!(stand.middle_of(&pixels, 0, 0), Rgb::new(10, 200, 30));
+    assert_eq!(stand.middle_of(&pixels, 0, 1), Rgb::new(200, 10, 30));
+    assert_eq!(stand.middle_of(&pixels, 0, 2), colours.background);
+    assert_eq!(stand.middle_of(&pixels, 0, 3), colours.foreground);
+    assert_eq!(stand.middle_of(&pixels, 0, 4), colours.cursor);
+}
+
+#[test]
+fn a_selection_is_seen_and_gone_again() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+    let at = |column| Point {
+        line: 0,
+        column,
+        is_past_the_middle: false,
+    };
+
+    stand.write(b"\r\n");
+    stand.terminal.select(By::Letter, at(2));
+    stand.terminal.select_to(at(5));
+
+    let selected = stand.draw(&[]);
+
+    stand.terminal.select_nothing();
+
+    let cleared = stand.draw(&[]);
+    let background = stand.terminal.colours().background;
+
+    assert_eq!(stand.middle_of(&selected, 0, 3), stand.selection);
+    assert_eq!(stand.middle_of(&selected, 0, 6), background);
+    assert_eq!(stand.middle_of(&cleared, 0, 3), background);
+}
+
+#[test]
+fn a_session_drawn_as_it_changes_looks_as_it_does_drawn_whole() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+
+    for (step, piece) in RECORDED.chunks(STEP).enumerate() {
+        stand.write(piece);
+
+        let as_it_changed = stand.draw(&[]);
+
+        stand.renderer.draw_all_again();
+        stand.view.look_again_at_all();
+
+        assert!(as_it_changed == stand.draw(&[]), "step {step} differs");
+    }
+}
+
+#[test]
+fn a_picture_covers_its_cells_and_the_interface_covers_the_picture() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+    let cover = Shape::Fill {
+        rect: Rect::new(0.0, 0.0, 500.0, stand.cell.height.get() as f32 + 6.0),
+        tint: Tint::solid(Rgb::new(1, 2, 3)),
+        radius: 0.0,
+    };
+
+    stand.write(b"\x1b_Ga=T,f=24,s=1,v=1,c=4,r=3,C=1;/wAA\x1b\\");
+
+    let bare = stand.draw(&[]);
+    let covered = stand.draw(&[cover]);
+
+    assert_eq!(stand.middle_of(&bare, 2, 3), Rgb::new(255, 0, 0));
+    assert_eq!(
+        stand.middle_of(&bare, 3, 3),
+        stand.terminal.colours().background
+    );
+    assert_eq!(stand.middle_of(&covered, 0, 3), Rgb::new(1, 2, 3));
+    assert_eq!(stand.middle_of(&covered, 2, 3), Rgb::new(255, 0, 0));
+}

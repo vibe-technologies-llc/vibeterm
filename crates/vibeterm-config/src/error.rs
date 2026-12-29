@@ -20,12 +20,29 @@ pub enum Error {
         #[source]
         source: Box<toml::de::Error>,
     },
+    #[error("the settings could not be changed")]
+    NotEditable {
+        #[source]
+        source: Box<toml_edit::TomlError>,
+    },
+    #[error("`{key}` is not a table of settings")]
+    NotATable { key: String },
+    #[error("could not write {}", path.display())]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("`version` is not a whole number from 1")]
     NotAVersion,
     #[error("the settings are of version {found}, and this vibeterm reads up to {newest}")]
     FromANewerVibeterm { found: usize, newest: usize },
     #[error("a font size of {points} points is outside {least} to {most}")]
     FontSizeOutOfRange { points: f32, least: f32, most: f32 },
+    #[error("an opacity of {opacity} is outside {least} to {most}")]
+    OpacityOutOfRange { opacity: f32, least: f32, most: f32 },
+    #[error("`{text}` is not a key written as ctrl+shift+c")]
+    NotAChord { text: String },
 }
 
 #[cfg(test)]

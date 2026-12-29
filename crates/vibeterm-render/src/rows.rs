@@ -1,0 +1,253 @@
+use vibeterm_core::Rgb;
+use vibeterm_font::{Manner, Metrics};
+use vibeterm_ui::{Wear, contrast, mixed};
+use vibeterm_vk::{Paint, Quad, Sheet};
+use vibeterm_vt::{Attributes, Colour, Highlight, Reason, RowSeen, Span, Underline, View};
+
+use crate::{
+    atlas::Slot,
+    glyphs::{Glyphs, Room, Setting},
+    inked::{Ink, inked},
+};
+
+const NONE: f32 = -1.0;
+const OPAQUE: u8 = u8::MAX;
+const FOUND_SHARE: f32 = 0.4;
+const LEAST_CONTRAST: f32 = 1.6;
+
+#[derive(Debug, Default)]
+pub struct RowQuads {
+    pub backs: Vec<Quad>,
+    pub glyphs: Vec<Quad>,
+    pub lines: Vec<Quad>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Placing<'a> {
+    pub x: f32,
+    pub y: f32,
+    pub metrics: Metrics,
+    pub wear: &'a Wear,
+    pub selection: Rgb,
+}
+
+impl RowQuads {
+    pub fn set(
+        &mut self,
+        seen: &RowSeen,
+        view: &View,
+        at: &Placing<'_>,
+        glyphs: &mut Glyphs,
+        with: &mut Setting<'_>,
+    ) {
+        self.backs.clear();
+        self.glyphs.clear();
+        self.lines.clear();
+
+        let width = at.metrics.cell.width.get() as f32;
+        let height = at.metrics.cell.height.get() as f32;
+
+        for (column, cell) in (0..).zip(seen.row.cells()) {
+            let (ink, is_pointed) = highlighted(
+                inked(cell, &view.colours, view.is_inverse),
+                column,
+                &seen.highlights,
+                at,
+            );
+            let x = at.x + f32::from(column) * width;
+
+            if ink.behind != view.colours.background {
+                self.back(x, at.y, width, height, ink.behind);
+            }
+
+            let more = seen.row.more(column);
+
+            self.line(
+                cell.attributes,
+                more.map_or(ink.letter, |more| match more.underline {
+                    Colour::Default => ink.letter,
+                    colour => view.colours.resolved(colour, ink.letter),
+                }),
+                is_pointed,
+                x,
+                at,
+            );
+
+            if is_blank(seen, column)
+                || cell.letter == vibeterm_vt::PLACEHOLDER
+                || matches!(cell.span, Span::SecondHalf | Span::LeftForTheNextRow)
+                || cell.attributes.has(Attributes::HIDDEN)
+            {
+                continue;
+            }
+
+            let slot = glyphs.cluster(
+                cell.letter,
+                more.map_or("", |more| more.joined.as_str()),
+                manner_of(cell.attributes),
+                match cell.span {
+                    Span::Two => Room::TwoCells,
+                    _ if is_blank(seen, column + 1) => Room::OneCellAndABlankOne,
+                    _ => Room::OneCell,
+                },
+                with,
+            );
+
+            if let Some(slot) = slot {
+                self.glyphs
+                    .push(glyph_quad(&slot, x, at.y, ink.letter, ink.behind, OPAQUE));
+            }
+        }
+    }
+
+    fn back(&mut self, x: f32, y: f32, width: f32, height: f32, colour: Rgb) {
+        let colour = packed(colour, OPAQUE);
+
+        match self.backs.last_mut() {
+            Some(last) if last.colour == colour && last.at[0] + last.size[0] == x => {
+                last.size[0] += width;
+            }
+
+            _ => self.backs.push(Quad {
+                at: [x, y],
+                size: [width, height],
+                colour,
+                ..Quad::default()
+            }),
+        }
+    }
+
+    fn line(
+        &mut self,
+        attributes: Attributes,
+        colour: Rgb,
+        is_pointed: bool,
+        x: f32,
+        at: &Placing<'_>,
+    ) {
+        let Metrics {
+            cell,
+            underline,
+            strike,
+            line,
+            ..
+        } = at.metrics;
+        let style = match attributes.underline() {
+            Underline::None if is_pointed => Underline::Single,
+            style => style,
+        };
+        let is_struck = attributes.has(Attributes::STRUCK);
+        let is_overlined = attributes.has(Attributes::OVERLINED);
+
+        if style == Underline::None && !is_struck && !is_overlined {
+            return;
+        }
+
+        let width = cell.width.get() as f32;
+        let quad = Quad {
+            at: [x, at.y],
+            size: [width, cell.height.get() as f32],
+            from: [
+                underline as f32,
+                line as f32,
+                if is_struck { strike as f32 } else { NONE },
+                if is_overlined { 0.0 } else { NONE },
+            ],
+            colour: packed(colour, OPAQUE),
+            behind: [0; 4],
+            paint: Paint::Line,
+            extra: f32::from(style as u8),
+        };
+
+        match self.lines.last_mut() {
+            Some(last)
+                if last.at[0] + last.size[0] == x
+                    && last.from == quad.from
+                    && last.colour == quad.colour
+                    && last.extra == quad.extra =>
+            {
+                last.size[0] += width;
+            }
+
+            _ => self.lines.push(quad),
+        }
+    }
+}
+
+fn is_blank(seen: &RowSeen, column: u16) -> bool {
+    seen.row
+        .cells()
+        .get(usize::from(column))
+        .is_some_and(|cell| cell.letter == ' ')
+        && seen
+            .row
+            .more(column)
+            .is_none_or(|more| more.joined.is_empty())
+}
+
+pub fn manner_of(attributes: Attributes) -> Manner {
+    Manner::of(
+        attributes.has(Attributes::BOLD),
+        attributes.has(Attributes::ITALIC),
+    )
+}
+
+pub fn glyph_quad(slot: &Slot, x: f32, y: f32, colour: Rgb, behind: Rgb, opacity: u8) -> Quad {
+    Quad {
+        at: [x + slot.left as f32, y + slot.top as f32],
+        size: [slot.width as f32, slot.height as f32],
+        from: [slot.x as f32, slot.y as f32, slot.page as f32, 0.0],
+        colour: packed(colour, opacity),
+        behind: packed(behind, OPAQUE),
+        paint: match slot.sheet {
+            Sheet::Coverage => Paint::Coverage,
+            Sheet::Coloured => Paint::Coloured,
+        },
+        extra: 0.0,
+    }
+}
+
+pub const fn packed(colour: Rgb, opacity: u8) -> [u8; 4] {
+    [colour.red, colour.green, colour.blue, opacity]
+}
+
+pub fn highlighted(
+    ink: Ink,
+    column: u16,
+    highlights: &[Highlight],
+    at: &Placing<'_>,
+) -> (Ink, bool) {
+    let mut ink = ink;
+    let mut is_pointed = false;
+
+    for highlight in highlights {
+        if !highlight.columns.contains(&column) {
+            continue;
+        }
+
+        match highlight.reason {
+            Reason::Selected => {
+                ink.behind = at.selection;
+
+                if contrast(ink.letter, ink.behind) < LEAST_CONTRAST {
+                    ink.letter = at.wear.text;
+                }
+            }
+
+            Reason::Found => {
+                ink.behind = mixed(at.wear.ground, at.wear.accent, FOUND_SHARE);
+            }
+
+            Reason::FoundHere => {
+                ink = Ink {
+                    letter: at.wear.on_accent,
+                    behind: at.wear.accent,
+                };
+            }
+
+            Reason::Pointed => is_pointed = true,
+        }
+    }
+
+    (ink, is_pointed)
+}
