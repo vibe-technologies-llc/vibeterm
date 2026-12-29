@@ -98,4 +98,5 @@ pub enum Event {
     Arrived(Arrived),
     Carried(Carried),
     Dragged(Dragged),
+    Offered { at: Option<(f64, f64)> },
 }

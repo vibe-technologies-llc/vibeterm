@@ -170,6 +170,7 @@ struct Drop {
     at: (f64, f64),
     is_a_tab: bool,
     is_accepted: bool,
+    is_wanted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -865,14 +866,19 @@ impl Dispatch<WlDataDevice, ()> for State {
                     .unwrap_or_default();
                 let is_a_tab = kinds.contains(&kind_of_a_tab());
 
+                let is_wanted = !is_a_tab && transfer::preferred_for_a_drop(kinds).is_some();
+
                 if is_a_tab {
                     state.events.push(Event::Dragged(Dragged::Over { x, y }));
                 } else {
-                    offer.accept(
-                        serial,
-                        transfer::preferred_for_a_drop(kinds).map(str::to_owned),
-                    );
-                    offer.set_actions(DndAction::Copy, DndAction::Copy);
+                    let kind = transfer::preferred_for_a_drop(kinds);
+
+                    if kind.is_some() {
+                        offer.set_actions(DndAction::Copy | DndAction::Move, DndAction::Copy);
+                        state.events.push(Event::Offered { at: Some((x, y)) });
+                    }
+
+                    offer.accept(serial, kind.map(str::to_owned));
                 }
 
                 state.drop = Some(Drop {
@@ -881,6 +887,7 @@ impl Dispatch<WlDataDevice, ()> for State {
                     at: (x, y),
                     is_a_tab,
                     is_accepted: false,
+                    is_wanted,
                 });
             }
 
@@ -893,6 +900,8 @@ impl Dispatch<WlDataDevice, ()> for State {
 
                 if drop.is_a_tab {
                     state.events.push(Event::Dragged(Dragged::Over { x, y }));
+                } else if drop.is_wanted {
+                    state.events.push(Event::Offered { at: Some((x, y)) });
                 }
             }
 
@@ -904,9 +913,11 @@ impl Dispatch<WlDataDevice, ()> for State {
                     state.data_offers.remove(&offer.id().protocol_id());
                     offer.destroy();
 
-                    if is_a_tab {
-                        state.events.push(Event::Dragged(Dragged::Left));
-                    }
+                    state.events.push(if is_a_tab {
+                        Event::Dragged(Dragged::Left)
+                    } else {
+                        Event::Offered { at: None }
+                    });
                 }
             }
 
@@ -945,6 +956,8 @@ impl State {
             return;
         }
 
+        self.events.push(Event::Offered { at: None });
+
         let kind = offered
             .as_ref()
             .and_then(|offered| transfer::preferred_for_a_drop(&offered.kinds));
@@ -962,12 +975,14 @@ impl State {
                 },
                 self.arrived.clone(),
                 self.waker.clone(),
+                move || {
+                    offer.finish();
+                    offer.destroy();
+                },
             );
-
-            offer.finish();
+        } else {
+            offer.destroy();
         }
-
-        offer.destroy();
     }
 }
 

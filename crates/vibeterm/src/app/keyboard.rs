@@ -7,6 +7,7 @@ use vibeterm_vt::{Pasting, Scroll, laid_bare, pasted, typed};
 use vibeterm_wayland::Clipboard;
 
 use super::{App, Asking, PasteWarning};
+use crate::shell::Way;
 
 const ZOOM_STEP: f32 = 1.1;
 const LEAST_ZOOM: f32 = 0.3;
@@ -44,14 +45,13 @@ impl App {
         }
 
         if self.panel.is_some() {
-            let is_leaving =
-                self.action_of(event) == Some(Action::OpenSettings) && !self.is_the_panel_typing();
+            let action = self
+                .action_of(event)
+                .filter(|_| !self.is_the_panel_typing() && event.stroke != Stroke::Release);
 
             self.swallow(event);
 
-            if is_leaving {
-                self.close_the_settings();
-            } else {
+            if !action.is_some_and(|action| self.leave_the_settings_by(action)) {
                 self.type_in_the_panel(event);
             }
 
@@ -97,6 +97,33 @@ impl App {
         self.type_in_the_shell(event);
     }
 
+    fn leave_the_settings_by(&mut self, action: Action) -> bool {
+        let last = self.tabs.open().len() - 1;
+        let goes_to = match action {
+            Action::OpenSettings | Action::CloseTab => None,
+            Action::NextTab | Action::TabOne => Some(0),
+            Action::PreviousTab | Action::LastTab => Some(last),
+            Action::TabTwo => Some(1),
+            Action::TabThree => Some(2),
+            Action::TabFour => Some(3),
+            Action::TabFive => Some(4),
+            Action::TabSix => Some(5),
+            Action::TabSeven => Some(6),
+            Action::TabEight => Some(7),
+            _ => return false,
+        };
+
+        if goes_to.is_none_or(|place| place <= last) {
+            self.close_the_settings();
+        }
+
+        if let Some(place) = goes_to {
+            self.focus_at(place);
+        }
+
+        true
+    }
+
     fn sent_by(&self, event: &KeyEvent) -> Option<String> {
         if self.search.is_some() || self.shell().is_none() {
             return None;
@@ -139,14 +166,20 @@ impl App {
             return;
         }
 
+        let by_word = Way::deleted_by(event)
+            .filter(|_| self.dress.config.terminal.ctrl_deletes_words)
+            .and_then(|way| shell.deletes_a_word_by(way));
         let mut terminal = shell.terminal();
 
-        let Some(bytes) = typed(
-            event,
-            terminal.modes(),
-            terminal.keyboard_flags(),
-            terminal.other_keys(),
-        ) else {
+        let told = by_word.map(<[u8]>::to_vec).or_else(|| {
+            typed(
+                event,
+                terminal.modes(),
+                terminal.keyboard_flags(),
+                terminal.other_keys(),
+            )
+        });
+        let Some(bytes) = told else {
             return;
         };
 

@@ -4,3 +4,10 @@ dir = "target/nextest"
 [profile.default]
 fail-fast = false
 slow-timeout = { period = "30s", terminate-after = 4 }
+
+[test-groups]
+windows.max-threads = 4
+
+[[profile.default.overrides]]
+filter = "package(vibeterm) and test(/^windows::/)"
+test-group = "windows"

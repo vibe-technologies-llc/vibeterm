@@ -159,6 +159,9 @@ not at all.
 .BR click\-moves\-cursor " = true"
 Whether a click in the line being typed at a prompt puts the cursor there. The shell has to say where its prompts are.
 .TP
+.BR ctrl\-deletes\-words " = true"
+Whether Ctrl with Backspace or Delete deletes one word of the line being typed, and of a path one piece, whatever the shell does with those keys. A program that fills the screen, or that asks for every key by its name, is still told of the keys themselves.
+.TP
 .BR password\-prompt " = true"
 Whether the prompt of sudo, su, doas and passwd is drawn with a lock and a dot for each letter. It is drawn only where the system says that the program runs as root. The password goes to that program alone.
 .TP

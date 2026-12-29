@@ -87,12 +87,25 @@ impl App {
     }
 
     pub(super) fn focus_what_is_under(&mut self, x: f64, y: f64) {
+        if let Some(pane) = self.pane_uncovered_at(x, y) {
+            self.focus_pane(pane);
+        }
+    }
+
+    pub(super) fn show_where_it_drops(&mut self, at: Option<(f64, f64)>) {
+        let drops_on = at.and_then(|(x, y)| self.pane_uncovered_at(x, y));
+
+        if self.drops_on != drops_on {
+            self.drops_on = drops_on;
+            self.is_stale = true;
+        }
+    }
+
+    fn pane_uncovered_at(&self, x: f64, y: f64) -> Option<PaneId> {
         let (x, y) = self.extent.within(x, y);
         let is_covered = self.panel.is_some() || self.question.is_some() || self.palette.is_some();
 
-        if let Some(pane) = self.layout.pane_at(x, y).filter(|_| !is_covered) {
-            self.focus_pane(pane);
-        }
+        self.layout.pane_at(x, y).filter(|_| !is_covered)
     }
 
     pub(super) fn focus_the_pane(&mut self, side: Side) {
@@ -337,7 +350,9 @@ impl App {
     }
 
     pub(super) fn lands_on(&self) -> Option<Rect> {
-        self.landing?.covers(&self.layout.parted.panes)
+        self.landing
+            .or(self.drops_on.map(Landing::InPlaceOf))?
+            .covers(&self.layout.parted.panes)
     }
 
     pub(super) fn panes_drawn(&self) -> Panes<'_> {

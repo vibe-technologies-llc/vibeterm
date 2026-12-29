@@ -1,0 +1,222 @@
+use std::{
+    env, fs, io,
+    os::unix::{fs::DirBuilderExt, process::CommandExt},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use rustix::process::{Pid, Signal, kill_process_group};
+
+use crate::hands::{Frame, Hands};
+
+const BUS: &str = "dbus-run-session";
+const COMPOSITOR: &str = "kwin_wayland";
+const SOCKET: &str = "wayland-hosted";
+const PATIENCE: Duration = Duration::from_secs(10);
+const SETTINGS: &str = r#"
+[window]
+design = "beside"
+columns = 70
+lines = 16
+
+[terminal]
+shell = "/bin/sh"
+
+[cursor]
+blink = false
+"#;
+
+pub struct Hosted {
+    folder: PathBuf,
+    compositor: Child,
+    terminal: Option<Child>,
+    pub hands: Hands,
+}
+
+impl Hosted {
+    pub fn running(program: &str) -> Option<Self> {
+        let mut hosted = Self::empty()?;
+
+        hosted.open(&["-e", "/bin/sh", "-c", program]);
+        Some(hosted)
+    }
+
+    pub fn with_a_shell() -> Option<Self> {
+        let mut hosted = Self::empty()?;
+
+        hosted.open(&[]);
+        Some(hosted)
+    }
+
+    pub fn with_the_shell(shell: &str) -> Option<Self> {
+        let mut hosted = Self::empty()?;
+        let settings = SETTINGS.replace("/bin/sh", shell);
+
+        fs::write(hosted.path("vibeterm/config.toml"), settings).unwrap();
+        hosted.open(&[]);
+        Some(hosted)
+    }
+
+    fn empty() -> Option<Self> {
+        let is_required =
+            env::var_os("VIBETERM_WINDOW_TESTS").is_some_and(|said| said == "required");
+        let folder = env::temp_dir().join(format!("vibeterm-hosted-{}", std::process::id()));
+
+        let mut private = fs::DirBuilder::new();
+
+        private.mode(0o700).create(&folder).unwrap();
+        fs::create_dir(folder.join("vibeterm")).unwrap();
+        fs::write(folder.join("vibeterm/config.toml"), SETTINGS).unwrap();
+
+        let started = within(&folder, Command::new(BUS))
+            .args(["--", COMPOSITOR])
+            .args(["--virtual", "--width", "1200", "--height", "800"])
+            .args(["--no-lockscreen", "--socket", SOCKET])
+            .env("KWIN_WAYLAND_NO_PERMISSION_CHECKS", "1")
+            .stderr(fs::File::create(folder.join("compositor.log")).unwrap())
+            .spawn();
+
+        let mut compositor = match started {
+            Err(error) if error.kind() == io::ErrorKind::NotFound && !is_required => {
+                fs::remove_dir_all(&folder).unwrap();
+                return None;
+            }
+
+            started => started.unwrap(),
+        };
+
+        let socket = folder.join(SOCKET);
+        let hands = soon(|| {
+            assert!(compositor.try_wait().unwrap().is_none());
+            Hands::laid_on(&socket)
+        });
+
+        Some(Self {
+            folder,
+            compositor,
+            terminal: None,
+            hands,
+        })
+    }
+
+    #[track_caller]
+    fn open(&mut self, arguments: &[&str]) {
+        let started = within(&self.folder, Command::new(env!("CARGO_BIN_EXE_vibeterm")))
+            .arg("--alone")
+            .args(arguments)
+            .env("WAYLAND_DISPLAY", SOCKET)
+            .env("OUT", &self.folder)
+            .stderr(fs::File::create(self.path("terminal.log")).unwrap())
+            .spawn()
+            .unwrap();
+
+        self.terminal = Some(started);
+        self.wait_for_windows(1);
+    }
+
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.folder.join(name)
+    }
+
+    #[track_caller]
+    pub fn wait_for_windows(&mut self, count: usize) -> Vec<Frame> {
+        soon(|| {
+            let frames = self.hands.frames();
+
+            assert!(
+                self.terminal
+                    .as_mut()
+                    .unwrap()
+                    .try_wait()
+                    .unwrap()
+                    .is_none()
+            );
+
+            let are_there = frames.len() == count && frames.iter().all(|frame| frame.width > 0);
+
+            (are_there && self.hands.has_an_active_window()).then_some(frames)
+        })
+    }
+
+    #[track_caller]
+    pub fn wait_for(&self, name: &str, is_right: impl Fn(&str) -> bool) -> String {
+        let path = self.path(name);
+
+        soon(|| {
+            let bytes = fs::read(&path).unwrap_or_default();
+
+            Some(String::from_utf8_lossy(&bytes).into_owned()).filter(|text| is_right(text))
+        })
+    }
+
+    #[track_caller]
+    pub fn socket(&self) -> PathBuf {
+        self.path(SOCKET)
+    }
+
+    pub fn wait_for_the_end(&mut self) -> bool {
+        let terminal = self.terminal.as_mut().unwrap();
+
+        soon(|| terminal.try_wait().unwrap()).success()
+    }
+}
+
+impl Drop for Hosted {
+    fn drop(&mut self) {
+        for child in self.terminal.iter_mut().chain([&mut self.compositor]) {
+            let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
+            let _ = child.wait();
+        }
+
+        if thread::panicking() {
+            for log in ["compositor.log", "terminal.log"] {
+                eprintln!("{}", fs::read_to_string(self.path(log)).unwrap_or_default());
+            }
+        }
+
+        let _ = fs::remove_dir_all(&self.folder);
+    }
+}
+
+fn within(folder: &Path, mut command: Command) -> Command {
+    for forgotten in ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "ENV"] {
+        command.env_remove(forgotten);
+    }
+
+    for kept_in in [
+        "HOME",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_RUNTIME_DIR",
+        "XDG_STATE_HOME",
+    ] {
+        command.env(kept_in, folder);
+    }
+
+    command
+        .current_dir(folder)
+        .env("HISTFILE", "/dev/null")
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .process_group(0);
+    command
+}
+
+#[track_caller]
+pub fn soon<T>(mut told: impl FnMut() -> Option<T>) -> T {
+    let begun = Instant::now();
+
+    loop {
+        if let Some(told) = told() {
+            return told;
+        }
+
+        assert!(begun.elapsed() < PATIENCE, "waited for too long");
+
+        thread::sleep(Duration::from_millis(20));
+    }
+}

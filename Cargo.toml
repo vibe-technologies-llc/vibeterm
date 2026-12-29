@@ -96,6 +96,7 @@ wayland-protocols = {
     default-features = false,
     features = ["client", "staging", "unstable"]
 }
+wayland-protocols-plasma = { version = "0.3.12", default-features = false, features = ["client"] }
 zbus = { version = "6.10.0", default-features = false, features = ["default-rt"] }
 zune-jpeg = { version = "0.5.19", default-features = false, features = ["neon", "std", "x86"] }
 

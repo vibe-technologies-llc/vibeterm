@@ -57,6 +57,7 @@ pub struct Canvas {
     pub(crate) veil: Option<WpAlphaModifierSurfaceV1>,
     pub(crate) compositor: wayland_client::protocol::wl_compositor::WlCompositor,
     pub(crate) queue: QueueHandle<State>,
+    pub(crate) acknowledged: Option<u32>,
 }
 
 impl Canvas {
@@ -68,7 +69,7 @@ impl Canvas {
         &self.surface
     }
 
-    pub fn prepare(&self, shown: &Shown, wants_the_time: bool) {
+    pub fn prepare(&mut self, shown: &Shown, wants_the_time: bool) {
         let Margins {
             left,
             right,
@@ -85,8 +86,11 @@ impl Canvas {
             shown.height as i32,
         );
 
-        if let Some(serial) = shown.serial {
+        if let Some(serial) = shown.serial
+            && self.acknowledged != shown.serial
+        {
             self.window.ack_configure(serial);
+            self.acknowledged = shown.serial;
         }
 
         match &self.viewport {

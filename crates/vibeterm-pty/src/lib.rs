@@ -7,7 +7,7 @@ mod signals;
 
 pub use crate::{
     error::{Error, Result},
-    front::InFront,
+    front::{InFront, ShellInFront},
     sandbox::{environment_of_the_host, is_sandboxed},
     session::{Program, Session},
 };

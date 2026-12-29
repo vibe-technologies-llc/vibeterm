@@ -2,6 +2,12 @@ if [[ -r ~/.bashrc ]]; then
     . ~/.bashrc
 fi
 
+for __vibeterm_keymap in emacs vi-insert; do
+    bind -m "$__vibeterm_keymap" '"\e[127;5u": backward-kill-word'
+    bind -m "$__vibeterm_keymap" '"\e[3;5u": kill-word'
+done 2>/dev/null
+unset __vibeterm_keymap
+
 __vibeterm_number() {
     local HISTTIMEFORMAT= number line
 

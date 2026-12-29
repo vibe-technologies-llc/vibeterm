@@ -8,7 +8,7 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex, MutexGuard};
-use vibeterm_core::{CellSize, GridSize};
+use vibeterm_core::{CellSize, GridSize, Key, KeyEvent, Modifiers, Stroke};
 use vibeterm_pty::{Program, Session};
 use vibeterm_ui::PaneId;
 use vibeterm_vt::{Colours, Event, Hidden, LinkSeen, Read, Settings, Terminal, View};
@@ -29,6 +29,27 @@ const LATEST_END: Duration = Duration::from_millis(200);
 const FOCUSED: &[u8] = b"\x1b[I";
 const UNFOCUSED: &[u8] = b"\x1b[O";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    Back,
+    On,
+}
+
+impl Way {
+    pub fn deleted_by(event: &KeyEvent) -> Option<Self> {
+        if event.stroke == Stroke::Release || event.modifiers.without_locks() != Modifiers::CONTROL
+        {
+            return None;
+        }
+
+        match event.key {
+            Key::Backspace => Some(Self::Back),
+            Key::Delete => Some(Self::On),
+            _ => None,
+        }
+    }
+}
+
 pub struct Shell {
     pub pane: PaneId,
     pub program: String,
@@ -38,6 +59,7 @@ pub struct Shell {
     home: Mutex<Address>,
     asked: Mutex<Option<Asked>>,
     front: Mutex<Front>,
+    knows_how_to_delete_words: bool,
 }
 
 #[derive(Default)]
@@ -78,6 +100,7 @@ impl Shell {
             home: Mutex::new(home),
             asked: Mutex::default(),
             front: Mutex::default(),
+            knows_how_to_delete_words: program.knows_how_to_delete_words(),
         });
 
         let read = Arc::clone(&shell);
@@ -343,6 +366,40 @@ impl Shell {
             .led_elsewhere_at
             .is_some_and(|led| led.elapsed() < STILL_SAID_AFTER)
             || self.session.may_lead_elsewhere()
+    }
+
+    pub fn deletes_a_word_by(&self, way: Way) -> Option<&'static [u8]> {
+        let has_keys_of_its_own = {
+            let terminal = self.terminal.lock();
+
+            if terminal.is_alternate() || way == Way::On && terminal.is_at_the_end_of_the_line() {
+                return None;
+            }
+
+            terminal.keyboard_flags() != 0 || terminal.other_keys() != 0
+        };
+
+        if self.session.takes_whole_lines() {
+            return (way == Way::Back).then_some(b"\x17");
+        }
+
+        match self.session.shell_in_front() {
+            Some(shell) if shell.is_the_first && self.knows_how_to_delete_words => {
+                Some(match way {
+                    Way::Back => b"\x1b[127;5u",
+                    Way::On => b"\x1b[3;5u",
+                })
+            }
+
+            None if has_keys_of_its_own || self.session.who_may_ask_for_a_password().is_some() => {
+                None
+            }
+
+            _ => Some(match way {
+                Way::Back => b"\x1b\x7f",
+                Way::On => b"\x1bd",
+            }),
+        }
     }
 
     pub fn show(&self, text: &str) {

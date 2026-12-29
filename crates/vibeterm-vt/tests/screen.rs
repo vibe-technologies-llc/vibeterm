@@ -122,7 +122,7 @@ fn erasing_reaches_as_far_as_it_is_told() {
 fn what_is_erased_takes_the_colour_behind() {
     let terminal = fed(4, 1, "abcd\x1b[41m\x1b[2K");
 
-    assert_eq!(terminal.grid().row(0)[3].background, Colour::Indexed(1));
+    assert_eq!(terminal.grid().row(0)[3].background, Colour::indexed(1));
 }
 
 #[test]
@@ -197,17 +197,17 @@ fn a_pen_writes_in_the_colours_it_is_given() {
 
     assert!(cells[0].attributes.has(Attributes::BOLD));
     assert_eq!(cells[0].attributes.underline(), Underline::Curly);
-    assert_eq!(cells[0].foreground, Colour::Indexed(1));
-    assert_eq!(cells[0].background, Colour::Indexed(200));
-    assert_eq!(more.underline, Colour::Direct(Rgb::new(1, 2, 3)));
+    assert_eq!(cells[0].foreground, Colour::indexed(1));
+    assert_eq!(cells[0].background, Colour::indexed(200));
+    assert_eq!(more.underline, Colour::direct(Rgb::new(1, 2, 3)));
     assert!(!cells[1].attributes.has(Attributes::BOLD));
     assert_eq!(cells[1].attributes.underline(), Underline::None);
-    assert_eq!(cells[1].foreground, Colour::Direct(Rgb::new(9, 8, 7)));
-    assert_eq!(cells[1].background, Colour::Default);
-    assert_eq!(cells[2].foreground, Colour::Indexed(9));
-    assert_eq!(cells[2].background, Colour::Indexed(11));
-    assert_eq!(cells[3].foreground, Colour::Default);
-    assert_eq!(cells[4].foreground, Colour::Direct(Rgb::new(1, 2, 3)));
+    assert_eq!(cells[1].foreground, Colour::direct(Rgb::new(9, 8, 7)));
+    assert_eq!(cells[1].background, Colour::DEFAULT);
+    assert_eq!(cells[2].foreground, Colour::indexed(9));
+    assert_eq!(cells[2].background, Colour::indexed(11));
+    assert_eq!(cells[3].foreground, Colour::DEFAULT);
+    assert_eq!(cells[4].foreground, Colour::direct(Rgb::new(1, 2, 3)));
 }
 
 #[test]
@@ -227,7 +227,7 @@ fn a_reset_forgets_everything_but_the_size() {
     let terminal = fed(6, 2, "\x1b[2;2r\x1b[?6;2004h\x1b[31mabc\x1bcx");
 
     assert_eq!(rows(&terminal), ["x", ""]);
-    assert_eq!(terminal.grid().row(0)[0].foreground, Colour::Default);
+    assert_eq!(terminal.grid().row(0)[0].foreground, Colour::DEFAULT);
     assert!(!terminal.modes().paste_bracketed);
 }
 

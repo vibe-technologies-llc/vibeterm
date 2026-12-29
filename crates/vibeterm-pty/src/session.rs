@@ -267,6 +267,10 @@ impl Session {
         result
     }
 
+    pub(crate) fn leader(&self) -> Pid {
+        self.leader
+    }
+
     pub(crate) fn terminal(&self) -> BorrowedFd<'_> {
         self.pty.as_fd()
     }
@@ -462,6 +466,34 @@ mod tests {
         let session = started("trap 'echo heard; exit' INT; kill -INT $$; echo deaf");
 
         assert_eq!(all_it_wrote(&session), "heard\r\n");
+    }
+
+    #[test]
+    fn the_shell_that_was_started_is_told_from_what_it_runs() {
+        let first = started("echo ready; read word");
+        let mut greeting = [0; 5];
+
+        first.read(&mut greeting).unwrap();
+
+        let shell = first.shell_in_front().unwrap();
+
+        assert!(shell.is_the_first && shell.name.ends_with("sh"));
+        assert!(first.takes_whole_lines());
+
+        first.write(b"\n").unwrap();
+        all_it_wrote(&first);
+
+        let other = started("set -m; sleep 5");
+        let begun = Instant::now();
+
+        while other.shell_in_front().is_some() && begun.elapsed() < Duration::from_secs(4) {
+            std::thread::yield_now();
+        }
+
+        assert_eq!(other.shell_in_front(), None);
+
+        other.hang_up();
+        other.bury();
     }
 
     #[test]

@@ -63,7 +63,8 @@ paths:
   pointed at or stepped to, and the size while it is slid (`Panel::lettered`), saying it is not chosen yet. The
   fonts read for it are let go of with the page.
 - **Typing in the settings finds them** by name, by what they say and by their key in the file, and a chord
-  struck finds the action it belongs to.
+  struck finds the action it belongs to. The chords that go to a tab do that instead (`leave_the_settings_by`): the
+  settings stand after the last tab, so the next one is the first, and closing the tab closes them.
 - **Everything is reached by the keyboard**, with the focus always seen where the keys go.
 - **All of it can be heard** (`Voice`), by a screen reader: the tabs, each terminal line by line with its caret, a message,
   and what has the keys in the settings, the palette, the search or a question, which each says of itself

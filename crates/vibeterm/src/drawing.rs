@@ -68,7 +68,7 @@ struct Drawing {
     wakes_at: Option<Instant>,
 }
 
-pub fn draw(artist: Artist, making: Making) -> Receiver<()> {
+pub fn draw(mut artist: Artist, making: Making) -> Receiver<()> {
     let (over, is_over) = channel();
 
     crew::set_to(move || {
@@ -86,7 +86,7 @@ pub fn draw(artist: Artist, making: Making) -> Receiver<()> {
 }
 
 impl Artist {
-    fn draw_until_the_end(&self, making: &Making) -> Result<()> {
+    fn draw_until_the_end(&mut self, making: &Making) -> Result<()> {
         let mut drawing: Option<Drawing> = None;
         let mut rebuilds = 0;
 
@@ -163,7 +163,7 @@ impl Seat {
 }
 
 impl Drawing {
-    fn draw(&mut self, turn: &Turn, artist: &Artist) -> vibeterm_render::Result<()> {
+    fn draw(&mut self, turn: &Turn, artist: &mut Artist) -> vibeterm_render::Result<()> {
         let frame = &*turn.frame;
         let writing = &frame.writing;
 

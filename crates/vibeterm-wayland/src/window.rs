@@ -297,6 +297,7 @@ impl Window {
             veil,
             compositor,
             queue: handle,
+            acknowledged: None,
         };
 
         surface.commit();
@@ -594,6 +595,7 @@ impl Window {
             Source::Pasted(clipboard),
             self.state.arrived.clone(),
             self.state.waker.clone(),
+            || {},
         );
 
         None

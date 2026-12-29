@@ -100,6 +100,12 @@ impl InFront {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellInFront {
+    pub name: String,
+    pub is_the_first: bool,
+}
+
 impl Session {
     pub fn group_in_front(&self) -> Option<i32> {
         tcgetpgrp(self.terminal())
@@ -160,6 +166,20 @@ impl Session {
             .iter()
             .find(|process| process.name == "ssh")?
             .arguments()
+    }
+
+    pub fn shell_in_front(&self) -> Option<ShellInFront> {
+        let group = tcgetpgrp(self.terminal()).ok()?;
+        let InFront { name, .. } = InFront::of(group)?;
+
+        SHELLS.contains(&name.as_str()).then(|| ShellInFront {
+            name,
+            is_the_first: group == self.leader(),
+        })
+    }
+
+    pub fn takes_whole_lines(&self) -> bool {
+        tcgetattr(self.terminal()).is_ok_and(|modes| modes.local_modes.contains(LocalModes::ICANON))
     }
 
     pub fn hides_what_is_typed(&self) -> bool {

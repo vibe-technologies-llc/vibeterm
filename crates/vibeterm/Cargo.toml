@@ -3,6 +3,11 @@ name = "vibeterm"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+autotests = false
+
+[[test]]
+name = "suite"
+path = "tests/suite.rs"
 
 [dependencies]
 accesskit.workspace = true
@@ -26,6 +31,11 @@ vibeterm-vk.workspace = true
 vibeterm-vt.workspace = true
 vibeterm-wayland.workspace = true
 zbus.workspace = true
+
+[dev-dependencies]
+wayland-client.workspace = true
+wayland-protocols.workspace = true
+wayland-protocols-plasma.workspace = true
 
 [build-dependencies]
 clap.workspace = true

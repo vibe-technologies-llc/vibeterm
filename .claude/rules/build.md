@@ -29,8 +29,13 @@ tree, and tests over inputs that break it.
 - **Tests run through `cargo nextest run`, never `cargo test`**: each is a process of its own.
   `.config/nextest.toml` ends one that runs two minutes.
 - **A test that needs the outside world passes over itself without it**, and a variable set to
-  `required` makes that a failure: `VIBETERM_VULKAN_TESTS` (a Vulkan device; llvmpipe will do) and
-  `VIBETERM_FONT_TESTS` (a monospace font, and Noto Color Emoji). CI sets both.
+  `required` makes that a failure: `VIBETERM_VULKAN_TESTS` (a Vulkan device; llvmpipe will do),
+  `VIBETERM_FONT_TESTS` (a monospace font, and Noto Color Emoji) and `VIBETERM_WINDOW_TESTS` (KWin and
+  `dbus-run-session`). CI sets all three.
+- **The window is tested whole** (`crates/vibeterm/tests/windows.rs`): each test has a KWin of its own that no one
+  sees, in a folder that is its home, its settings and its sockets (`Hosted`). `Hands` types and points through KWin's
+  fake input, and what came of it is read from files the program inside writes. KWin tells when a window has the keys;
+  nothing typed before that arrives. They pass with KWin 5.27 and 6.
 
 ## CI
 

@@ -10,10 +10,24 @@ use crate::Program;
 
 const BASH: &str = include_str!("../shells/marks.bash");
 const ZSH: &str = include_str!("../shells/marks.zsh");
+const BASH_STARTS_FROM: &str = "--rcfile";
 const ZSH_STARTS_FROM: &str = "ZDOTDIR";
 const ZSH_WOULD_START_FROM: &str = "VIBETERM_ZDOTDIR";
 
 impl Program {
+    pub fn knows_how_to_delete_words(&self) -> bool {
+        let is_zsh_with_ours = self
+            .environment
+            .iter()
+            .any(|(name, _)| name == ZSH_STARTS_FROM);
+        let is_bash_with_ours = self
+            .args
+            .first()
+            .is_some_and(|argument| argument == BASH_STARTS_FROM);
+
+        is_zsh_with_ours || is_bash_with_ours
+    }
+
     pub fn marking_its_prompts(
         self,
         scripts: &Path,
@@ -30,7 +44,7 @@ impl Program {
                 keep(&script, BASH)?;
 
                 Ok(Self {
-                    args: vec!["--rcfile".into(), script.into()],
+                    args: vec![BASH_STARTS_FROM.into(), script.into()],
                     ..self
                 })
             }
@@ -180,6 +194,40 @@ mod tests {
     #[test]
     fn zsh_marks_its_prompts_and_keeps_what_the_person_set_up() {
         marks_its_prompts("zsh", ".zshrc");
+    }
+
+    fn deletes_a_piece_of_a_path(shell: &str, file: &str) {
+        const BACK: &str = "\x1b[127;5u";
+        const ON: &str = "\x1b[3;5u";
+        const LEFT: &str = "\x1b[D";
+
+        for setup in ["", "set -o vi\n"] {
+            let home = Home::with(&format!("words-{shell}"), file, setup);
+
+            for (typed, left) in [
+                (format!("/aa/bb-b/cc.txt{BACK}{BACK}end"), "/aa/bb-b/end"),
+                (format!("one/two{}{ON}", LEFT.repeat(7)), "/two"),
+            ] {
+                let wanted = format!("<{left}>");
+
+                let Some(said) = home.said_by(shell, &format!("printf '<%s>' {typed}\n"), &wanted)
+                else {
+                    return;
+                };
+
+                assert!(said.contains(&wanted), "{wanted:?} is not in {said:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn bash_deletes_one_piece_of_a_path_at_a_time() {
+        deletes_a_piece_of_a_path("bash", ".bashrc");
+    }
+
+    #[test]
+    fn zsh_deletes_one_piece_of_a_path_at_a_time() {
+        deletes_a_piece_of_a_path("zsh", ".zshrc");
     }
 
     #[test]

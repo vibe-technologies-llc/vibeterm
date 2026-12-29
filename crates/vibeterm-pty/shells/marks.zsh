@@ -26,8 +26,30 @@ if [[ -o interactive ]]; then
         print -rn -- $'\e]133;C;cmdline_url='$line$'\a'
     }
 
+    _vibeterm_deletes_back() {
+        local WORDCHARS=
+
+        zle .backward-kill-word
+    }
+
+    _vibeterm_deletes_on() {
+        local WORDCHARS=
+
+        zle .kill-word
+    }
+
     _vibeterm_sets_up() {
         emulate -L zsh
+
+        local keymap
+
+        zle -N _vibeterm_deletes_back
+        zle -N _vibeterm_deletes_on
+
+        for keymap in emacs viins; do
+            bindkey -M $keymap '^[[127;5u' _vibeterm_deletes_back
+            bindkey -M $keymap '^[[3;5u' _vibeterm_deletes_on
+        done
 
         typeset -ga precmd_functions preexec_functions
 

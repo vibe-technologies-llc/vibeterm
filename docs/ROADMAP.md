@@ -18,17 +18,14 @@ The milestones are in order, and so are the items within each.
 
 What only use on real desktops shows. Done when nothing here is a guess any more.
 
-- [M] The window tested in a compositor hosted without a screen, by the gate. It was driven by hand in
-  KWin's virtual output: keys, pointer, resizing, scale, the clipboard, notifications. Nothing in the tree
-  repeats it.
 - [S] Other compositors: Mutter, Sway, Hyprland, niri. Only KWin was tried, and so were tabs dragged between
   windows, which go another way where `xdg_toplevel_drag_manager_v1` is missing.
 - [S] Input methods with IBus; Fcitx was tried in KWin with Pinyin and Anthy, in the terminal and in the palette.
 - [S] Orca itself, by someone who uses it. What it is told was read back over AT-SPI by a script.
-- [S] More harness sessions recorded: Codex, Gemini CLI, OpenCode, and a long one of Claude Code with
-  pictures. One of Claude Code's first screen is kept (`harnesses.md`).
+- [S] Longer harness sessions recorded, with an account: Gemini CLI, and Claude Code at work with pictures. The first
+  screens of three are kept (`harnesses.md`).
 - [S] Asking the harnesses that go by a terminal's name to know vibeterm's.
-- [S] `vttest`, with what fails and why written down as `esctest`'s is (`terminal.md`).
+- [S] The menus of `vttest` not looked at yet (`terminal.md`).
 
 ## 2. Released
 

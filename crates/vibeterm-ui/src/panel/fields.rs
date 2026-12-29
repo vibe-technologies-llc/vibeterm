@@ -702,6 +702,13 @@ fn terminal(config: &Config) -> Vec<Field> {
         ),
         field(
             section,
+            "terminal.ctrl-deletes-words",
+            "Ctrl deletes words",
+            "With Backspace and Delete, a piece of a path at a time",
+            switches(|config| config.terminal.ctrl_deletes_words),
+        ),
+        field(
+            section,
             "terminal.password-prompt",
             "Password prompt",
             "Draw sudo's with a lock and a dot a letter",

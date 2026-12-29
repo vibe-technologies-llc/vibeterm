@@ -53,6 +53,8 @@ shown first. A pane is dragged by its title in the same way: to another edge, on
 onto the tabs to become one, or out to a window of its own. Dividers are dragged too, and a double click on one
 makes the panes even. The notification of an agent that waits has a button that goes straight to it.
 
+Drop files on a terminal and their paths are typed there, quoted where they need it.
+
 Drag a tab out of its window and it becomes a window that follows the pointer; drag it, or a window with a
 single tab, onto the tabs of another window and it joins them. Whatever runs in it goes on. For this, all
 windows share one process, and a second launch opens a window in the first; `--alone` starts one apart.
@@ -81,7 +83,7 @@ windows share one process, and a second launch opens a window in the first; `--a
 | `Ctrl+,` | the settings, where every key can be changed |
 
 `Ctrl` and a click opens a link, or a path in your editor at the line written after it. A click in the line you are
-typing puts the cursor there. `Shift` keeps the mouse from a program that asked for it. `Alt` selects a
+typing puts the cursor there. `Ctrl` with `Backspace` or `Delete` deletes one word, and of a path one piece. `Shift` keeps the mouse from a program that asked for it. `Alt` selects a
 block.
 
 Going between prompts, copying output and the marks beside prompts need a shell that says where its prompts
@@ -144,7 +146,7 @@ smooth-scrolling = true
 
 ## Themes
 
-vibeterm ships `vibe-dark`, `vibe-light` and a dozen well-known ones: Catppuccin, Dracula, Everforest,
+vibeterm ships `vibe-dark`, `vibe-light` and a dozen well-known ones: Carbonfox, Catppuccin, Dracula, Everforest,
 Gruvbox, Kanagawa, Nord, Rosé Pine, Ruby Plum, Solarized, Tokyo Night. `theme = { dark = "vibe-dark", light
 = "vibe-light" }` follows the desktop.
 

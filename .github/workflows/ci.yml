@@ -51,6 +51,7 @@ jobs:
     env:
       VIBETERM_FONT_TESTS: required
       VIBETERM_VULKAN_TESTS: required
+      VIBETERM_WINDOW_TESTS: required
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Current stable Rust
@@ -60,7 +61,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
             pkg-config libwayland-dev libvulkan1 mesa-vulkan-drivers \
-            fonts-dejavu-core fonts-jetbrains-mono fonts-noto-color-emoji
+            fonts-dejavu-core fonts-jetbrains-mono fonts-noto-color-emoji \
+            kwin-wayland dbus-daemon
       - name: Slang
         run: .github/install-slang.sh
       - uses: taiki-e/install-action@v2.91.12

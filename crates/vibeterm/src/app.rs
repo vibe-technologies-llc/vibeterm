@@ -169,6 +169,7 @@ struct App {
     guest_at: Option<(f32, f32)>,
     landing: Option<Landing>,
     landed: Option<Landing>,
+    drops_on: Option<PaneId>,
     fading: Option<Fading>,
 
     pointer: Pointer,
@@ -475,6 +476,7 @@ impl App {
             guest_at: None,
             landing: None,
             landed: None,
+            drops_on: None,
             fading: None,
             shut: Vec::new(),
             told_the_focus: None,
@@ -630,6 +632,7 @@ impl App {
             Event::Arrived(arrived) => self.take_arrived(arrived),
             Event::Carried(carried) => self.take_carried(carried),
             Event::Dragged(dragged) => self.take_dragged(dragged),
+            Event::Offered { at } => self.show_where_it_drops(at),
         }
     }
 

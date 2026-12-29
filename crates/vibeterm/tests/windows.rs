@@ -1,0 +1,267 @@
+use wayland_client::protocol::wl_data_device_manager::DndAction;
+
+use crate::{
+    giver::{Giver, SIDE},
+    hands::Frame,
+    hosted::{Hosted, soon},
+};
+
+const KEEP_ALL_READ: &str = "stty raw -echo; printf ready > $OUT/ready; exec cat > $OUT/read";
+const TELL_THE_SIZE: &str = "trap 'stty size >> $OUT/sizes' WINCH; stty size > $OUT/sizes; \
+                             while :; do sleep 0.05; done";
+
+fn last_size(sizes: &str) -> Option<(u32, u32)> {
+    let (rows, columns) = sizes.lines().last()?.split_once(' ')?;
+
+    Some((rows.parse().ok()?, columns.parse().ok()?))
+}
+
+#[test]
+fn keys_reach_the_program_as_they_are_typed() {
+    let Some(mut hosted) = Hosted::running(KEEP_ALL_READ) else {
+        return;
+    };
+
+    hosted.wait_for("ready", |text| text == "ready");
+    hosted.hands.say("Hello, World! ~/{a}");
+    hosted.hands.strike("up");
+    hosted.hands.strike("ctrl+c");
+    hosted.hands.strike("alt+x");
+    hosted.hands.strike("shift+tab");
+
+    let wanted = "Hello, World! ~/{a}\x1b[A\x03\x1bx\x1b[Z";
+    let read = hosted.wait_for("read", |text| text.len() >= wanted.len());
+
+    assert_eq!(read, wanted);
+}
+
+#[test]
+fn a_program_that_asks_is_told_of_the_pointer() {
+    let program = format!("printf '\\033[?1002h\\033[?1006h'; {KEEP_ALL_READ}");
+    let Some(mut hosted) = Hosted::running(&program) else {
+        return;
+    };
+
+    hosted.wait_for("ready", |text| text == "ready");
+
+    let frame = hosted.wait_for_windows(1)[0];
+
+    hosted
+        .hands
+        .point_at(frame.x + frame.width * 2 / 3, frame.y + frame.height / 2);
+    hosted.hands.click();
+    hosted.hands.wheel(60.0);
+
+    hosted.wait_for("read", |text| {
+        let pressed = text.find("\x1b[<0;");
+        let turned = text.find("\x1b[<65;");
+
+        text.contains('m') && pressed.is_some() && pressed < turned
+    });
+}
+
+#[test]
+fn a_window_that_fills_the_screen_and_shrinks_again_tells_its_program() {
+    let Some(mut hosted) = Hosted::running(TELL_THE_SIZE) else {
+        return;
+    };
+
+    let first = hosted.wait_for("sizes", |sizes| last_size(sizes).is_some());
+
+    assert_eq!(last_size(&first), Some((16, 70)));
+
+    hosted.hands.strike("f11");
+    hosted.wait_for("sizes", |sizes| {
+        last_size(sizes).is_some_and(|(rows, columns)| rows > 30 && columns > 100)
+    });
+
+    hosted.hands.strike("f11");
+    hosted.wait_for("sizes", |sizes| last_size(sizes) == Some((16, 70)));
+}
+
+#[test]
+fn a_window_is_made_larger_by_its_corner() {
+    let Some(mut hosted) = Hosted::running(TELL_THE_SIZE) else {
+        return;
+    };
+
+    hosted.wait_for("sizes", |sizes| last_size(sizes).is_some());
+
+    let frame = hosted.wait_for_windows(1)[0];
+    let corner = (frame.x + frame.width + 2, frame.y + frame.height + 2);
+
+    hosted.hands.drag(corner, (corner.0 + 120, corner.1 + 100));
+
+    hosted.wait_for("sizes", |sizes| {
+        last_size(sizes).is_some_and(|(rows, columns)| rows > 18 && columns > 78)
+    });
+}
+
+#[test]
+fn a_word_taken_by_two_clicks_is_copied_and_pasted() {
+    let program = format!("yes abcdefg-wordy | head -c 6000 | tr '\\n' ' '; {KEEP_ALL_READ}");
+    let Some(mut hosted) = Hosted::running(&program) else {
+        return;
+    };
+
+    hosted.wait_for("ready", |text| text == "ready");
+
+    let frame = hosted.wait_for_windows(1)[0];
+
+    hosted
+        .hands
+        .point_at(frame.x + frame.width * 2 / 3, frame.y + frame.height / 2);
+    hosted.hands.click();
+    hosted.hands.click();
+    hosted.hands.strike("ctrl+shift+c");
+    hosted.hands.strike("ctrl+shift+v");
+    hosted.wait_for("read", |text| text == "abcdefg-wordy");
+}
+
+#[test]
+fn tabs_have_shells_of_their_own_and_the_window_goes_with_the_last() {
+    let Some(mut hosted) = Hosted::with_a_shell() else {
+        return;
+    };
+
+    hosted.hands.say("tab=one; echo $tab > $OUT/first\n");
+    hosted.wait_for("first", |text| text == "one\n");
+
+    hosted.hands.strike("ctrl+shift+t");
+    hosted.hands.say("echo \"<$tab>\" > $OUT/second\n");
+    hosted.wait_for("second", |text| text == "<>\n");
+
+    hosted.hands.say("exit\n");
+    hosted.hands.say("echo \"<$tab>\" > $OUT/third\n");
+    hosted.wait_for("third", |text| text == "<one>\n");
+
+    hosted.hands.say("exit\n");
+
+    assert!(hosted.wait_for_the_end());
+}
+
+#[test]
+fn control_deletes_a_piece_of_a_path_in_the_shell() {
+    let Some(mut hosted) = Hosted::with_the_shell("/bin/bash") else {
+        return;
+    };
+
+    hosted
+        .hands
+        .say("true > $OUT/ready; echo is-up > $OUT/ready\n");
+    hosted.wait_for("ready", |text| text == "is-up\n");
+
+    hosted.hands.say("echo a/b/cd");
+    hosted.hands.strike("ctrl+backspace");
+    hosted.hands.say("e > $OUT/word\n");
+    hosted.wait_for("word", |text| text == "a/b/e\n");
+}
+
+#[test]
+fn files_dropped_are_typed_as_paths_whether_they_may_be_copied_or_only_moved() {
+    let Some(mut hosted) = Hosted::running(KEEP_ALL_READ) else {
+        return;
+    };
+
+    hosted.wait_for("ready", |text| text == "ready");
+
+    let window = hosted.wait_for_windows(1)[0];
+    let is_the_giver = |frame: &Frame| frame.width == SIDE;
+
+    for (count, actions) in [DndAction::Copy, DndAction::Move].into_iter().enumerate() {
+        let giver = Giver::of(
+            "file:///tmp/a%20b.png\r\nfile:///tmp/c\r\n",
+            actions,
+            &hosted.socket(),
+        );
+        let frames = hosted.wait_for_windows(2 + count);
+        let from = frames
+            .iter()
+            .copied()
+            .filter(is_the_giver)
+            .nth(count)
+            .unwrap();
+        let to = [0, window.height - 1]
+            .map(|down| (window.x + window.width / 2, window.y + down))
+            .into_iter()
+            .max_by_key(|(_, y)| (y - from.y).abs())
+            .unwrap();
+
+        hosted
+            .hands
+            .drag((from.x + SIDE / 2, from.y + SIDE / 2), to);
+        soon(|| giver.is_done().then_some(()));
+    }
+
+    hosted.wait_for("read", |text| text == "'/tmp/a b.png' /tmp/c ".repeat(2));
+}
+
+#[test]
+fn keys_that_go_to_a_tab_leave_the_settings_for_it() {
+    let Some(mut hosted) = Hosted::with_a_shell() else {
+        return;
+    };
+
+    hosted.hands.say("tab=one; echo $tab > $OUT/first\n");
+    hosted.wait_for("first", |text| text == "one\n");
+    hosted.hands.strike("ctrl+shift+t");
+    hosted.hands.say("tab=two; echo $tab > $OUT/second\n");
+    hosted.wait_for("second", |text| text == "two\n");
+
+    for (chord, told, wanted) in [
+        ("ctrl+tab", "next", "one\n"),
+        ("ctrl+shift+tab", "previous", "two\n"),
+        ("alt+1", "by-number", "one\n"),
+        ("ctrl+shift+w", "closed", "one\n"),
+    ] {
+        hosted.hands.strike("ctrl+,");
+        hosted.hands.strike(chord);
+        hosted.hands.say(&format!("echo $tab > $OUT/{told}\n"));
+        hosted.wait_for(told, |text| text == wanted);
+    }
+}
+
+#[test]
+fn a_tab_dragged_out_is_a_window_and_dragged_back_a_tab_again() {
+    const SECOND_TAB: (i32, i32) = (115, 22);
+    const FIRST_TAB: (i32, i32) = (40, 22);
+
+    let Some(mut hosted) = Hosted::with_a_shell() else {
+        return;
+    };
+
+    hosted.hands.say("echo up > $OUT/first\n");
+    hosted.wait_for("first", |text| text == "up\n");
+    hosted.hands.strike("ctrl+shift+t");
+    hosted.hands.say("tab=two; echo $tab > $OUT/second\n");
+    hosted.wait_for("second", |text| text == "two\n");
+
+    let first = hosted.wait_for_windows(1)[0];
+    let within = |frame: Frame, at: (i32, i32)| (frame.x + at.0, frame.y + at.1);
+
+    hosted.hands.drag(
+        within(first, SECOND_TAB),
+        (first.x + 200, first.y + first.height + 90),
+    );
+
+    let apart = hosted
+        .wait_for_windows(2)
+        .into_iter()
+        .find(|frame| *frame != first)
+        .unwrap();
+
+    hosted.hands.say("echo \"$tab apart\" > $OUT/apart\n");
+    hosted.wait_for("apart", |text| text == "two apart\n");
+
+    if !hosted.hands.can_carry_windows {
+        return;
+    }
+
+    hosted
+        .hands
+        .drag(within(apart, FIRST_TAB), within(first, SECOND_TAB));
+    hosted.wait_for_windows(1);
+
+    hosted.hands.say("echo \"$tab back\" > $OUT/back\n");
+    hosted.wait_for("back", |text| text == "two back\n");
+}

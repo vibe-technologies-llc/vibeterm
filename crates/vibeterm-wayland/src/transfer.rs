@@ -78,32 +78,43 @@ pub(crate) fn receive(
     source: Source,
     arrived: Sender<Arrived>,
     waker: Waker,
+    once_read: impl FnOnce() + Send + 'static,
 ) {
     thread::spawn(move || {
-        let mut file = File::from(from);
-        let mut bytes = Vec::new();
-        let mut piece = vec![0; PIECE];
+        let bytes = all_of(from);
 
-        while bytes.len() < MOST_BYTES && is_ready(&file, PollFlags::IN) {
-            match file.read(&mut piece) {
-                Ok(0) => break,
-                Ok(length) => bytes.extend_from_slice(&piece[..length]),
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                Err(_) => return,
-            }
-        }
+        once_read();
 
-        let text = String::from_utf8_lossy(&bytes);
-        let text = if are_files {
-            paths_in(&text)
-        } else {
-            text.into_owned()
+        let text = String::from_utf8_lossy(&bytes.unwrap_or_default()).into_owned();
+        let text = match source {
+            _ if !are_files => text,
+            Source::Pasted(_) => paths_in(&text),
+            Source::Dropped { .. } => format!("{} ", paths_in(&text)),
         };
 
-        if !text.is_empty() && arrived.send(Arrived { from: source, text }).is_ok() {
-            waker.wake();
+        if !text.is_empty() && text != " " {
+            let _ = arrived.send(Arrived { from: source, text });
         }
+
+        waker.wake();
     });
+}
+
+fn all_of(from: OwnedFd) -> io::Result<Vec<u8>> {
+    let mut file = File::from(from);
+    let mut bytes = Vec::new();
+    let mut piece = vec![0; PIECE];
+
+    while bytes.len() < MOST_BYTES && is_ready(&file, PollFlags::IN) {
+        match file.read(&mut piece) {
+            Ok(0) => break,
+            Ok(length) => bytes.extend_from_slice(&piece[..length]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+
+    Ok(bytes)
 }
 
 fn is_ready(file: &File, wanted: PollFlags) -> bool {
@@ -193,7 +204,7 @@ mod tests {
         let source = Source::Pasted(Clipboard::Clipboard);
 
         send(Arc::from(text.as_str()), into);
-        receive(from, false, source, arrived, Waker::new().unwrap());
+        receive(from, false, source, arrived, Waker::new().unwrap(), || {});
 
         assert_eq!(
             arriving.recv_timeout(Duration::from_secs(10)).unwrap(),
@@ -209,6 +220,37 @@ mod tests {
             ),
             "'/a/b c.txt' /d '/it'\\''s'"
         );
+    }
+
+    #[test]
+    fn files_let_go_of_leave_room_for_the_next_and_their_giver_is_told_once_they_are_read() {
+        let (from, into) = pipe().unwrap();
+        let (arrived, arriving) = channel();
+        let (read, is_read) = channel();
+        let source = Source::Dropped { x: 1, y: 2 };
+
+        send(Arc::from("file:///a/b\r\n"), into);
+        receive(
+            from,
+            true,
+            source,
+            arrived,
+            Waker::new().unwrap(),
+            move || {
+                read.send(()).unwrap();
+            },
+        );
+
+        let longest = Duration::from_secs(10);
+
+        assert_eq!(
+            arriving.recv_timeout(longest).unwrap(),
+            Arrived {
+                from: source,
+                text: "/a/b ".to_owned()
+            }
+        );
+        assert!(is_read.recv_timeout(longest).is_ok());
     }
 
     #[test]
