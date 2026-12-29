@@ -38,7 +38,7 @@ libraries=$(cd "$work/links" && dpkg-shlibdeps -O -e"$program" | sed -n 's/^shli
     printf 'Section: x11\n'
     printf 'Priority: optional\n'
     printf 'Installed-Size: %s\n' "$(du -sk "$stage" | cut -f1)"
-    printf 'Depends: %s, libvulkan1, fonts-dejavu-core | fonts-noto-mono\n' "$libraries"
+    printf 'Depends: %s, hicolor-icon-theme, libvulkan1, fonts-dejavu-core | fonts-noto-mono\n' "$libraries"
     printf 'Recommends: mesa-vulkan-drivers, fonts-noto-color-emoji, xdg-utils\n'
     printf 'Provides: x-terminal-emulator\n'
     printf 'Homepage: https://github.com/vibe-technologies-llc/vibeterm\n'
