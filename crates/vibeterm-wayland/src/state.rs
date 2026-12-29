@@ -47,10 +47,7 @@ use wayland_protocols::{
             wp_presentation_feedback::{self, WpPresentationFeedback},
         },
         primary_selection::zv1::client::zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
-        text_input::zv3::client::{
-            zwp_text_input_manager_v3::ZwpTextInputManagerV3,
-            zwp_text_input_v3::{self, ZwpTextInputV3},
-        },
+        text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3,
         viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
     },
     xdg::{
@@ -83,7 +80,6 @@ const STEP: f64 = 120.0;
 pub const PIXELS_A_LINE: f64 = 15.0;
 pub const LINES_A_NOTCH: f64 = 3.0;
 const LARGEST_KEYMAP: u32 = 16 << 20;
-const TERMINAL: zwp_text_input_v3::ContentPurpose = zwp_text_input_v3::ContentPurpose::Terminal;
 
 #[derive(Debug)]
 pub(crate) struct Repeat {
@@ -101,13 +97,6 @@ struct Scrolled {
     is_by_a_finger: bool,
     has_moved: bool,
     has_stopped: bool,
-}
-
-#[derive(Debug, Default)]
-struct Composing {
-    text: Option<String>,
-    committed: Option<String>,
-    shown: String,
 }
 
 #[derive(Debug)]
@@ -131,11 +120,8 @@ pub struct State {
     pub(crate) clerk: Clerk,
     pub(crate) arrived: Sender<Arrived>,
     pub(crate) waker: Waker,
-    pub(crate) has_input_method: bool,
-    pub(crate) composes_at: Option<(i32, i32, i32, i32)>,
     pending: Configured,
     scrolled: Scrolled,
-    composing: Composing,
     pub(crate) pressed: u32,
     pub(crate) carrier: Option<Carrier>,
     pub(crate) has_dropped: bool,
@@ -166,11 +152,8 @@ impl State {
             clerk,
             arrived,
             waker,
-            has_input_method: false,
-            composes_at: None,
             pending: Configured::default(),
             scrolled: Scrolled::default(),
-            composing: Composing::default(),
             pressed: 0,
             carrier: None,
             has_dropped: false,
@@ -232,13 +215,6 @@ impl State {
             .and_then(|keys| keys.stroked(code, stroke))
         {
             self.events.push(Event::Key(event));
-        }
-    }
-
-    fn compose(&mut self, text: String) {
-        if text != self.composing.shown {
-            self.composing.shown.clone_from(&text);
-            self.events.push(Event::Composing { text });
         }
     }
 }
@@ -760,56 +736,6 @@ impl Dispatch<WlDataSource, OfATab> for State {
                 }
 
                 state.events.push(Event::Carried(Carried::Over));
-            }
-
-            _ => {}
-        }
-    }
-}
-
-impl Dispatch<ZwpTextInputV3, ()> for State {
-    fn event(
-        state: &mut Self,
-        input: &ZwpTextInputV3,
-        event: zwp_text_input_v3::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        match event {
-            zwp_text_input_v3::Event::Enter { surface } if state.is_ours(&surface) => {
-                state.has_input_method = true;
-                state.composes_at = None;
-                input.enable();
-                input.set_content_type(zwp_text_input_v3::ContentHint::None, TERMINAL);
-                input.commit();
-            }
-
-            zwp_text_input_v3::Event::Leave { surface } if state.is_ours(&surface) => {
-                state.has_input_method = false;
-                input.disable();
-                input.commit();
-                state.compose(String::new());
-            }
-
-            _ if !state.has_input_method => {}
-
-            zwp_text_input_v3::Event::PreeditString { text, .. } => {
-                state.composing.text = text;
-            }
-
-            zwp_text_input_v3::Event::CommitString { text } => {
-                state.composing.committed = text;
-            }
-
-            zwp_text_input_v3::Event::Done { .. } => {
-                let text = state.composing.text.take().unwrap_or_default();
-
-                if let Some(text) = state.composing.committed.take() {
-                    state.events.push(Event::Committed { text });
-                }
-
-                state.compose(text);
             }
 
             _ => {}

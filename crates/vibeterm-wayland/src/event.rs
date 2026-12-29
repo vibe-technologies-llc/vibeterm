@@ -100,3 +100,9 @@ pub enum Event {
     Dragged(Dragged),
     Offered { at: Option<(f64, f64)> },
 }
+
+impl Event {
+    pub(crate) fn is_composed(&self) -> bool {
+        matches!(self, Self::Composing { .. } | Self::Committed { .. })
+    }
+}

@@ -23,7 +23,9 @@ paths:
   compositor's rate.
 - **Input methods** through text-input-v3, the text being composed drawn at the cursor. The compositor answers
   each commit with a done, so `compose_at` commits only a place that changed: to answer a done with a commit
-  is a loop without end.
+  is a loop without end. The process has one text input (`Clerk`), as compositors built on wlroots serve only one, and what it
+  says is led to the window with the keys, where the text composed comes before the keys struck after it
+  (`is_composed`).
 - **The clipboard is read and written without waiting**: a slow or silent peer on the pipe never holds the
   window thread. What we copied ourselves is pasted without asking the compositor.
 - **What is dropped goes to the pane under it**, where it was let go of and not where the keys were (`Source::Dropped`),

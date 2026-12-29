@@ -30,9 +30,7 @@ use wayland_protocols::{
         linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
         presentation_time::client::wp_presentation::WpPresentation,
         primary_selection::zv1::client::zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
-        text_input::zv3::client::{
-            zwp_text_input_manager_v3::ZwpTextInputManagerV3, zwp_text_input_v3::ZwpTextInputV3,
-        },
+        text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3,
         viewporter::client::wp_viewporter::WpViewporter,
     },
     xdg::{
@@ -166,7 +164,6 @@ pub struct Window {
     data_manager: WlDataDeviceManager,
     mailed: Receiver<Event>,
     primary: Option<ZwpPrimarySelectionDeviceManagerV1>,
-    input: Option<ZwpTextInputV3>,
     pointer_shape: Option<(PointerShape, u32)>,
     arriving: Receiver<Arrived>,
     connection: Connection,
@@ -259,10 +256,9 @@ impl Window {
         let primary = globals
             .bind::<ZwpPrimarySelectionDeviceManagerV1, _, _>(&handle, 1..=1, ())
             .ok();
-        let input = globals
+        let inputs = globals
             .bind::<ZwpTextInputManagerV3, _, _>(&handle, 1..=1, ())
-            .ok()
-            .map(|manager| manager.get_text_input(&seat, &handle, ()));
+            .ok();
 
         let carriers = globals
             .bind::<XdgToplevelDragManagerV1, _, _>(&handle, 1..=1, ())
@@ -301,7 +297,13 @@ impl Window {
             &seat,
             &data_manager,
             primary.as_ref(),
+            inputs.as_ref(),
         );
+
+        if let Some(inputs) = inputs {
+            inputs.destroy();
+        }
+
         surface.commit();
         state.surface = Some(surface);
 
@@ -322,7 +324,6 @@ impl Window {
             data_manager,
             mailed,
             primary,
-            input,
             pointer_shape: None,
             arriving,
             connection,
@@ -366,7 +367,12 @@ impl Window {
         let now = Instant::now();
 
         self.state.repeat_what_is_held(now);
-        self.state.events.extend(self.mailed.try_iter());
+
+        let (composed, others): (Vec<Event>, Vec<Event>) =
+            self.mailed.try_iter().partition(Event::is_composed);
+
+        self.state.events.splice(..0, composed);
+        self.state.events.extend(others);
         self.state
             .events
             .extend(self.arriving.try_iter().map(Event::Arrived));
@@ -571,18 +577,10 @@ impl Window {
         clerk.paste(clipboard, arrived, waker)
     }
 
-    pub fn compose_at(&mut self, x: i32, y: i32, width: i32, height: i32) {
-        let place = Some((x, y, width, height));
-
-        if place == self.state.composes_at {
-            return;
-        }
-
-        if let Some(input) = self.input.as_ref().filter(|_| self.state.has_input_method) {
-            self.state.composes_at = place;
-            input.set_cursor_rectangle(x, y, width, height);
-            input.commit();
-        }
+    pub fn compose_at(&self, x: i32, y: i32, width: i32, height: i32) {
+        self.state
+            .clerk
+            .compose_at(self.surface(), (x, y, width, height));
     }
 
     pub fn ask_for_attention(&self) {
@@ -619,10 +617,6 @@ impl Drop for Window {
 
         if let Some(veil) = &self.canvas.veil {
             veil.destroy();
-        }
-
-        if let Some(input) = &self.input {
-            input.destroy();
         }
 
         if let Some(manager) = &self.primary {

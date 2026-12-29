@@ -18,10 +18,8 @@ The milestones are in order, and so are the items within each.
 
 What only use on real desktops shows. Done when nothing here is a guess any more.
 
-- [S] Other compositors: Mutter, Sway, Hyprland, niri. Only KWin was tried, and so were tabs dragged between
-  windows, which go another way where `xdg_toplevel_drag_manager_v1` is missing.
-- [M] One text input for the process and not for each window, its events led to the window they are for. By the source
-  of wlroots a second window otherwise goes without an input method on Sway.
+- [S] Other compositors: Mutter, Hyprland, niri, and Sway beyond its input methods. Only KWin was tried, and so were tabs
+  dragged between windows, which go another way where `xdg_toplevel_drag_manager_v1` is missing.
 - [S] Input methods with IBus; Fcitx was tried in KWin with Pinyin and Anthy, in the terminal and in the palette.
 - [S] Orca itself, by someone who uses it. What it is told was read back over AT-SPI by a script.
 - [S] Longer harness sessions recorded, with an account: Gemini CLI, and Claude Code at work with pictures. The first

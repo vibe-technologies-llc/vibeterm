@@ -17,11 +17,17 @@ use wayland_client::{
         wl_surface::WlSurface,
     },
 };
-use wayland_protocols::wp::primary_selection::zv1::client::{
-    zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
-    zwp_primary_selection_device_v1::{self, ZwpPrimarySelectionDeviceV1},
-    zwp_primary_selection_offer_v1::{self, ZwpPrimarySelectionOfferV1},
-    zwp_primary_selection_source_v1::{self, ZwpPrimarySelectionSourceV1},
+use wayland_protocols::wp::{
+    primary_selection::zv1::client::{
+        zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
+        zwp_primary_selection_device_v1::{self, ZwpPrimarySelectionDeviceV1},
+        zwp_primary_selection_offer_v1::{self, ZwpPrimarySelectionOfferV1},
+        zwp_primary_selection_source_v1::{self, ZwpPrimarySelectionSourceV1},
+    },
+    text_input::zv3::client::{
+        zwp_text_input_manager_v3::ZwpTextInputManagerV3,
+        zwp_text_input_v3::{self, ContentHint, ContentPurpose, ZwpTextInputV3},
+    },
 };
 
 use crate::{
@@ -68,6 +74,15 @@ impl AnyOffer {
     }
 }
 
+#[derive(Debug, Default)]
+struct Composing {
+    on: Option<WlSurface>,
+    at: Option<(i32, i32, i32, i32)>,
+    text: Option<String>,
+    committed: Option<String>,
+    shown: String,
+}
+
 #[derive(Debug)]
 pub(crate) struct Addressee {
     pub surface: WlSurface,
@@ -80,6 +95,8 @@ pub(crate) struct Addressee {
 pub(crate) struct Desk {
     data: Option<WlDataDevice>,
     primary: Option<ZwpPrimarySelectionDeviceV1>,
+    input: Option<ZwpTextInputV3>,
+    composing: Composing,
     windows: Vec<Addressee>,
     texts: HashMap<Clipboard, Arc<str>>,
     offers: HashMap<Clipboard, (AnyOffer, Offered)>,
@@ -114,6 +131,7 @@ impl Clerk {
         seat: &WlSeat,
         data: &WlDataDeviceManager,
         primary: Option<&ZwpPrimarySelectionDeviceManagerV1>,
+        inputs: Option<&ZwpTextInputManagerV3>,
     ) {
         let mut office = self.office.lock();
 
@@ -127,14 +145,40 @@ impl Clerk {
         if desk.primary.is_none() {
             desk.primary = primary.map(|primary| primary.get_device(seat, &handle, ()));
         }
+
+        if desk.input.is_none() {
+            desk.input = inputs.map(|inputs| inputs.get_text_input(seat, &handle, ()));
+        }
     }
 
     pub fn forget_the_window(&self, surface: &WlSurface) {
-        self.office
-            .lock()
-            .desk
-            .windows
-            .retain(|window| window.surface != *surface);
+        let desk = &mut self.office.lock().desk;
+
+        desk.windows.retain(|window| window.surface != *surface);
+
+        if desk.composing.on.as_ref() == Some(surface) {
+            desk.composing = Composing::default();
+        }
+    }
+
+    pub fn compose_at(&self, on: &WlSurface, at: (i32, i32, i32, i32)) {
+        let mut office = self.office.lock();
+
+        let Desk {
+            input, composing, ..
+        } = &mut office.desk;
+
+        if composing.on.as_ref() != Some(on) || composing.at == Some(at) {
+            return;
+        }
+
+        if let Some(input) = input {
+            let (x, y, width, height) = at;
+
+            composing.at = Some(at);
+            input.set_cursor_rectangle(x, y, width, height);
+            input.commit();
+        }
     }
 
     pub fn copy(&self, from: &WlDataDeviceManager, text: &str, serial: u32) {
@@ -389,7 +433,68 @@ impl Dispatch<WlDataDevice, ()> for Desk {
     }
 }
 
+impl Dispatch<ZwpTextInputV3, ()> for Desk {
+    fn event(
+        desk: &mut Self,
+        input: &ZwpTextInputV3,
+        event: zwp_text_input_v3::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_text_input_v3::Event::Enter { surface } => {
+                desk.composing = Composing {
+                    on: Some(surface),
+                    ..Composing::default()
+                };
+                input.enable();
+                input.set_content_type(ContentHint::None, ContentPurpose::Terminal);
+                input.commit();
+            }
+
+            zwp_text_input_v3::Event::Leave { .. } => {
+                input.disable();
+                input.commit();
+                desk.compose(String::new());
+                desk.composing = Composing::default();
+            }
+
+            zwp_text_input_v3::Event::PreeditString { text, .. } => {
+                desk.composing.text = text;
+            }
+
+            zwp_text_input_v3::Event::CommitString { text } => {
+                desk.composing.committed = text;
+            }
+
+            zwp_text_input_v3::Event::Done { .. } => {
+                let text = desk.composing.text.take().unwrap_or_default();
+
+                if let Some(text) = desk.composing.committed.take()
+                    && let Some(on) = &desk.composing.on
+                {
+                    desk.tell(on, Event::Committed { text });
+                }
+
+                desk.compose(text);
+            }
+
+            _ => {}
+        }
+    }
+}
+
 impl Desk {
+    fn compose(&mut self, text: String) {
+        if text != self.composing.shown
+            && let Some(on) = &self.composing.on
+        {
+            self.tell(on, Event::Composing { text: text.clone() });
+            self.composing.shown = text;
+        }
+    }
+
     fn window_of(&self, surface: &WlSurface) -> Option<&Addressee> {
         self.windows
             .iter()
