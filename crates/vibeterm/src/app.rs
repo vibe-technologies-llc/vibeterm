@@ -181,6 +181,7 @@ struct App {
     search: Option<Search>,
     palette: Option<Palette<Choice>>,
     panel: Option<Box<Panel>>,
+    panel_aside: Option<Box<Panel>>,
     labels: Option<by_letters::Labelling>,
     seeker: Seeker,
     hosts: Vec<String>,
@@ -462,6 +463,7 @@ impl App {
             on_the_taskbar: None,
             looks_after_at: None,
             panel: None,
+            panel_aside: None,
             labels: None,
             seeker,
             hosts: Vec::new(),
@@ -670,6 +672,10 @@ impl App {
             voice.focus(is_focused);
         }
 
+        if !is_focused {
+            self.swallowed.clear();
+        }
+
         if is_focused {
             let focused = self.tabs.focused().id;
 
@@ -844,7 +850,7 @@ impl App {
     }
 
     fn go_to_a_notice(&mut self, pressed: Pressed) {
-        self.close_the_settings();
+        self.leave_the_settings();
         self.focus_pane(pressed.pane);
 
         if let Some(token) = pressed.token {
@@ -1004,7 +1010,8 @@ impl App {
 
     fn chrome_look(&self) -> ChromeLook {
         ChromeLook {
-            has_the_settings: self.panel.is_some(),
+            has_the_settings: self.panel.is_some() || self.panel_aside.is_some(),
+            is_in_the_settings: self.panel.is_some(),
             has_cards: self.has_cards(),
             ..self.extent.chrome_look()
         }

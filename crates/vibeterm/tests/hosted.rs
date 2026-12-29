@@ -1,5 +1,5 @@
 use std::{
-    env, fs, io,
+    env, fs,
     os::unix::{fs::DirBuilderExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -28,11 +28,15 @@ shell = "/bin/sh"
 blink = false
 "#;
 
-pub struct Hosted {
+struct Kept {
     folder: PathBuf,
-    compositor: Child,
+    compositor: Option<Child>,
     terminal: Option<Child>,
+}
+
+pub struct Hosted {
     pub hands: Hands,
+    kept: Kept,
 }
 
 impl Hosted {
@@ -62,62 +66,68 @@ impl Hosted {
     fn empty() -> Option<Self> {
         let is_required =
             env::var_os("VIBETERM_WINDOW_TESTS").is_some_and(|said| said == "required");
-        let folder = env::temp_dir().join(format!("vibeterm-hosted-{}", std::process::id()));
+        let is_there = [BUS, COMPOSITOR]
+            .iter()
+            .all(|program| is_installed(program));
 
+        if !is_there && !is_required {
+            return None;
+        }
+
+        let folder = env::temp_dir().join(format!("vibeterm-hosted-{}", std::process::id()));
         let mut private = fs::DirBuilder::new();
 
         private.mode(0o700).create(&folder).unwrap();
+
+        let mut kept = Kept {
+            folder: folder.clone(),
+            compositor: None,
+            terminal: None,
+        };
+
         fs::create_dir(folder.join("vibeterm")).unwrap();
         fs::write(folder.join("vibeterm/config.toml"), SETTINGS).unwrap();
 
-        let started = within(&folder, Command::new(BUS))
-            .args(["--", COMPOSITOR])
-            .args(["--virtual", "--width", "1200", "--height", "800"])
-            .args(["--no-lockscreen", "--socket", SOCKET])
-            .env("KWIN_WAYLAND_NO_PERMISSION_CHECKS", "1")
-            .stderr(fs::File::create(folder.join("compositor.log")).unwrap())
-            .spawn();
-
-        let mut compositor = match started {
-            Err(error) if error.kind() == io::ErrorKind::NotFound && !is_required => {
-                fs::remove_dir_all(&folder).unwrap();
-                return None;
-            }
-
-            started => started.unwrap(),
-        };
-
+        let compositor = kept.compositor.insert(
+            within(&folder, Command::new(BUS))
+                .args(["--", COMPOSITOR])
+                .args(["--virtual", "--width", "1200", "--height", "800"])
+                .args(["--no-lockscreen", "--socket", SOCKET])
+                .env("KWIN_WAYLAND_NO_PERMISSION_CHECKS", "1")
+                .stderr(fs::File::create(folder.join("compositor.log")).unwrap())
+                .spawn()
+                .unwrap(),
+        );
         let socket = folder.join(SOCKET);
+
         let hands = soon(|| {
             assert!(compositor.try_wait().unwrap().is_none());
             Hands::laid_on(&socket)
         });
 
-        Some(Self {
-            folder,
-            compositor,
-            terminal: None,
-            hands,
-        })
+        Some(Self { hands, kept })
     }
 
     #[track_caller]
     fn open(&mut self, arguments: &[&str]) {
-        let started = within(&self.folder, Command::new(env!("CARGO_BIN_EXE_vibeterm")))
-            .arg("--alone")
-            .args(arguments)
-            .env("WAYLAND_DISPLAY", SOCKET)
-            .env("OUT", &self.folder)
-            .stderr(fs::File::create(self.path("terminal.log")).unwrap())
-            .spawn()
-            .unwrap();
+        let started = within(
+            &self.kept.folder,
+            Command::new(env!("CARGO_BIN_EXE_vibeterm")),
+        )
+        .arg("--alone")
+        .args(arguments)
+        .env("WAYLAND_DISPLAY", SOCKET)
+        .env("OUT", &self.kept.folder)
+        .stderr(fs::File::create(self.path("terminal.log")).unwrap())
+        .spawn()
+        .unwrap();
 
-        self.terminal = Some(started);
+        self.kept.terminal = Some(started);
         self.wait_for_windows(1);
     }
 
     pub fn path(&self, name: &str) -> PathBuf {
-        self.folder.join(name)
+        self.kept.folder.join(name)
     }
 
     #[track_caller]
@@ -126,7 +136,8 @@ impl Hosted {
             let frames = self.hands.frames();
 
             assert!(
-                self.terminal
+                self.kept
+                    .terminal
                     .as_mut()
                     .unwrap()
                     .try_wait()
@@ -157,27 +168,35 @@ impl Hosted {
     }
 
     pub fn wait_for_the_end(&mut self) -> bool {
-        let terminal = self.terminal.as_mut().unwrap();
+        let terminal = self.kept.terminal.as_mut().unwrap();
 
         soon(|| terminal.try_wait().unwrap()).success()
     }
 }
 
-impl Drop for Hosted {
+impl Drop for Kept {
     fn drop(&mut self) {
-        for child in self.terminal.iter_mut().chain([&mut self.compositor]) {
+        for child in self.terminal.iter_mut().chain(&mut self.compositor) {
             let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
             let _ = child.wait();
         }
 
         if thread::panicking() {
             for log in ["compositor.log", "terminal.log"] {
-                eprintln!("{}", fs::read_to_string(self.path(log)).unwrap_or_default());
+                eprintln!(
+                    "{}",
+                    fs::read_to_string(self.folder.join(log)).unwrap_or_default()
+                );
             }
         }
 
         let _ = fs::remove_dir_all(&self.folder);
     }
+}
+
+fn is_installed(program: &str) -> bool {
+    env::var_os("PATH")
+        .is_some_and(|path| env::split_paths(&path).any(|folder| folder.join(program).is_file()))
 }
 
 fn within(folder: &Path, mut command: Command) -> Command {

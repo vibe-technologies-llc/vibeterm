@@ -17,6 +17,7 @@ pub enum Part {
     CloseTab(TabId),
     OpenTab,
     Settings,
+    SettingsTab,
     LeaveSettings,
     Minimize,
     Maximize,
@@ -31,6 +32,7 @@ pub struct ChromeLook {
     pub is_maximized: bool,
     pub is_active: bool,
     pub has_the_settings: bool,
+    pub is_in_the_settings: bool,
     pub has_cards: bool,
 }
 
@@ -62,7 +64,7 @@ struct Seen<'a> {
 
 impl Seen<'_> {
     fn is_focused(&self, tab: &Tab) -> bool {
-        !self.look.has_the_settings && self.held.unwrap_or(self.tabs.focused().id) == tab.id
+        !self.look.is_in_the_settings && self.held.unwrap_or(self.tabs.focused().id) == tab.id
     }
 
     fn ground(&self, wear: &Wear) -> Rgb {
@@ -71,6 +73,10 @@ impl Seen<'_> {
         } else {
             wear.ground
         }
+    }
+
+    fn is_at_the_settings(&self) -> bool {
+        matches!(self.pointed, Some(Part::SettingsTab | Part::LeaveSettings))
     }
 
     fn is_pointed(&self, tab: &Tab) -> bool {
@@ -221,7 +227,7 @@ impl Chrome {
 
     fn draw_buttons(&self, radius: f32, ground: Rgb, seen: &Seen<'_>, on: &mut Sketch<'_>) {
         for (part, rect) in &self.parts {
-            if !matches!(part, Part::Tab(_) | Part::LeaveSettings) {
+            if !matches!(part, Part::Tab(_) | Part::SettingsTab | Part::LeaveSettings) {
                 if *part == Part::OpenTab {
                     let at = (rect.x, rect.y);
 
@@ -365,6 +371,7 @@ mod tests {
         is_maximized: false,
         is_active: true,
         has_the_settings: false,
+        is_in_the_settings: false,
         has_cards: false,
     };
 
@@ -444,7 +451,9 @@ mod tests {
             let close = chrome.part_rect(Part::Settings).unwrap();
 
             assert_eq!(chrome.part_at(x, y), Some(Part::LeaveSettings));
+            assert_eq!(chrome.part_at(settings.x + 3.0, y), Some(Part::SettingsTab));
             assert!(settings.x >= chrome.strip.right() && settings.right() < close.x);
+            assert!(close.x - settings.right() < 16.0, "{width}");
         }
 
         assert_eq!(chrome(&tabs, WINDOW, LOOK).settings, None);
@@ -494,6 +503,48 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_focused_tab_can_always_be_closed_by_its_end() {
+        for (count, width) in [(1, 1140.0), (3, 1140.0), (40, 1140.0), (6, 320.0)] {
+            let mut tabs = Tabs::with_one("~".to_owned());
+
+            for _ in 1..count {
+                tabs.open_beside_the_focused(tab("~"));
+            }
+
+            let chrome = chrome(&tabs, Rect { width, ..WINDOW }, LOOK);
+            let focused = tabs.focused().id;
+
+            let placed = chrome
+                .tabs
+                .iter()
+                .find(|placed| placed.id == focused)
+                .unwrap();
+            let closing = placed.closing.unwrap();
+            let (x, y) = middle_of(closing);
+
+            assert!(closing.x > placed.rect.x + 24.0, "{count} {width}");
+            assert_eq!(chrome.part_at(x, y), Some(Part::CloseTab(focused)));
+        }
+    }
+
+    #[test]
+    fn a_tab_with_a_short_name_is_as_wide_focused_or_not() {
+        let mut tabs = Tabs::with_one("~".to_owned());
+
+        let first = tabs.focused().id;
+
+        tabs.open_beside_the_focused(tab("~"));
+
+        let width_of_the_first =
+            |tabs: &Tabs| chrome(tabs, WINDOW, LOOK).tab_rect(first).unwrap().width;
+        let behind = width_of_the_first(&tabs);
+
+        tabs.focus(first);
+
+        assert_eq!(width_of_the_first(&tabs), behind);
     }
 
     #[test]
@@ -606,6 +657,7 @@ mod tests {
             for has_the_settings in [false, true] {
                 let look = ChromeLook {
                     has_the_settings,
+                    is_in_the_settings: has_the_settings,
                     ..LOOK
                 };
                 let window = Rect { width, ..WINDOW };

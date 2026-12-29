@@ -107,7 +107,7 @@ impl App {
             .find(|pane| Named::Pane(*pane).is(id));
 
         if let Some(tab) = tab {
-            self.close_the_settings();
+            self.leave_the_settings();
             self.focus(tab);
         }
 

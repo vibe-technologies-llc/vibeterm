@@ -244,6 +244,10 @@ impl App {
     pub(super) fn take_out(&mut self, tab: TabId) -> Option<Moved> {
         let is_seen = self.tabs.focused().id == tab;
         let taken = self.tabs.tab(tab)?.clone();
+        let panes: Vec<PaneId> = taken.panes().iter().map(|pane| pane.id).collect();
+
+        self.take_leave_of(&panes);
+
         let open: Vec<(PaneId, Open)> = taken
             .panes()
             .iter()
@@ -268,10 +272,23 @@ impl App {
         Some(moved)
     }
 
+    fn take_leave_of(&mut self, panes: &[PaneId]) {
+        self.leave_the_search();
+
+        let told = self.told_the_focus.filter(|pane| panes.contains(pane));
+
+        if let Some(open) = told.and_then(|pane| self.open.get(&pane)) {
+            open.shell.tell_focus(false);
+            self.told_the_focus = None;
+        }
+    }
+
     pub(super) fn take_pane_out(&mut self, pane: PaneId) -> Option<Moved> {
         let tab = self.tabs.tab_of(pane)?;
         let is_seen = self.tabs.focused().id == tab;
         let had_the_keys = self.focused_pane() == pane;
+
+        self.take_leave_of(&[pane]);
 
         let moved = Moved {
             tab: self.tabs.tab_mut(tab)?.take_out(pane)?,

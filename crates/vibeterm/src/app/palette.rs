@@ -23,7 +23,7 @@ impl App {
         }
 
         self.leave_the_search();
-        self.close_the_settings();
+        self.leave_the_settings();
         self.palette = Some(Palette::of(self.choices()));
         self.seeker.ask(Wanted::Hosts);
         self.pointer.forget();
@@ -108,6 +108,8 @@ impl App {
 
     pub(super) fn type_in_the_palette(&mut self, event: &KeyEvent) {
         if let Some(palette) = &mut self.palette {
+            palette.fit(&self.layout.room, &self.measure);
+
             let picked = palette.typed(event);
 
             self.take_what_is_picked(picked);

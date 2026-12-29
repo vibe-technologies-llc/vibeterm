@@ -192,7 +192,7 @@ impl Stage {
         staged.is_answered = false;
 
         if was_still {
-            staged.has_changed = true;
+            staged.has_changed_beside = true;
             self.called.notify_one();
         }
     }

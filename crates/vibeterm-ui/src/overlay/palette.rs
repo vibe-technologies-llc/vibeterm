@@ -40,6 +40,7 @@ pub struct Palette<T> {
     shown: Vec<usize>,
     chosen: usize,
     first: usize,
+    rows: usize,
     is_opening: bool,
 }
 
@@ -60,6 +61,7 @@ impl<T: Clone> Palette<T> {
             entries,
             chosen: 0,
             first: 0,
+            rows: MOST_ROWS,
             is_opening: true,
         }
     }
@@ -74,6 +76,10 @@ impl<T: Clone> Palette<T> {
         self.shown
             .get(self.chosen)
             .map(|place| &self.entries[*place].means)
+    }
+
+    pub fn fit(&mut self, room: &Room, measure: &Measure) {
+        self.rows = rows_in(room, measure);
     }
 
     pub fn typed(&mut self, event: &KeyEvent) -> Picked<T> {
@@ -102,8 +108,8 @@ impl<T: Clone> Palette<T> {
                 self.chosen + 1
             }),
             Key::Letter('n') if is_control => self.step((self.chosen + 1).min(last)),
-            Key::PageUp => self.step(self.chosen.saturating_sub(MOST_ROWS)),
-            Key::PageDown => self.step((self.chosen + MOST_ROWS).min(last)),
+            Key::PageUp => self.step(self.chosen.saturating_sub(self.rows)),
+            Key::PageDown => self.step((self.chosen + self.rows).min(last)),
 
             _ => {
                 let before = self.field.text.clone();
@@ -142,11 +148,11 @@ impl<T: Clone> Palette<T> {
 
     fn step(&mut self, to: usize) {
         self.chosen = to;
-        self.first = self.first.clamp((to + 1).saturating_sub(MOST_ROWS), to);
+        self.first = self.first.clamp((to + 1).saturating_sub(self.rows), to);
     }
 
     pub fn scroll(&mut self, down: i32) {
-        let most = self.shown.len().saturating_sub(MOST_ROWS);
+        let most = self.shown.len().saturating_sub(self.rows);
 
         self.first = self.first.saturating_add_signed(down as isize).min(most);
     }
@@ -195,11 +201,7 @@ impl<T: Clone> Palette<T> {
         let row = measure.of(ROW).max(measure.plain.height);
         let foot = measure.of(FOOT);
 
-        let most = (((room.window.height - head) / row) as usize)
-            .saturating_sub(3)
-            .max(1);
-
-        let rows = self.shown.len().clamp(1, MOST_ROWS).min(most) as f32;
+        let rows = self.shown.len().clamp(1, rows_in(room, measure)) as f32;
         let height = head + rows * row + foot;
 
         let card = room.palette(WIDTH, height, measure);
@@ -290,6 +292,13 @@ impl<T: Clone> Palette<T> {
     }
 }
 
+fn rows_in(room: &Room, measure: &Measure) -> usize {
+    let row = measure.of(ROW).max(measure.plain.height);
+    let left = (room.window.height - measure.of(HEAD)) / row;
+
+    (left as usize).saturating_sub(3).clamp(1, MOST_ROWS)
+}
+
 impl<T> Entry<T> {
     fn distance_from(&self, words: &str) -> Option<usize> {
         let text = self.text.to_lowercase();
@@ -375,7 +384,7 @@ mod tests {
 
     use super::{Entry, Palette, Picked};
     use crate::{
-        Icon, Shape, Sketch, Tabs, Wear,
+        Icon, Rect, Room, Shape, Sketch, Tabs, Wear,
         overlay::tests::{WINDOW, measure, room},
     };
 
@@ -464,6 +473,38 @@ mod tests {
         palette.scroll(90);
 
         assert_eq!(palette.first, 31);
+    }
+
+    #[test]
+    fn a_choice_stays_in_sight_in_a_window_with_room_for_few_rows() {
+        let entries = (0..30)
+            .map(|number| entry(&number.to_string(), ""))
+            .collect();
+        let mut palette = Palette::of(entries);
+        let whole = room(&Tabs::with_one("one".to_owned()), None);
+        let low = Room {
+            window: Rect {
+                height: 300.0,
+                ..whole.window
+            },
+            ..whole
+        };
+
+        palette.fit(&low, &measure());
+
+        for _ in 0..8 {
+            palette.typed(&press(Key::Down));
+        }
+
+        let laid = palette.laid_out(&low, &measure());
+        let rows = (laid.list.height / laid.row).round() as usize;
+
+        assert!(rows < 8);
+        assert!((palette.first..palette.first + rows).contains(&palette.chosen));
+
+        palette.scroll(90);
+
+        assert_eq!(palette.first, 30 - rows);
     }
 
     #[test]

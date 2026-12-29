@@ -222,8 +222,29 @@ fn keys_that_go_to_a_tab_leave_the_settings_for_it() {
 }
 
 #[test]
+fn the_settings_stay_a_tab_when_another_is_gone_to() {
+    let Some(mut hosted) = Hosted::with_a_shell() else {
+        return;
+    };
+
+    hosted.hands.say("echo up > $OUT/first\n");
+    hosted.wait_for("first", |text| text == "up\n");
+    hosted.hands.strike("ctrl+,");
+    hosted.hands.strike("ctrl+tab");
+    hosted.hands.say("echo here > $OUT/beside\n");
+    hosted.wait_for("beside", |text| text == "here\n");
+    hosted.hands.strike("ctrl+tab");
+    hosted.hands.say("echo lost > $OUT/lost\n");
+    hosted.hands.strike("ctrl+tab");
+    hosted
+        .hands
+        .say("[ -e $OUT/lost ] || echo kept > $OUT/back\n");
+    hosted.wait_for("back", |text| text == "kept\n");
+}
+
+#[test]
 fn a_tab_dragged_out_is_a_window_and_dragged_back_a_tab_again() {
-    const SECOND_TAB: (i32, i32) = (115, 22);
+    const SECOND_TAB: (i32, i32) = (160, 22);
     const FIRST_TAB: (i32, i32) = (40, 22);
 
     let Some(mut hosted) = Hosted::with_a_shell() else {
@@ -264,4 +285,39 @@ fn a_tab_dragged_out_is_a_window_and_dragged_back_a_tab_again() {
 
     hosted.hands.say("echo \"$tab back\" > $OUT/back\n");
     hosted.wait_for("back", |text| text == "two back\n");
+}
+
+#[test]
+fn what_was_copied_outlives_the_window_it_was_copied_in() {
+    let Some(mut hosted) = Hosted::with_a_shell() else {
+        return;
+    };
+
+    hosted.hands.say("echo up > $OUT/first\n");
+    hosted.wait_for("first", |text| text == "up\n");
+    hosted.hands.strike("ctrl+shift+n");
+
+    let frames = hosted.wait_for_windows(2);
+    let first = frames[0];
+    let second = frames[1];
+
+    hosted
+        .hands
+        .say("clear; yes abcdefg-wordy | head -c 6000 | tr '\\n' ' '; echo up > $OUT/second\n");
+    hosted.wait_for("second", |text| text == "up\n");
+    hosted.hands.point_at(
+        second.x + second.width * 2 / 3,
+        second.y + second.height / 2,
+    );
+    hosted.hands.click();
+    hosted.hands.click();
+    hosted.hands.strike("ctrl+shift+c");
+    hosted.hands.say("exit\n");
+
+    assert_eq!(hosted.wait_for_windows(1), [first]);
+
+    hosted.hands.say("echo ");
+    hosted.hands.strike("ctrl+shift+v");
+    hosted.hands.say(" > $OUT/pasted\n");
+    hosted.wait_for("pasted", |text| text == "abcdefg-wordy\n");
 }

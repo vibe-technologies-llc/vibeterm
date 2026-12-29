@@ -6,19 +6,52 @@ use vibeterm_ui::{Closed, Name, Pane, PaneId, Question, Tab, TabId};
 use vibeterm_vt::{CursorShape, Settings};
 
 use super::{App, Asking, Closing, NAME, Open};
-use crate::{error::Result, house::Opening, remote::Connection, shell::Shell};
+use crate::{
+    error::{Error, Result},
+    house::Opening,
+    remote::Connection,
+    shell::Shell,
+};
 
 impl App {
     pub(super) fn start_the_first(&mut self) -> Result<()> {
+        let is_usual = self.program.is_none();
         let program = self.program.take().unwrap_or_else(|| self.usual_program());
         let folder = self.first_folder.take();
         let waited_for_by = self.waited_for_by.take();
         let pane = self.focused_pane();
 
-        let shell = self.started(pane, &program, folder)?;
+        let shell = match self.started(pane, &program, folder.clone()) {
+            Err(error) if is_usual => self.start_another_shell(pane, folder, error)?,
+            started => started?,
+        };
 
         self.keep(pane, shell, waited_for_by);
         Ok(())
+    }
+
+    fn start_another_shell(
+        &mut self,
+        pane: PaneId,
+        folder: Option<PathBuf>,
+        error: Error,
+    ) -> Result<Arc<Shell>> {
+        let others = [
+            Program::shell_of_this_person(self.environment.as_deref()),
+            Program::shell(PathBuf::from("/bin/sh")),
+        ];
+        let started = others
+            .iter()
+            .find_map(|shell| self.started(pane, shell, folder.clone()).ok());
+
+        match started {
+            Some(shell) => {
+                self.say_what_failed(&error);
+                Ok(shell)
+            }
+
+            None => Err(error),
+        }
     }
 
     pub(super) fn usual_program(&self) -> Program {
@@ -209,6 +242,17 @@ impl App {
     }
 
     pub(super) fn focus_beside(&mut self, is_next: bool) {
+        let at_the_end = if is_next {
+            self.tabs.open().len() - 1
+        } else {
+            0
+        };
+
+        if self.panel_aside.is_some() && self.tabs.focused_place() == at_the_end {
+            self.open_settings();
+            return;
+        }
+
         if is_next {
             self.tabs.focus_the_next();
         } else {
@@ -257,7 +301,7 @@ impl App {
     }
 
     pub(super) fn after_a_change_of_tab(&mut self) {
-        self.close_the_settings();
+        self.leave_the_settings();
         self.leave_the_palette();
         self.leave_the_search();
         self.composing.clear();

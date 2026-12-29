@@ -1,4 +1,9 @@
-use std::{fs, sync::Arc, time::Instant};
+use std::{
+    fs::{self, File},
+    io::Write,
+    sync::Arc,
+    time::Instant,
+};
 
 use vibeterm_config::{Change, Config, Font, FontSize, Hinting, Said, Settings, Spacing};
 use vibeterm_core::KeyEvent;
@@ -37,15 +42,28 @@ impl App {
         }
 
         self.leave_the_search();
-        self.panel = Some(Box::default());
+        self.panel = Some(self.panel_aside.take().unwrap_or_default());
         self.lay_out();
         self.pointer.forget();
         self.is_stale = true;
         self.is_urgent = true;
     }
 
+    pub(super) fn leave_the_settings(&mut self) {
+        let asked = self.with_the_panel(Panel::let_go);
+
+        self.do_what_is_asked(asked.unwrap_or_default());
+
+        if let Some(panel) = self.panel.take() {
+            self.panel_aside = Some(panel);
+            self.lay_out();
+            self.is_stale = true;
+            self.is_urgent = true;
+        }
+    }
+
     pub(super) fn close_the_settings(&mut self) {
-        if self.panel.take().is_none() {
+        if self.panel.take().or(self.panel_aside.take()).is_none() {
             return;
         }
 
@@ -255,7 +273,14 @@ impl App {
         else {
             return;
         };
-        let is_taken = |name: &str| self.dress.themes.iter().any(|(taken, _)| taken == name);
+        let folder = &self.house.places.themes;
+        let is_taken = |name: &str| {
+            self.dress.themes.iter().any(|(taken, _)| taken == name)
+                || folder
+                    .join(format!("{name}.toml"))
+                    .symlink_metadata()
+                    .is_ok()
+        };
         let copied = (1..)
             .map(|number| match number {
                 1 => format!("{name}-copy"),
@@ -263,13 +288,13 @@ impl App {
             })
             .find(|name| !is_taken(name))
             .unwrap_or_default();
-        let path = self.house.places.themes.join(format!("{copied}.toml"));
+        let path = folder.join(format!("{copied}.toml"));
 
         let written = toml::to_string_pretty(&theme)
             .map_err(crate::error::Error::from)
             .and_then(|text| {
-                fs::create_dir_all(&self.house.places.themes)
-                    .and_then(|()| fs::write(&path, text))
+                fs::create_dir_all(folder)
+                    .and_then(|()| File::create_new(&path)?.write_all(text.as_bytes()))
                     .map_err(|source| crate::error::Error::WritingATheme {
                         path: path.clone(),
                         source,

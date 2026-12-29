@@ -56,6 +56,7 @@ pub struct Shell {
     terminal: Mutex<Terminal>,
     updated: Condvar,
     session: Session,
+    started: Instant,
     home: Mutex<Address>,
     asked: Mutex<Option<Asked>>,
     front: Mutex<Front>,
@@ -97,6 +98,7 @@ impl Shell {
             terminal: Mutex::new(Terminal::new(settings, colours)),
             updated: Condvar::new(),
             session,
+            started: Instant::now(),
             home: Mutex::new(home),
             asked: Mutex::default(),
             front: Mutex::default(),
@@ -135,6 +137,14 @@ impl Shell {
 
     pub fn terminal(&self) -> MutexGuard<'_, Terminal> {
         self.terminal.lock()
+    }
+
+    pub fn has_until_to_write(&self, now: Instant) -> Option<Instant> {
+        const LONGEST_WAIT: Duration = Duration::from_millis(120);
+
+        let until = self.started + LONGEST_WAIT;
+
+        (now < until && self.terminal.lock().has_nothing_to_show()).then_some(until)
     }
 
     pub fn look(

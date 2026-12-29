@@ -615,7 +615,7 @@ impl App {
     fn press_the_chrome(&mut self, part: Part, button: PointerButton, count: u32) {
         match (part, button) {
             (Part::Tab(tab), PointerButton::Left) => {
-                self.close_the_settings();
+                self.leave_the_settings();
                 self.focus(tab);
                 self.pointer.holding = Some(Holding::Tab(self.grip_on(tab)));
             }
@@ -624,12 +624,21 @@ impl App {
             | (Part::CloseTab(tab), PointerButton::Left) => self.ask_to_close(tab),
 
             (Part::OpenTab, PointerButton::Left) => {
-                self.close_the_settings();
+                self.leave_the_settings();
                 self.open_tab();
             }
 
             (Part::Settings, PointerButton::Left) => self.open_settings(),
-            (Part::LeaveSettings, PointerButton::Left) => self.close_the_settings(),
+
+            (Part::SettingsTab, PointerButton::Left) if self.panel.is_none() => {
+                self.open_settings();
+            }
+
+            (Part::LeaveSettings, PointerButton::Left)
+            | (Part::LeaveSettings | Part::SettingsTab, PointerButton::Middle) => {
+                self.close_the_settings();
+            }
+
             (Part::Minimize, PointerButton::Left) => self.window.minimize(),
             (Part::Close, PointerButton::Left) => self.ask_to_close_the_window(),
 
@@ -913,6 +922,7 @@ impl App {
         }
 
         if let Some(palette) = &mut self.palette {
+            palette.fit(&self.layout.room, &self.measure);
             palette.scroll(down.signum() as i32);
             self.is_stale = true;
             return;

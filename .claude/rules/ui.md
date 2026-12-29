@@ -39,7 +39,8 @@ paths:
 - **`Chrome`** is the strip above: the tabs and the window's buttons. It says which `Part` is under a point. Nothing
   that opens for a while changes the size of the terminal.
 - **A tab is one `State`**, worked out from its mark and its work, and its sign shows it. A title
-  has its middle cut, since a path differs at its end. A tab dragged is under the pointer (`Chrome::hold`) and the others make way.
+  has its middle cut, since a path differs at its end. A tab has a least width where there is room, and the focused one
+  always shows what closes it. A tab dragged is under the pointer (`Chrome::hold`) and the others make way.
 - **The focused tab is the terminal's own ground**, joined to it in one shape (`Moving::Joined`), and the
   others are words on the strip. A split tab shows its panes as a map, each in the colour of its state.
 - **The `Palette` finds everything by typing**: actions with their chords, tabs, themes, which are tried on as the
@@ -53,8 +54,9 @@ paths:
   It keeps the words of the program, and one that only says "password" is named by who asks. A `Secret` holds how many
   letters were typed and never which, and a program that says a star back for each is believed before that count.
 - **What is asked is laid out in a `Room`**: the window, what is under the strip, and the tab a question hangs from.
-- **The settings are a `Page` in place of the terminal**, with a tab of their own beside the others
-  (`Part::LeaveSettings`), and going to any other tab leaves them. The sections are at the left and one is shown at
+- **The settings are a `Page` in place of the terminal**, with a tab of their own at the right end
+  (`Part::SettingsTab`). Going to any other tab sets them aside as they are (`leave_the_settings`), and only their own end,
+  Escape or their chord closes them. The sections are at the left and one is shown at
   a time. A change is seen at once and written to the settings file. There is no Apply, and each setting has a way
   back to its default. Nothing can be set there that the file cannot say.
 - **Pointing changes nothing.** A theme is worn by a press or Enter, since a window that changes its colours under the
@@ -64,7 +66,8 @@ paths:
   fonts read for it are let go of with the page.
 - **Typing in the settings finds them** by name, by what they say and by their key in the file, and a chord
   struck finds the action it belongs to. The chords that go to a tab do that instead (`leave_the_settings_by`): the
-  settings stand after the last tab, so the next one is the first, and closing the tab closes them.
+  settings stand after the last tab, so the next one is the first, closing the tab closes them, and while they
+  are set aside going round comes by them.
 - **Everything is reached by the keyboard**, with the focus always seen where the keys go.
 - **All of it can be heard** (`Voice`), by a screen reader: the tabs, each terminal line by line with its caret, a message,
   and what has the keys in the settings, the palette, the search or a question, which each says of itself
@@ -82,7 +85,9 @@ paths:
   last had. What glides has a name (`Glider`), and a hover fades (`Sketch::glow`). A new part of the
   interface uses these and never a time of its own.
 - **Panes move with all they show** (`Tiling`): a new one pushes in from its outer edge and one closed folds away there,
-  one that fills the tab grows over the others, and another tab drifts in from its side. A program is told its new size
+  one that fills the tab grows over the others, and another tab drifts in from its side.
+  **Nothing blinks where a tab changes**: letters fade in only after the settings, and a new tab leaves the one before
+  it on screen until its shell writes (`has_until_to_write`). A program is told its new size
   once, at the start, and never a size in between.
 - **What a hand moves is never sprung**: a tab held, a slider, a page scrolled by a touchpad (`is_held`). Nor is
   anything while the window changes its size, or its scale (`Stand`).

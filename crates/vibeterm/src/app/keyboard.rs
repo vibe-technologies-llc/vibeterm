@@ -113,12 +113,15 @@ impl App {
             _ => return false,
         };
 
-        if goes_to.is_none_or(|place| place <= last) {
-            self.close_the_settings();
-        }
+        match goes_to {
+            None => self.close_the_settings(),
 
-        if let Some(place) = goes_to {
-            self.focus_at(place);
+            Some(place) if place <= last => {
+                self.leave_the_settings();
+                self.focus_at(place);
+            }
+
+            Some(_) => {}
         }
 
         true
@@ -514,7 +517,7 @@ impl App {
         let mut search = Search::default();
 
         self.leave_the_palette();
-        self.close_the_settings();
+        self.leave_the_settings();
 
         if let Some(text) = selected {
             search.field.insert(&text);

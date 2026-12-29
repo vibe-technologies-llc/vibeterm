@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use super::{NEAR, NEARLY_THERE, spring::Spring};
 use crate::{COMES, PaneId, Rect, Side, TabId};
 
-const DRIFTS: f32 = 26.0;
+const DRIFTS: f32 = 10.0;
 const GROWS_FROM: f32 = 0.08;
 const AN_EDGE: f32 = 16.0;
 
@@ -60,6 +60,13 @@ struct Placed {
     hangs_by: Option<Side>,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Drift {
+    from: f32,
+    fades: bool,
+    presence: Spring,
+}
+
 #[derive(Debug, Default)]
 pub struct Tiling {
     seen: Option<Seen>,
@@ -67,7 +74,7 @@ pub struct Tiling {
     pulled: Option<PaneId>,
     let_go_of: Option<PaneId>,
     placed: HashMap<PaneId, Placed>,
-    drift: Option<(f32, Spring)>,
+    drift: Option<Drift>,
     carded: Option<Spring>,
 }
 
@@ -85,6 +92,10 @@ impl Seen {
             (Self::Tab(..), Self::Settings) => true,
             (Self::Settings, _) => false,
         }
+    }
+
+    fn is_a_tab(self) -> bool {
+        matches!(self, Self::Tab(..))
     }
 }
 
@@ -184,7 +195,11 @@ impl Tiling {
                     -DRIFTS
                 };
 
-                (from * scale, Spring::resting(0.0))
+                Drift {
+                    from: from * scale,
+                    fades: !(before.is_a_tab() && tiles.seen.is_a_tab()),
+                    presence: Spring::resting(0.0),
+                }
             });
             self.let_go_of = None;
             self.carded = None;
@@ -219,8 +234,8 @@ impl Tiling {
             self.let_go_of = None;
         }
 
-        if let Some((_, presence)) = &mut self.drift {
-            if presence.go(1.0, step, COMES, NEARLY_THERE) {
+        if let Some(drift) = &mut self.drift {
+            if drift.presence.go(1.0, step, COMES, NEARLY_THERE) {
                 is_moving = true;
             } else {
                 self.drift = None;
@@ -325,10 +340,11 @@ impl Tiling {
     }
 
     fn drifted(&self) -> (f32, f32) {
-        self.drift.map_or((0.0, 1.0), |(from, presence)| {
-            let presence = presence.at.clamp(0.0, 1.0);
+        self.drift.map_or((0.0, 1.0), |drift| {
+            let presence = drift.presence.at.clamp(0.0, 1.0);
+            let seen = if drift.fades { presence } else { 1.0 };
 
-            ((from * (1.0 - presence)).round(), presence)
+            ((drift.from * (1.0 - presence)).round(), seen)
         })
     }
 }
@@ -392,7 +408,7 @@ fn outer_side(part: Rect, whole: Rect, left: Rect, near: f32) -> Option<Side> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Seen, Tile, Tiled, Tiles, Tiling};
+    use super::{DRIFTS, Seen, Tile, Tiled, Tiles, Tiling};
     use crate::{PaneId, Rect, TabId};
 
     const STEP: f32 = 1.0 / 60.0;
@@ -553,7 +569,8 @@ mod tests {
 
         let tile = watched.tile(other);
 
-        assert!(tile.moved.0 > 0.0 && tile.moved.0 <= 26.0 && tile.veil > 0.0);
+        assert!(tile.moved.0 > 0.0 && tile.moved.0 <= DRIFTS);
+        assert_eq!(tile.veil, 0.0);
         assert_eq!(tile.shown, WHOLE);
 
         while watched.see(Seen::Tab(second, 1), &[(other, WHOLE)], None) {}
@@ -565,6 +582,19 @@ mod tests {
 
         assert!(watched.tile(one).moved.0 < 0.0);
         assert_eq!(watched.tiling.tile_of(other), None);
+    }
+
+    #[test]
+    fn a_tab_fades_in_only_where_the_settings_were() {
+        let pane = PaneId::another();
+        let mut watched = Watched::at(&[(pane, WHOLE)]);
+
+        let tab = Seen::Tab(watched.tab, 0);
+
+        watched.see(Seen::Settings, &[], None);
+        watched.see(tab, &[(pane, WHOLE)], None);
+
+        assert!(watched.tile(pane).veil > 0.5);
     }
 
     #[test]

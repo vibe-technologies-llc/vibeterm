@@ -21,13 +21,14 @@ use vibeterm_wayland::Canvas;
 use crate::{
     beginning::Making,
     crew,
-    error::Result,
+    error::{Error, Result},
     motion::CursorGlide,
     news::{Herald, News},
     stage::{Frame, OnScreen, Stage, Turn, blink},
 };
 
-const MOST_REBUILDS: usize = 5;
+const MOST_REBUILDS: u32 = 5;
+const BEFORE_ANOTHER_DEVICE: Duration = Duration::from_millis(200);
 const BETWEEN_TRIES: Duration = Duration::from_millis(4);
 const A_FRAME_OF_PROGRESS: Duration = Duration::from_millis(16);
 const FIRST_STEP: f32 = 0.008;
@@ -95,29 +96,29 @@ impl Artist {
             .next(drawing.as_ref().and_then(|drawing| drawing.wakes_at))
         {
             let drawn = match &mut drawing {
-                Some(drawing) => drawing.draw(&turn, self),
+                Some(drawing) => drawing.draw(&turn, self).map_err(Error::from),
 
-                None => {
-                    let primed = making.primed(&self.canvas, &self.wanted)?;
-                    let made = drawing.insert(self.begin(primed, &turn.frame)?);
-
-                    made.draw(&turn, self)
-                }
+                None => making
+                    .primed(&self.canvas, &self.wanted)
+                    .map_err(Error::from)
+                    .and_then(|primed| self.begin(primed, &turn.frame))
+                    .and_then(|made| Ok(drawing.insert(made).draw(&turn, self)?)),
             };
 
             match drawn {
                 Ok(()) => rebuilds = 0,
 
-                Err(vibeterm_render::Error::Vulkan(error))
-                    if error.is_mended_by_a_new_device() && rebuilds < MOST_REBUILDS =>
-                {
+                Err(
+                    Error::Vulkan(error) | Error::Render(vibeterm_render::Error::Vulkan(error)),
+                ) if error.is_mended_by_a_new_device() && rebuilds < MOST_REBUILDS => {
                     tracing::warn!(error = &error as &dyn std::error::Error, "drawing anew");
                     rebuilds += 1;
+                    thread::sleep(BEFORE_ANOTHER_DEVICE * (rebuilds - 1));
                     drawing = None;
                     self.stage.draw_again();
                 }
 
-                Err(error) => return Err(error.into()),
+                Err(error) => return Err(error),
             }
         }
 
@@ -164,6 +165,12 @@ impl Seat {
 
 impl Drawing {
     fn draw(&mut self, turn: &Turn, artist: &mut Artist) -> vibeterm_render::Result<()> {
+        let now = Instant::now();
+
+        self.wakes_at = None;
+
+        let meanwhile = self.until_a_shell_writes(turn, now);
+        let turn = meanwhile.as_ref().unwrap_or(turn);
         let frame = &*turn.frame;
         let writing = &frame.writing;
 
@@ -171,10 +178,6 @@ impl Drawing {
             self.written = writing.serial;
             self.renderer.write_with(&artist.fonts, &writing.hand);
         }
-
-        let now = Instant::now();
-
-        self.wakes_at = None;
 
         self.mover.begin(&frame.tiles, moment_of(frame, now));
         self.look(frame, now);
@@ -263,6 +266,51 @@ impl Drawing {
         }
 
         Ok(())
+    }
+
+    fn until_a_shell_writes(&mut self, turn: &Turn, now: Instant) -> Option<Turn> {
+        let frame = &turn.frame;
+        let before = self.before.as_ref().filter(|before| {
+            before.size == frame.size
+                && before.window == frame.window
+                && before.writing.serial == frame.writing.serial
+        })?;
+
+        let was_here = |pane: PaneId| {
+            before
+                .screens
+                .iter()
+                .any(|screen| screen.shell.pane == pane)
+        };
+
+        if before.screens.is_empty()
+            || frame
+                .screens
+                .iter()
+                .any(|screen| was_here(screen.shell.pane))
+        {
+            return None;
+        }
+
+        let until = frame
+            .screens
+            .iter()
+            .map(|screen| screen.shell.has_until_to_write(now))
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .max()?;
+        let meanwhile = Frame {
+            screens: before.screens.clone(),
+            tiles: before.tiles.clone(),
+            ..Frame::clone(frame)
+        };
+
+        self.wake_at(until);
+
+        Some(Turn {
+            frame: Arc::new(meanwhile),
+            ..turn.clone()
+        })
     }
 
     fn show_through(&mut self, frame: &Frame, now: Instant, artist: &Artist) {

@@ -17,6 +17,7 @@ const GAP: f32 = 2.0;
 const LEAST_TO_MOVE_BY: f32 = 60.0;
 const WIDEST: f32 = 260.0;
 const NARROWEST: f32 = 34.0;
+const NARROWEST_WITH_ROOM: f32 = 110.0;
 const LEFT: f32 = 10.0;
 const RIGHT: f32 = 10.0;
 const BETWEEN: f32 = 7.0;
@@ -81,9 +82,10 @@ pub fn laid_out(tabs: &Tabs, window: Rect, measure: &Measure, look: ChromeLook) 
         .open()
         .iter()
         .zip(widths)
-        .map(|(tab, width)| {
+        .enumerate()
+        .map(|(number, (tab, width))| {
             let rect = Rect::new(at.round(), top, width, tall);
-            let can_close = width > measure.of(3.0 * NARROWEST);
+            let can_close = number == place || width > measure.of(3.0 * NARROWEST);
 
             at += width + gap;
 
@@ -95,18 +97,22 @@ pub fn laid_out(tabs: &Tabs, window: Rect, measure: &Measure, look: ChromeLook) 
         })
         .collect();
 
-    let settings = look
-        .has_the_settings
-        .then(|| Rect::new(left + shown + gap, top, settings_width - gap, tall));
+    let settings = look.has_the_settings.then(|| {
+        let foot = measure.of(FOOT);
+        let width = settings_width - foot;
+
+        Rect::new((right - foot - width).round(), top, width, tall)
+    });
 
     if let Some(settings) = settings {
         parts.push((Part::LeaveSettings, closing_in(settings, measure)));
+        parts.push((Part::SettingsTab, settings));
     }
 
     parts.push((
         Part::OpenTab,
         Rect::new(
-            left + shown + settings_width + measure.of(FOOT) / 2.0,
+            left + shown + measure.of(FOOT) / 2.0,
             top + ((tall - button.1) / 2.0).round(),
             button.0,
             button.1,
@@ -140,7 +146,7 @@ fn closing_in(tab: Rect, measure: &Measure) -> Rect {
 }
 
 fn width_of_the_settings(measure: &Measure) -> f32 {
-    let around = measure.of(LEFT + STATE + BETWEEN + CLOSING + BETWEEN + GAP);
+    let around = measure.of(LEFT + STATE + BETWEEN + CLOSING + BETWEEN + FOOT);
 
     (around + measure.width_of(SETTINGS)).ceil()
 }
@@ -199,7 +205,10 @@ fn wanted(tab: &Tab, is_focused: bool, measure: &Measure) -> f32 {
     });
 
     (around + measure.width_of(&tab.name().what) + folder + percent + closing)
-        .min(measure.of(WIDEST) + closing)
+        .clamp(
+            measure.of(NARROWEST_WITH_ROOM),
+            measure.of(WIDEST) + closing,
+        )
         .ceil()
 }
 
@@ -209,20 +218,26 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     let foot = on.of(FOOT);
 
     on.fill(chrome.whole, wear.bar, 0.0);
-    on.clip_to(Some(Rect {
+
+    let up_to = |right: f32| Rect {
         x: chrome.strip.x - foot,
-        width: chrome
-            .settings
-            .map_or(chrome.strip.right(), |tab| tab.right())
-            - chrome.strip.x
-            + 2.0 * foot,
+        width: right - chrome.strip.x + 2.0 * foot,
         ..chrome.strip
-    }));
+    };
+    let tabs = up_to(chrome.strip.right());
+    let all = up_to(
+        chrome
+            .settings
+            .map_or(chrome.strip.right(), |tab| tab.right()),
+    );
+
+    on.clip_to(Some(tabs));
 
     chrome.draw_tabs(
         seen,
         on,
         |rect, is_held, on| {
+            on.clip_to(Some(all));
             on.moving(Moving::Joined {
                 who: Glider::Lens,
                 rect,
@@ -231,6 +246,7 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
                 radius: foot,
                 is_held,
             });
+            on.clip_to(Some(tabs));
         },
         |place, tab, placed, on| {
             let is_parted = place > 0
@@ -247,6 +263,7 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     );
 
     if let Some(settings) = chrome.settings {
+        on.clip_to(Some(all));
         draw_the_settings(settings, seen, on);
     }
 
@@ -264,12 +281,33 @@ fn draw_the_settings(tab: Rect, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     let left = icon.right() + on.of(BETWEEN);
     let closing = closing_in(tab, on.measure);
 
+    let is_focused = seen.look.is_in_the_settings;
+    let is_pointed = seen.is_at_the_settings();
+
+    let (behind, colour) = match (is_focused, is_pointed) {
+        (true, _) => (wear.ground, wear.text),
+        (_, true) => (wear.raised, wear.text),
+        _ => (wear.bar, wear.faint),
+    };
+    let sign = if is_focused { wear.accent_ink } else { colour };
+    let button = tab.inset(on.of(2.0));
+
     on.come(
         Coming::from(Entrance::SettingsTab, (0.0, 0.0))
             .at((tab.x, tab.y))
             .unfolding(tab.width),
     );
-    on.icon_within(icon, 14.0, Icon::Settings, wear.accent_ink, wear.ground);
+    on.glow(
+        Part::SettingsTab,
+        Rect {
+            height: button.height - on.of(1.0),
+            ..button
+        },
+        behind,
+        on.of(7.0),
+        is_pointed && !is_focused,
+    );
+    on.icon_within(icon, 14.0, Icon::Settings, sign, behind);
     on.left(
         Rect {
             x: left,
@@ -277,9 +315,13 @@ fn draw_the_settings(tab: Rect, seen: &Seen<'_>, on: &mut Sketch<'_>) {
             ..tab
         },
         SETTINGS,
-        Ink::of(wear.text, wear.ground),
+        Ink::of(colour, behind),
     );
-    draw_closing(Part::LeaveSettings, closing, wear.ground, seen, on);
+
+    if is_focused || is_pointed {
+        draw_closing(Part::LeaveSettings, closing, behind, seen, on);
+    }
+
     on.entered();
 }
 
