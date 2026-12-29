@@ -10,6 +10,7 @@ use crate::{
 };
 
 const ASCII: usize = 128;
+const MOST_JOINED: usize = 4096;
 const MANNERS: usize = 4;
 const NOT_A_LETTER: &str = "\u{fffd}";
 
@@ -191,6 +192,10 @@ impl Glyphs {
                 .map(|(column, glyph)| (*column, placed(glyph, with)))
                 .collect()
         });
+
+        if self.joined.len() == MOST_JOINED {
+            self.joined.clear();
+        }
 
         self.joined.insert(key, joined.clone());
         joined

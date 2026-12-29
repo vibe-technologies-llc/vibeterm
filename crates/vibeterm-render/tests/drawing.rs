@@ -305,3 +305,96 @@ fn an_inverse_cell_is_seen_on_an_inverse_screen_too() {
     assert_eq!(stand.middle_of(&pixels, 0, 0), colours.background);
     assert_eq!(stand.middle_of(&pixels, 0, 1), colours.foreground);
 }
+
+#[test]
+fn a_cursor_as_light_as_the_letters_is_seen_on_an_inverse_cell() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+
+    stand.write(b"\x1b]12;rgb:ff/ff/ff\x07\x1b]10;rgb:ff/ff/ff\x07\x1b[7m  \x1b[1;1H");
+
+    let pixels = stand.draw(&[]);
+
+    assert_ne!(
+        stand.middle_of(&pixels, 0, 0),
+        stand.middle_of(&pixels, 0, 1)
+    );
+}
+
+#[test]
+fn what_a_full_screen_program_paints_at_its_edge_goes_on_to_the_edge_of_the_pane() {
+    const PAPER: Rgb = Rgb::new(40, 44, 52);
+    const BAR: Rgb = Rgb::new(200, 10, 30);
+
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+    let ground = stand.terminal.colours().background;
+    let (width, height) = stand.size;
+    let at = |pixels: &[[u8; 4]], x: u32, y: u32| {
+        let [red, green, blue, _] = pixels[(y * width + x) as usize];
+
+        Rgb::new(red, green, blue)
+    };
+    let painted = b"\x1b[?25l\x1b[48;2;40;44;52m\x1b[2J\x1b[99;1H\x1b[48;2;200;10;30m\x1b[2K";
+
+    stand.write(painted);
+
+    let on_the_first_screen = stand.draw(&[]);
+
+    assert_eq!(at(&on_the_first_screen, 1, 1), ground);
+
+    stand.write(b"\x1b[m\x1b[?1049h");
+    stand.write(painted);
+    stand.write(b"\x1b[2;1H\x1b[48;2;1;2;3m \x1b[m");
+
+    let pixels = stand.draw(&[]);
+    let second_row = crate::INSET as u32 + stand.cell.height.get() * 3 / 2;
+
+    for (x, y) in [(1, 1), (width - 2, 1), (1, height / 2), (width / 2, 1)] {
+        assert_eq!(at(&pixels, x, y), PAPER, "{x} {y}");
+    }
+
+    for (x, y) in [
+        (1, height - 2),
+        (width - 2, height - 2),
+        (width / 2, height - 2),
+    ] {
+        assert_eq!(at(&pixels, x, y), BAR, "{x} {y}");
+    }
+
+    assert_eq!(at(&pixels, 1, second_row), PAPER);
+    assert_eq!(stand.middle_of(&pixels, 1, 0), Rgb::new(1, 2, 3));
+
+    stand.write(b"\x1b[m\x1b[?1049l");
+
+    let left_again = stand.draw(&[]);
+
+    assert_eq!(at(&left_again, 1, 1), ground);
+}
+
+#[test]
+fn a_card_keeps_its_round_corners_around_a_program_that_paints_them() {
+    const PAPER: Rgb = Rgb::new(40, 44, 52);
+
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+    let wear = stand.wear;
+    let width = stand.size.0;
+    let at = |pixels: &[[u8; 4]], x: u32, y: u32| {
+        let [red, green, blue, _] = pixels[(y * width + x) as usize];
+
+        Rgb::new(red, green, blue)
+    };
+
+    stand.write(b"\x1b[?1049h\x1b[?25l\x1b[48;2;40;44;52m\x1b[2J");
+    stand.carded = 1.0;
+
+    let pixels = stand.draw(&[]);
+
+    assert_eq!(at(&pixels, 0, 0), wear.floor);
+    assert_eq!(at(&pixels, width - 1, 0), wear.floor);
+    assert_eq!(at(&pixels, 4, 4), PAPER);
+}

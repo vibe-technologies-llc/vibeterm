@@ -9,11 +9,12 @@ use vibeterm_ui::{
     columns,
 };
 use vibeterm_vk::{Adapter, Batch, Clip, Look, Paint, Painted, Painter, PictureId, Quad};
-use vibeterm_vt::{Attributes, CursorSeen, CursorShape, Shown, Span, View};
+use vibeterm_vt::{Attributes, Colours, CursorSeen, CursorShape, Shown, Span, View};
 
 use crate::{
     Result,
     atlas::{Atlas, Slot},
+    edges::{Edges, runs_of},
     glyphs::{Glyphs, Room, Setting},
     inked::{inked, screen_ground},
     marks::{Annotation, Marks},
@@ -191,6 +192,7 @@ impl Written {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Laid {
+    view: u64,
     first: usize,
     rows: usize,
     columns: usize,
@@ -200,6 +202,7 @@ struct Laid {
 impl Laid {
     fn of(screen: &Screen<'_>, first: usize) -> Self {
         Self {
+            view: screen.view.id,
             first,
             rows: screen.view.rows.len(),
             columns: usize::from(screen.view.size.columns.get()),
@@ -294,14 +297,18 @@ impl Renderer {
         self.painter.wait()?;
         self.frame += 1;
 
+        let mut is_settled = false;
+
         for _ in 0..MOST_TRIES {
             self.compose(scene)?;
 
             if !self.atlas.has_dropped() {
+                is_settled = true;
                 break;
             }
 
             for (sheet, page) in self.atlas.take_dropped() {
+                self.atlas.empty(sheet, page);
                 self.cells.forget_page(sheet, page);
 
                 for glyphs in &mut self.interface {
@@ -324,7 +331,7 @@ impl Renderer {
         };
         let painted = self.painter.paint(&look, &self.batches)?;
 
-        self.is_all_stale = false;
+        self.is_all_stale = !is_settled;
         self.samples.end_a_frame();
         self.drop_pictures_unseen()?;
 
@@ -508,6 +515,8 @@ impl Renderer {
             self.cover(screen, scene, 1.0);
         }
 
+        self.draw_around_the_cells(laid, screen, scene);
+
         let between_lines = is_clipped.then_some(clip);
         let first = laid.first as u32;
 
@@ -559,6 +568,80 @@ impl Renderer {
         }
 
         Ok(())
+    }
+
+    fn draw_around_the_cells(&mut self, laid: Laid, screen: &Screen<'_>, scene: &Scene<'_>) {
+        let Some(edges) = Edges::of(screen.view) else {
+            return;
+        };
+
+        let cell = self.metrics().cell;
+        let width = cell.width.get() as f32;
+        let height = cell.height.get() as f32;
+        let radius = screen.rounding(scene.carded * self.scale);
+        let moved = [screen.moved.0, screen.moved.1];
+
+        let Rect { x, y, .. } = screen.on;
+        let whole = screen.within;
+        let right = x + laid.columns as f32 * width;
+        let bottom = y + f32::from(screen.view.size.rows.get()) * height;
+
+        let above = (y - whole.y).max(0.0);
+        let below = (whole.bottom() - bottom).max(0.0);
+        let before = (x - whole.x).max(0.0);
+        let after = (whole.right() - right).max(0.0);
+
+        let start = self.loose.len();
+        let mut fill = |rect: Rect, colour: Rgb| {
+            self.loose.push(Quad {
+                at: [rect.x, rect.y],
+                size: [rect.width, rect.height],
+                colour: packed(colour, u8::MAX),
+                ..Quad::default()
+            });
+        };
+
+        for (row, colours) in [(whole.y, &edges.above), (bottom, &edges.below)] {
+            let tall = if row == bottom { below } else { above };
+
+            for (first, count, colour) in runs_of(colours) {
+                let left = x + first as f32 * width;
+
+                fill(Rect::new(left, row, count as f32 * width, tall), colour);
+            }
+        }
+
+        for (column, colours) in [(whole.x, &edges.left), (right, &edges.right)] {
+            let wide = if column == right { after } else { before };
+
+            for (first, count, colour) in runs_of(colours) {
+                let top = y + first as f32 * height;
+
+                fill(Rect::new(column, top, wide, count as f32 * height), colour);
+            }
+        }
+
+        self.batch(start, None, Some(clip_of(screen.clip(whole))), moved);
+
+        let corners = [
+            (
+                Rect::new(whole.x, whole.y, before, above),
+                edges.left.first(),
+            ),
+            (Rect::new(right, whole.y, after, above), edges.right.first()),
+            (Rect::new(whole.x, bottom, before, below), edges.left.last()),
+            (Rect::new(right, bottom, after, below), edges.right.last()),
+        ];
+
+        for (corner, colour) in corners {
+            let Some(colour) = colour else {
+                continue;
+            };
+            let start = self.loose.len();
+
+            self.loose.push(boxed(whole, Tint::solid(*colour), radius));
+            self.batch(start, None, Some(clip_of(screen.clip(corner))), moved);
+        }
     }
 
     fn draw_edge(&mut self, screen: &Screen<'_>, scene: &Scene<'_>) {
@@ -677,7 +760,12 @@ impl Renderer {
 
             let rgba = shown.picture.rgba();
 
-            if let Some(id) = self.painter.add_picture((size.width, size.height), rgba)? {
+            let added = match self.painter.add_picture((size.width, size.height), rgba) {
+                Err(error) if error.is_for_want_of_memory() => None,
+                added => added?,
+            };
+
+            if let Some(id) = added {
                 self.pictures.insert(
                     shown.serial,
                     Held {
@@ -782,11 +870,17 @@ impl Renderer {
             &seen.highlights,
             &at,
         );
-        let colour = if vibeterm_ui::contrast(view.colours.cursor, ink.behind) < TOO_ALIKE {
-            view.colours.foreground
-        } else {
-            view.colours.cursor
-        };
+        let Colours {
+            cursor: own,
+            foreground,
+            background,
+            ..
+        } = view.colours;
+
+        let colour = [own, foreground, background]
+            .into_iter()
+            .find(|colour| vibeterm_ui::contrast(*colour, ink.behind) >= TOO_ALIKE)
+            .unwrap_or(ink.letter);
         let fill = |at: [f32; 2], size: [f32; 2]| Quad {
             at,
             size,

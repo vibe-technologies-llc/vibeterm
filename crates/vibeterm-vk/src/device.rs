@@ -35,6 +35,16 @@ impl Device {
         Err(Error::NoDevice)
     }
 
+    pub fn longest_side_of_an_image(&self) -> u32 {
+        let said = unsafe {
+            self.instance
+                .raw
+                .get_physical_device_properties(self.physical)
+        };
+
+        said.limits.max_image_dimension2_d
+    }
+
     fn created(
         instance: &Arc<Instance>,
         physical: vk::PhysicalDevice,

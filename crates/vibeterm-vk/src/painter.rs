@@ -16,6 +16,7 @@ use crate::{
 
 const CORNERS: u32 = 6;
 const FEWEST_QUADS: usize = 4096;
+const MOST_KEPT_STAGED: usize = 8 << 20;
 const OFFSCREEN_FORMAT: vk::Format = vk::Format::R8G8B8A8_SRGB;
 const FULLY_CLEAR: vk::ClearValue = vk::ClearValue {
     color: vk::ClearColorValue { float32: [0.0; 4] },
@@ -274,7 +275,6 @@ impl Painter {
 
             self.quads = Mapped::of(&self.device, count * size_of::<Quad>(), For::Quads)?;
             self.pipeline.read_quads_from(&self.quads);
-            self.quads.quads_mut().fill(Quad::NOTHING);
         }
 
         Ok(self.quads.quads_mut())
@@ -323,6 +323,10 @@ impl Painter {
         let is_whole = rgba.len() as u64 == u64::from(width) * u64::from(height) * 4;
 
         if !is_whole || width == 0 || height == 0 {
+            return Ok(None);
+        }
+
+        if width.max(height) > self.device.longest_side_of_an_image() {
             return Ok(None);
         }
 
@@ -439,6 +443,7 @@ impl Painter {
         self.is_in_flight = true;
         self.are_sheets_new = false;
         self.staged.clear();
+        self.staged.shrink_to(MOST_KEPT_STAGED);
         self.copies.clear();
 
         match (&self.target, taken) {

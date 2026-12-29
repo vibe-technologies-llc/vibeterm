@@ -63,7 +63,9 @@ impl Mapped {
                         .raw
                         .map_memory(memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty())
                 })
-                .and_then(|at| NonNull::new(at.cast()).ok_or(vk::Result::ERROR_MEMORY_MAP_FAILED))
+                .and_then(|at| {
+                    NonNull::new(at.cast::<u8>()).ok_or(vk::Result::ERROR_MEMORY_MAP_FAILED)
+                })
                 .map(|at| (memory, at))
                 .map_err(|error| {
                     unsafe { device.raw.free_memory(memory, None) };
@@ -72,13 +74,19 @@ impl Mapped {
         });
 
         match backed {
-            Ok((memory, at)) => Ok(Self {
-                raw,
-                memory,
-                at,
-                length,
-                device: Arc::clone(device),
-            }),
+            Ok((memory, at)) => {
+                if matches!(purpose, For::Quads) {
+                    unsafe { at.as_ptr().write_bytes(0, length) };
+                }
+
+                Ok(Self {
+                    raw,
+                    memory,
+                    at,
+                    length,
+                    device: Arc::clone(device),
+                })
+            }
 
             Err(error) => {
                 unsafe { device.raw.destroy_buffer(raw, None) };

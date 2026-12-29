@@ -556,7 +556,7 @@ fn read_coverage(face: &Installed) -> Coverage {
     let mut letters = Vec::new();
 
     font.charmap().enumerate(|letter, glyph| {
-        if glyph != 0 {
+        if glyph != 0 && letter <= u32::from(char::MAX) {
             letters.push(letter);
         }
     });

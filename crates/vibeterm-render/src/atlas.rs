@@ -101,6 +101,10 @@ impl Atlas {
         std::mem::take(&mut self.dropped)
     }
 
+    pub fn empty(&mut self, sheet: Sheet, page: u32) {
+        self.pages(sheet)[page as usize] = Page::default();
+    }
+
     pub fn has_dropped(&self) -> bool {
         !self.dropped.is_empty()
     }

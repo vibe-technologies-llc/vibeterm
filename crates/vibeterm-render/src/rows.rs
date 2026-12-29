@@ -51,6 +51,7 @@ impl RowQuads {
         let ground = screen_ground(view);
         let joins = glyphs.joins();
         let mut joined_until = 0;
+        let mut apart_until = 0;
 
         for (column, cell) in (0..).zip(seen.row.cells()) {
             let (ink, is_pointed) = highlighted(
@@ -86,22 +87,29 @@ impl RowQuads {
                 continue;
             }
 
-            if joins
-                && let Some(run) = run_from(column, ink, seen, view, at)
-                && let Some(joined) = glyphs.joined(&run, manner_of(cell.attributes), with)
-            {
-                joined_until = column + run.len() as u16;
+            let run = Some(column)
+                .filter(|column| joins && *column >= apart_until)
+                .and_then(|column| run_from(column, ink, seen, view, at));
 
-                for (place, slot) in joined.iter() {
-                    if let Some(slot) = slot {
-                        let x = x + f32::from(*place) * width;
+            if let Some(run) = run {
+                let end = column + run.len() as u16;
 
-                        self.glyphs
-                            .push(glyph_quad(slot, x, at.y, ink.letter, ink.behind, OPAQUE));
+                if let Some(joined) = glyphs.joined(&run, manner_of(cell.attributes), with) {
+                    joined_until = end;
+
+                    for (place, slot) in joined.iter() {
+                        if let Some(slot) = slot {
+                            let x = x + f32::from(*place) * width;
+
+                            self.glyphs
+                                .push(glyph_quad(slot, x, at.y, ink.letter, ink.behind, OPAQUE));
+                        }
                     }
+
+                    continue;
                 }
 
-                continue;
+                apart_until = end;
             }
 
             let slot = glyphs.cluster(

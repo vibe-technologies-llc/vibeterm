@@ -1,4 +1,5 @@
 mod atlas;
+mod edges;
 mod error;
 mod glyphs;
 mod icons;

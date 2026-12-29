@@ -34,6 +34,18 @@ pub enum Error {
 }
 
 impl Error {
+    pub fn is_for_want_of_memory(&self) -> bool {
+        matches!(
+            self,
+            Self::NoMemoryType
+                | Self::Vulkan {
+                    source: vk::Result::ERROR_OUT_OF_DEVICE_MEMORY
+                        | vk::Result::ERROR_OUT_OF_HOST_MEMORY,
+                    ..
+                }
+        )
+    }
+
     pub fn is_mended_by_a_new_device(&self) -> bool {
         matches!(self, Self::DeviceLost)
     }
