@@ -59,7 +59,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            pkg-config libwayland-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+            pkg-config libwayland-dev libvulkan1 mesa-vulkan-drivers \
+            fonts-dejavu-core fonts-noto-color-emoji
       - uses: taiki-e/install-action@v2.91.12
         with:
           tool: cargo-nextest

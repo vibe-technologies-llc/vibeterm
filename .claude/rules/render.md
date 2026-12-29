@@ -15,6 +15,8 @@ paths:
 - **`inked` resolves a cell's colours** through the theme, inverse and hidden included.
 - **A cell is as wide as the font's `0` and as tall as its line** (`Face::cell`), in whole pixels, so
   every glyph of a size falls on the same place of the pixel grid.
+- **A monospace font is one that writes letters** (`Fonts::monospace`). Noto Color Emoji calls itself
+  monospace and has digits, for its keycaps, so neither alone is believed.
 
 ## Decided
 

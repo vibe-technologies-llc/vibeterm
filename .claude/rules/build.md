@@ -29,15 +29,15 @@ tree, and tests over inputs that break it.
   `.config/nextest.toml` ends one that runs two minutes.
 - **A test that needs the outside world passes over itself without it**, and a variable set to
   `required` makes that a failure: `VIBETERM_VULKAN_TESTS` (a Vulkan device; llvmpipe will do) and
-  `VIBETERM_FONT_TESTS` (a monospace font). CI sets both.
+  `VIBETERM_FONT_TESTS` (a monospace font, and Noto Color Emoji). CI sets both.
 
 ## CI
 
 `.github/workflows/ci.yml` runs on `master` and on pull requests: `format`, `audit` and `test`, the last
-with Mesa's software Vulkan. Actions are pinned to a whole version. Stable Rust is
-updated first, since the runner's is often a release behind and the manifest is written for the current one. It builds for `x86-64-v2` through
-`RUSTFLAGS`, which overrides the `target-cpu=native` of `.cargo/config.toml`: a cached build must run on
-whatever machine the next run gets.
+with Mesa's software Vulkan. Actions are pinned to a whole version. Stable Rust is updated first, since
+the runner's is often a release behind and the manifests are written for the current one. It builds for
+`x86-64-v2` through `RUSTFLAGS`, which overrides the `target-cpu=native` of `.cargo/config.toml`: a cached
+build must run on whatever machine the next run gets.
 
 ## Profiles
 

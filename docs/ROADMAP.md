@@ -29,6 +29,8 @@ Done when vibeterm can be used to build vibeterm.
 - [L] Vulkan to the window: device, swapchain, one frame in flight, and everything built again when the
   swapchain or the device is lost (`render.md`).
 - [M] Glyphs: rasterizing, the atlas, fallback to other fonts for what the first one lacks.
+- [S] The monospace font the desktop prefers: `fontdb` keeps only the first family fontconfig lists, so
+  where that one is not installed the next is not tried, and any monospace font is taken.
 - [M] Cells drawn: backgrounds, glyphs, underlines and the cursor, from the damaged rows alone.
 - [M] The keyboard: keymap, compose, repeat, and the bytes xterm sends for each key.
 - [M] The loop: the threads, their wakings and the fair lock (`latency.md`).
