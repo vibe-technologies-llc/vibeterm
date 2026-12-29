@@ -1,15 +1,95 @@
 use std::{collections::BTreeMap, ops::Range};
 
+use unicode_width::UnicodeWidthChar;
+
 use crate::{
     More, Pen,
     cell::{BLANK, Cell, Span},
+    terminal::is_half_a_flag,
 };
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ended {
+    pub code: i32,
+    pub tenths: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Marks {
+    steps: u8,
+    ended: Ended,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Running,
+    WentWell,
+    Failed,
+}
+
+impl Marks {
+    pub const PROMPT: Self = Self::step(1);
+    pub const OUTPUT: Self = Self::step(1 << 1);
+    pub const WENT_WELL: Self = Self::step(1 << 2);
+    pub const FAILED: Self = Self::step(1 << 3);
+    pub const RUNNING: Self = Self::step(1 << 4);
+
+    const HOW: u8 = Self::WENT_WELL.steps | Self::FAILED.steps | Self::RUNNING.steps;
+
+    const fn step(steps: u8) -> Self {
+        Self {
+            steps,
+            ended: Ended { code: 0, tenths: 0 },
+        }
+    }
+
+    pub const fn ended(ended: Ended) -> Self {
+        Self {
+            steps: if ended.code == 0 {
+                Self::WENT_WELL.steps
+            } else {
+                Self::FAILED.steps
+            },
+            ended,
+        }
+    }
+
+    pub const fn has(self, other: Self) -> bool {
+        self.steps & other.steps == other.steps
+    }
+
+    pub const fn add(&mut self, other: Self) {
+        self.steps |= other.steps;
+
+        if other.steps & Self::HOW != 0 {
+            self.ended = other.ended;
+        }
+    }
+
+    pub const fn end_with(&mut self, how: Self) {
+        self.steps = self.steps & !Self::HOW | how.steps;
+        self.ended = how.ended;
+    }
+
+    pub const fn outcome(self) -> Option<Outcome> {
+        if self.has(Self::FAILED) {
+            Some(Outcome::Failed)
+        } else if self.has(Self::WENT_WELL) {
+            Some(Outcome::WentWell)
+        } else if self.has(Self::RUNNING) {
+            Some(Outcome::Running)
+        } else {
+            None
+        }
+    }
+}
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Row {
     pub(crate) cells: Vec<Cell>,
     pub(crate) more: BTreeMap<u16, More>,
     pub(crate) goes_on: bool,
+    pub(crate) marks: Marks,
 }
 
 impl Clone for Row {
@@ -18,6 +98,7 @@ impl Clone for Row {
             cells: self.cells.clone(),
             more: self.more.clone(),
             goes_on: self.goes_on,
+            marks: self.marks,
         }
     }
 
@@ -25,6 +106,7 @@ impl Clone for Row {
         self.cells.clone_from(&other.cells);
         self.more.clone_from(&other.more);
         self.goes_on = other.goes_on;
+        self.marks = other.marks;
     }
 }
 
@@ -34,6 +116,7 @@ impl Row {
             cells: vec![Cell::default(); columns],
             more: BTreeMap::new(),
             goes_on: false,
+            marks: Marks::default(),
         }
     }
 
@@ -43,6 +126,20 @@ impl Row {
 
     pub fn goes_on(&self) -> bool {
         self.goes_on
+    }
+
+    pub fn outcome(&self) -> Option<Outcome> {
+        self.marks.outcome()
+    }
+
+    pub fn is_a_prompt(&self) -> bool {
+        self.marks.has(Marks::PROMPT)
+    }
+
+    pub fn ended(&self) -> Option<Ended> {
+        self.outcome()
+            .filter(|outcome| *outcome != Outcome::Running)
+            .map(|_| self.marks.ended)
     }
 
     pub fn more(&self, column: u16) -> Option<&More> {
@@ -89,6 +186,7 @@ impl Row {
         self.cells.fill(with);
         self.more.clear();
         self.goes_on = false;
+        self.marks = Marks::default();
     }
 
     pub(crate) fn fill(&mut self, columns: Range<u16>, with: Cell) {
@@ -130,6 +228,62 @@ impl Row {
                 self.keep_more(column, pen.more());
             }
         }
+    }
+
+    pub(crate) fn write_run(
+        &mut self,
+        column: u16,
+        run: &str,
+        end: u16,
+        pen: &Pen,
+    ) -> (usize, u16) {
+        self.part_wide_letters_at(column);
+
+        let blank = pen.cell(BLANK, Span::One);
+        let last = usize::from(end);
+
+        let mut place = usize::from(column);
+        let mut taken = 0;
+
+        for letter in run.chars() {
+            let width = match letter {
+                ' '..='~' => 1,
+                _ if is_half_a_flag(letter) => break,
+
+                _ => match letter.width() {
+                    Some(width @ 1..=2) => width,
+                    _ => break,
+                },
+            };
+
+            if place + width > last {
+                break;
+            }
+
+            self.cells[place] = Cell { letter, ..blank };
+
+            if width == 2 {
+                self.cells[place].span = Span::Two;
+                self.cells[place + 1] = Cell {
+                    span: Span::SecondHalf,
+                    ..blank
+                };
+            }
+
+            place += width;
+            taken += letter.len_utf8();
+        }
+
+        if let Some(after) = self.cells.get_mut(place)
+            && place > usize::from(column)
+            && after.span == Span::SecondHalf
+        {
+            *after = Cell::blank_on(after.background);
+            self.more.remove(&(place as u16));
+        }
+
+        self.forget_more_in(column..place as u16);
+        (taken, place as u16)
     }
 
     pub(crate) fn write(&mut self, column: u16, letter: char, wide: bool, pen: &Pen) {
@@ -316,6 +470,7 @@ mod tests {
             let mut row = of("abcdefgh");
 
             row.write(2, '漢', true, &Pen::default());
+
             assert_eq!(text(&row), "ab漢efgh");
 
             row.write_plain(column, b"x", &Pen::default());

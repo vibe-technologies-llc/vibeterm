@@ -1,9 +1,9 @@
-use std::ops::Range;
+use std::{ops::Range, time::Instant};
 
 use vibeterm_core::{CellSize, GridSize, Position};
 use vibeterm_image::Place;
 
-use crate::{Colours, Row, terminal::Shown};
+use crate::{Colours, Outcome, Row, terminal::Shown};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CursorShape {
@@ -47,6 +47,7 @@ pub struct RowSeen {
     pub row: Row,
     pub highlights: Vec<Highlight>,
     pub has_changed: bool,
+    pub within: Option<Outcome>,
     pub(crate) held: Vec<Held>,
 }
 
@@ -59,9 +60,57 @@ pub struct View {
     pub colours: Colours,
     pub is_inverse: bool,
     pub pictures: Vec<Shown>,
-    pub lines_above: usize,
+    pub lines_above: f32,
     pub lines_kept: usize,
+    pub failed: Vec<f32>,
+    pub follows_commands: bool,
+    pub glides_at: Option<Instant>,
+    pub shift: u32,
+    pub is_moving: bool,
+    pub(crate) glide: Glide,
+    pub(crate) rows_above: u64,
     pub(crate) is_new: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Glide {
+    away: f64,
+    last: Option<Instant>,
+}
+
+impl Glide {
+    pub fn settle(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn moved_by(&mut self, lines: f64, most: f64, now: Instant) -> f64 {
+        const SLOWS_IN: f64 = 0.045;
+        const FIRST_STEP: f64 = 0.008;
+        const LONGEST_STEP: f64 = 0.05;
+        const NEAR_ENOUGH: f64 = 0.03;
+
+        self.away = (self.away - lines).clamp(-most, most);
+
+        if self.away == 0.0 {
+            self.last = None;
+            return 0.0;
+        }
+
+        let step = self.last.map_or(FIRST_STEP, |last| {
+            now.saturating_duration_since(last)
+                .as_secs_f64()
+                .min(LONGEST_STEP)
+        });
+
+        self.away *= (-step / SLOWS_IN).exp();
+        self.last = Some(now);
+
+        if self.away.abs() < NEAR_ENOUGH {
+            self.settle();
+        }
+
+        self.away
+    }
 }
 
 impl View {
@@ -74,8 +123,15 @@ impl View {
             colours: Colours::default(),
             is_inverse: false,
             pictures: Vec::new(),
-            lines_above: 0,
+            lines_above: 0.0,
             lines_kept: 0,
+            failed: Vec::new(),
+            follows_commands: false,
+            glides_at: None,
+            shift: 0,
+            is_moving: false,
+            glide: Glide::default(),
+            rows_above: 0,
             is_new: true,
         }
     }

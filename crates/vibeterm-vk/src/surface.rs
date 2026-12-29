@@ -33,6 +33,7 @@ impl Surface {
             .display(display.cast())
             .surface(pointer.cast());
         let maker = khr::wayland_surface::Instance::new(&instance.loader, &instance.raw);
+
         let raw = unsafe { maker.create_wayland_surface(&asked, None) }
             .map_err(Op::CreatingTheSurface.failed())?;
 

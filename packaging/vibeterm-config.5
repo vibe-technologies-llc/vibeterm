@@ -32,9 +32,54 @@ lists them.
 .B family
 The family to write with. Left out, it is the monospace font of the desktop.
 .TP
+.BR interface " = \(dqInter\(dq"
+The family of the tabs, the settings and what is asked. Where Inter is not installed, it is the sans\-serif font of the desktop.
+.TP
 .BR size " = 12"
-Its size in points, from 4 to 144.
+Its size in points, from 4 to 144. A point is 96/72 of a pixel, as in Alacritty.
+.TP
+.BR hinting " = \(dqdesktop\(dq"
+How firmly letters are fitted to the pixels.
+.B desktop
+does as fontconfig says, as other programs do,
+.B none
+leaves them as drawn,
+.B slight
+fits their heights,
+.B full
+their stems too, and
+.B strong
+makes every stem whole pixels wide, the sharpest and least like the font.
+.TP
+.BR letter\-spacing " = 0"
+.TQ
+.BR line\-spacing " = 0"
+Pixels more between letters and between lines, at a scale of one, from \-8 to 32. They are Alacritty's
+.B offset.x
+and
+.BR offset.y .
+.TP
+.BR ligatures " = false"
+Whether signs such as \-> and != are joined where the font can.
 .SS [window]
+.TP
+.BR design " = \(dqbeside\(dq"
+How the tabs, the settings and what is asked are drawn.
+.B rail
+keeps the tabs in a column at the right that says what each does,
+.B hairline
+in a thin line that opens under the pointer,
+.B beside
+in a strip above, with the settings beside the terminal,
+.B ledger
+in square, ruled rows for the keyboard, and
+.B island
+in one floating shape that changes into whatever is needed.
+.TP
+.BR columns " = 110"
+.TQ
+.BR lines " = 32"
+How large a window opens, in cells, from 2 to 1000.
 .TP
 .BR padding " = 8"
 The room around the text, in pixels at a scale of one.
@@ -56,6 +101,14 @@ or
 .TP
 .BR blink " = false"
 Whether it blinks.
+.TP
+.BR motion " = \(dqglide\(dq"
+How it goes from place to place:
+.BR none ,
+.B glide
+or
+.BR trail .
+Letters never wait for it, and nothing moves where the desktop asks for less motion.
 .SS [terminal]
 .TP
 .BR scrollback\-lines " = 10000"
@@ -70,6 +123,21 @@ Whether what is selected goes to the clipboard at once.
 .TP
 .BR asks\-before\-closing " = true"
 Whether closing a tab asks first while something runs in it.
+.TP
+.BR smooth\-scrolling " = true"
+Whether the scrollback glides, and follows a finger by less than a line.
+.TP
+.BR wheel\-lines " = 3"
+How many lines a notch of the wheel scrolls, from 1 to 50.
+.TP
+.BR progress\-bar " = true"
+Whether the progress a program tells of is shown along the top of its screen.
+.TP
+.BR command\-marks " = true"
+Whether a mark beside a prompt says how its command went. The shell has to say where its prompts are (OSC 133), as fish does unasked.
+.TP
+.BR notify\-after " = 10"
+How many seconds a command or a coding agent has to work for its end to be told of by a notification, where its tab is not looked at. 0 is never.
 .SS [keys]
 Each key names an action and holds a chord such as
 .BR \(dqctrl+shift+c\(dq ,
@@ -95,6 +163,7 @@ or a list of them. An empty list leaves the action without a key.
 .B tab\-7
 .B tab\-8
 .B last\-tab
+.B waiting\-tab
 .B open\-window
 .B open\-settings
 .B scroll\-up
@@ -103,10 +172,17 @@ or a list of them. An empty list leaves the action without a key.
 .B scroll\-page\-down
 .B scroll\-to\-the\-top
 .B scroll\-to\-the\-bottom
+.B previous\-prompt
+.B next\-prompt
+.B copy\-output
+.B select\-output
+.B clear\-scrollback
 .B larger\-text
 .B smaller\-text
 .B text\-as\-set
 .B full\-screen
+.SS [send]
+Each key is a chord and holds the text it sends to the program instead of what it would.
 .SH THEMES
 A theme is a TOML file in
 .IR ~/.config/vibeterm/themes/ ,
@@ -137,6 +213,9 @@ size = 13
 
 [keys]
 open\-tab = [\(dqctrl+shift+t\(dq, \(dqctrl+shift+enter\(dq]
+
+[send]
+\(dqshift+enter\(dq = \(dq\eu001b\er\(dq
 .fi
 .SH SEE ALSO
 .BR vibeterm (1)

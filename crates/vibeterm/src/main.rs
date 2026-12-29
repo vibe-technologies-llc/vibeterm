@@ -8,6 +8,7 @@ mod layout;
 mod loaded;
 #[cfg(test)]
 mod manual;
+mod motion;
 mod news;
 mod places;
 mod shell;

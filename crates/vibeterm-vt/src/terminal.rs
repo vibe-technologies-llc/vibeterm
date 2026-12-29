@@ -1,6 +1,8 @@
 mod commands;
 mod control;
+mod files;
 mod pictures;
+mod prompts;
 mod viewing;
 mod writing;
 
@@ -10,14 +12,16 @@ pub use pictures::{Placement, Shown, Spot};
 use vibeterm_core::{CellSize, GridSize, Position, Rgb};
 use vibeterm_image::{Job, Store};
 pub use viewing::{LinkSeen, Scroll};
+pub(crate) use writing::is_half_a_flag;
 
 use crate::{
     Colours, CursorShape, Event, Folder, Grid, Match, Modes, Notification, Parser, Progress,
-    Selection,
+    Selection, Status,
     history::History,
     parser::{Actor, Sequence},
     reflow::{Mark, wrapped_again},
     screen::{Cursor, Margins, Screen},
+    status::Statuses,
 };
 
 const TAB: u16 = 8;
@@ -64,6 +68,10 @@ pub struct Terminal {
     titles: Vec<String>,
     folder: Option<Folder>,
     progress: Progress,
+    statuses: Statuses,
+    status: Option<Status>,
+    running: prompts::Running,
+    file: Option<files::Awaited>,
     theme: Colours,
     said: Said,
     colours: Colours,
@@ -78,6 +86,9 @@ pub struct Terminal {
     placements: Vec<Placement>,
     job: Option<Job>,
     offset: usize,
+    part: f32,
+    moved: f64,
+    is_settled: bool,
     is_all_changed: bool,
     selection: Option<Selection>,
     matches: Vec<Match>,
@@ -107,6 +118,10 @@ impl Terminal {
             titles: Vec::new(),
             folder: None,
             progress: Progress::None,
+            statuses: Statuses::default(),
+            status: None,
+            running: prompts::Running::default(),
+            file: None,
             colours: theme.clone(),
             theme,
             said: Said::default(),
@@ -121,6 +136,9 @@ impl Terminal {
             placements: Vec::new(),
             job: None,
             offset: 0,
+            part: 0.0,
+            moved: 0.0,
+            is_settled: false,
             is_all_changed: true,
             selection: None,
             matches: Vec::new(),
@@ -165,6 +183,10 @@ impl Terminal {
 
     pub fn progress(&self) -> Progress {
         self.progress
+    }
+
+    pub fn status(&self) -> Option<&Status> {
+        self.status.as_ref()
     }
 
     pub fn colours(&self) -> &Colours {
@@ -225,6 +247,7 @@ impl Terminal {
         self.settings.scrollback_lines = most;
         self.history.keep_at_most(most);
         self.offset = self.offset.min(self.history.len());
+        self.settle();
         self.is_all_changed = true;
     }
 
@@ -240,6 +263,7 @@ impl Terminal {
         }
 
         self.offset = 0;
+        self.settle();
         self.selection = None;
         self.matches.clear();
         self.margins = Margins::whole(size);
@@ -366,6 +390,7 @@ impl Terminal {
         *self = fresh;
         self.tell(Event::Titled(String::new()));
         self.tell(Event::Progressed(Progress::None));
+        self.tell(Event::StatusChanged(None));
         self.tell(Event::Pointed(None));
     }
 }

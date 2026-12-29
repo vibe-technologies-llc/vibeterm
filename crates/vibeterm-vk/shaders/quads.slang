@@ -25,6 +25,8 @@ static const uint PICTURE = 3;
 static const uint SHADOW = 4;
 static const uint LINE = 5;
 static const uint BORDER = 6;
+static const uint SMEAR = 7;
+static const uint LIGHT = 8;
 
 static const uint UNDERLINE_SINGLE = 1;
 static const uint UNDERLINE_DOUBLE = 2;
@@ -157,6 +159,57 @@ float lined(Quad quad, float2 pixel)
     return covered;
 }
 
+float2 crossed(float from, float to, float least, float most)
+{
+    float way = to - from;
+
+    if (abs(way) < 0.01)
+        return from >= least && from <= most ? float2(0.0, 1.0) : float2(1.0, 0.0);
+
+    float2 at = float2(least - from, most - from) / way;
+
+    return float2(min(at.x, at.y), max(at.x, at.y));
+}
+
+float smeared(Quad quad, float2 within)
+{
+    static const float2 SAMPLES[4] = {
+        float2(-0.375, -0.125), float2(0.125, -0.375), float2(0.375, 0.125), float2(-0.125, 0.375)
+    };
+    static const float FAINTEST = 0.25;
+
+    float2 tail = quad.from.xy;
+    float2 head = quad.from.zw;
+    float2 size = quad.size - abs(head - tail);
+    float covered = 0.0;
+
+    for (int sample = 0; sample < 4; sample++)
+    {
+        float2 at = within + SAMPLES[sample];
+        float2 across = crossed(tail.x, head.x, at.x - size.x, at.x);
+        float2 down = crossed(tail.y, head.y, at.y - size.y, at.y);
+        float first = max(max(across.x, down.x), 0.0);
+        float last = min(min(across.y, down.y), 1.0);
+
+        if (first <= last)
+            covered += lerp(FAINTEST, 1.0, last) / 4.0;
+    }
+
+    return covered;
+}
+
+float lit(Quad quad, float2 within)
+{
+    float middle = quad.from.x;
+    float reach = quad.from.y;
+    float shown = quad.from.z;
+    float step = quad.from.w;
+    float away = reach > 0.0 ? (within.x - middle) / reach : 0.0;
+    bool is_in_a_gap = step > 0.0 && fmod(floor(within.x), step) >= shown;
+
+    return is_in_a_gap ? 0.0 : exp(-away * away);
+}
+
 [shader("vertex")]
 Corner quad_corner(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
 {
@@ -225,6 +278,12 @@ float4 quad_pixel(Corner corner) : SV_Target
 
     if (quad.kind == LINE)
         shown *= colour.a * lined(quad, pixel);
+
+    if (quad.kind == LIGHT)
+        shown *= colour.a * lit(quad, within) * within_box(pixel, quad.at, quad.size, quad.extra);
+
+    if (quad.kind == SMEAR)
+        shown *= colour.a * smeared(quad, within);
 
     if (quad.kind == BORDER)
     {

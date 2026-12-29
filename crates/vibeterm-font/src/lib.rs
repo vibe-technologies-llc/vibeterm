@@ -1,14 +1,18 @@
 mod drawn;
 mod error;
 mod face;
+mod fitted;
 mod fonts;
 mod preferences;
+mod prose;
 mod sfnt;
 mod typesetter;
 
 pub use crate::{
     error::{Error, Result},
     face::{Face, Manner},
+    fitted::Hinting,
     fonts::{Fonts, Typeface},
-    typesetter::{Glyph, Ink, Metrics, Set, Typesetter},
+    prose::{Line, Placed, Prose, Sign},
+    typesetter::{Glyph, Ink, Lettering, Metrics, Set, Typesetter},
 };

@@ -6,7 +6,10 @@ use vibeterm_render::metrics_at;
 use vibeterm_vk::{BASELINE, Instance};
 use vibeterm_wayland::{Compositor, Need, Protocol};
 
-use crate::error::{Error, Result};
+use crate::{
+    app::lettering,
+    error::{Error, Result},
+};
 
 pub const PIXELS_A_POINT: f32 = 96.0 / 72.0;
 
@@ -84,13 +87,20 @@ fn font(config: &Config) -> bool {
 
     match found {
         Ok(typeface) => {
-            let pixels = config.font.size.points() * PIXELS_A_POINT;
-            let CellSize { width, height } = metrics_at(&typeface, pixels).cell;
+            let lettering = lettering(&config.font, fonts.hinting(), 1.0, 1.0);
+            let CellSize { width, height } = metrics_at(&typeface, lettering).cell;
 
             println!(
                 "  {}: a cell is {width} by {height} pixels",
                 typeface.family
             );
+            println!(
+                "  the interface is written in {}",
+                super::app::interface_of(config, &fonts, &typeface, &mut Vec::new())
+                    .typeface()
+                    .family
+            );
+            println!("  the desktop asks for hinting {:?}", fonts.hinting());
             true
         }
 

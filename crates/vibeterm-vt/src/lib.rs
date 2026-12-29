@@ -13,6 +13,7 @@ mod reflow;
 mod row;
 mod screen;
 mod selection;
+mod status;
 mod terminal;
 mod view;
 
@@ -28,8 +29,9 @@ pub use crate::{
     mouse::{Button, MouseAction, MouseEvent, reported},
     parser::Parser,
     paste::pasted,
-    row::Row,
+    row::{Ended, Outcome, Row},
     selection::{By, Edge, Match, Point, Selection},
+    status::{Doing, Need, Status},
     terminal::{LinkSeen, Placement, Read, Scroll, Settings, Shown, Spot, Terminal},
     view::{CursorSeen, CursorShape, Highlight, Reason, RowSeen, View},
 };

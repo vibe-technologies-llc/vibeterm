@@ -276,3 +276,41 @@ fn going_back_wraps_over_a_line_that_was_wrapped_and_over_any_where_asked() {
 
     assert_eq!((broken.cursor().row, broken.cursor().column), (0, 3));
 }
+
+#[test]
+fn a_run_of_many_scripts_is_written_as_its_letters_one_by_one_are() {
+    let pieces = [
+        "héllo 你好 → x",
+        "e\u{301}é🚀🇫🇷ñ",
+        "日本語日本語日本",
+        "a\u{200d}b\u{fe0f}❤\u{fe0f}!",
+        "\x1b[1;4H界",
+        "\x1b[1;3Hé",
+        "\x1b[2;8H你好",
+        "\x1b[?7lé你é你\x1b[?7h",
+    ];
+    let whole = fed(9, 5, &pieces.concat());
+    let mut one_by_one = fed(9, 5, "");
+
+    for piece in pieces {
+        if piece.starts_with('\x1b') {
+            feed(&mut one_by_one, piece);
+        } else {
+            for letter in piece.chars() {
+                feed(&mut one_by_one, "\x1b[4h");
+                feed(&mut one_by_one, "\x1b[4l");
+                feed(&mut one_by_one, &letter.to_string());
+            }
+        }
+    }
+
+    for row in 0..5 {
+        assert_eq!(
+            whole.grid().whole_row(row),
+            one_by_one.grid().whole_row(row),
+            "row {row}"
+        );
+    }
+
+    assert_eq!(whole.cursor(), one_by_one.cursor());
+}

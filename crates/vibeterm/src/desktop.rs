@@ -25,6 +25,9 @@ const PORTAL_AT: &str = "/org/freedesktop/portal/desktop";
 const PORTAL_SETTINGS: &str = "org.freedesktop.portal.Settings";
 const APPEARANCE: &str = "org.freedesktop.appearance";
 const COLOUR_SCHEME: &str = "color-scheme";
+const LESS_MOTION: &str = "reduced-motion";
+const TASKBAR: &str = "com.canonical.Unity.LauncherEntry";
+const TASKBAR_AT: &str = "/com/canonical/unity/launcherentry/vibeterm";
 const PREFERS_LIGHT: u32 = 2;
 const MOST_REMEMBERED: usize = 256;
 
@@ -42,6 +45,7 @@ pub struct Notice {
 enum Asked {
     Show(Notice),
     Close { tab: TabId, id: String },
+    ShowProgress(Option<u8>),
 }
 
 #[derive(Debug, Default)]
@@ -93,6 +97,10 @@ impl Desktop {
         let _ = self.0.send(Asked::Show(notice));
     }
 
+    pub fn show_progress(&self, percent: Option<u8>) {
+        let _ = self.0.send(Asked::ShowProgress(percent));
+    }
+
     pub fn close(&self, tab: TabId, id: String) {
         let _ = self.0.send(Asked::Close { tab, id });
     }
@@ -103,6 +111,7 @@ fn answer(connection: &Connection, shown: &Mutex<Shown>, asking: &Receiver<Asked
         let done = match asked {
             Asked::Show(notice) => zbus::block_on(show(connection, shown, notice)),
             Asked::Close { tab, id } => zbus::block_on(close(connection, shown, tab, &id)),
+            Asked::ShowProgress(percent) => zbus::block_on(show_progress(connection, percent)),
         };
 
         if let Err(error) = done {
@@ -155,6 +164,27 @@ async fn show(connection: &Connection, shown: &Mutex<Shown>, notice: Notice) -> 
     Ok(())
 }
 
+async fn show_progress(connection: &Connection, percent: Option<u8>) -> zbus::Result<()> {
+    let share = f64::from(percent.unwrap_or(0)) / 100.0;
+    let shown = HashMap::from([
+        ("progress", Variant::from(share)),
+        ("progress-visible", Variant::from(percent.is_some())),
+    ]);
+
+    connection
+        .emit_signal(
+            None::<&str>,
+            TASKBAR_AT,
+            TASKBAR,
+            "Update",
+            &(
+                format!("application://{}.desktop", crate::APP_ID).as_str(),
+                shown,
+            ),
+        )
+        .await
+}
+
 async fn close(
     connection: &Connection,
     shown: &Mutex<Shown>,
@@ -196,8 +226,13 @@ async fn listen(
     let mut notified = MessageStream::for_match_rule(notified, connection, None).await?;
     let mut set = MessageStream::for_match_rule(set, connection, None).await?;
 
-    if let Some(is_dark) = appearance(connection).await {
-        herald.tell(News::IsDark(is_dark));
+    for key in [COLOUR_SCHEME, LESS_MOTION] {
+        if let Some(news) = appearance(connection, key)
+            .await
+            .and_then(|value| news_of(key, value))
+        {
+            herald.tell(news);
+        }
     }
 
     loop {
@@ -222,23 +257,29 @@ async fn listen(
     }
 }
 
-async fn appearance(connection: &Connection) -> Option<bool> {
+async fn appearance(connection: &Connection, key: &str) -> Option<u32> {
     let answer = connection
         .call_method(
             Some(PORTAL),
             PORTAL_AT,
             Some(PORTAL_SETTINGS),
             "ReadOne",
-            &(APPEARANCE, COLOUR_SCHEME),
+            &(APPEARANCE, key),
         )
         .await
         .ok()?;
     let body = answer.body();
     let said: OwnedVariant = body.deserialize().ok()?;
 
-    u32::try_from(said)
-        .ok()
-        .map(|scheme| scheme != PREFERS_LIGHT)
+    u32::try_from(said).ok()
+}
+
+fn news_of(key: &str, value: u32) -> Option<News> {
+    match key {
+        COLOUR_SCHEME => Some(News::IsDark(value != PREFERS_LIGHT)),
+        LESS_MOTION => Some(News::IsStill(value != 0)),
+        _ => None,
+    }
 }
 
 fn understood(message: &Message, shown: &Mutex<Shown>) -> Option<News> {
@@ -249,13 +290,11 @@ fn understood(message: &Message, shown: &Mutex<Shown>) -> Option<News> {
         "SettingChanged" => {
             let (group, key, value): (String, String, OwnedVariant) = body.deserialize().ok()?;
 
-            if group != APPEARANCE || key != COLOUR_SCHEME {
+            if group != APPEARANCE {
                 return None;
             }
 
-            u32::try_from(value)
-                .ok()
-                .map(|scheme| News::IsDark(scheme != PREFERS_LIGHT))
+            news_of(&key, u32::try_from(value).ok()?)
         }
 
         "ActivationToken" => {
@@ -272,6 +311,7 @@ fn understood(message: &Message, shown: &Mutex<Shown>) -> Option<News> {
         "ActionInvoked" => {
             let (number, _): (u32, String) = body.deserialize().ok()?;
             let mut shown = shown.lock();
+
             let token = shown.tokens.remove(&number);
             let notice = shown.notices.get(&number)?;
 

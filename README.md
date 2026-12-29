@@ -10,10 +10,15 @@ A terminal for Wayland, drawn with Vulkan and built for low latency.
 - **Native.** A Wayland client with its own decorations, sharp at any scale, and Vulkan from the
   first pixel to the last.
 - **At home with coding harnesses.** Claude Code and its like get their images, `Shift+Enter`,
-  notifications and flicker-free redraws with nothing to configure.
-- **Pictures in the terminal**, through the Kitty protocol, placeholders included.
-- **Yours.** Tabs in the title bar, a settings panel beside a plain settings file, and themes that
-  are small TOML files.
+  notifications, progress and flicker-free redraws with nothing to configure.
+- **Crisp text.** Stems and heights both land on whole pixels, as firmly as you set it, with cells the size
+  Alacritty has.
+- **Pictures in the terminal**, by the Kitty protocol, Sixel and iTerm2's.
+- **It shows what is at work.** A bar along the top for progress, a mark on the tab of an agent that waits for
+  you, and a notification when long work ends unwatched.
+- **Smooth, where you want it.** Scrolling glides and the cursor can trail; typing never waits for either.
+- **Yours.** Five designs of the whole interface to switch between, settings that show each change at once
+  beside a plain settings file, and themes that are small TOML files.
 
 It runs on Linux under Wayland, and nowhere else.
 
@@ -47,46 +52,74 @@ Recipes for Arch, Fedora, Debian and a plain tarball are in [`packaging/`](packa
 |---|---|
 | `Ctrl+Shift+T`, `Ctrl+Shift+W` | open a tab, close it |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Alt+1` to `Alt+9` | go between tabs |
+| `Ctrl+Shift+J` | go to the tab that waits for you |
 | `Ctrl+Shift+C`, `Ctrl+Shift+V` | copy, paste |
 | `Ctrl+Shift+F` | search the scrollback |
 | `Shift+PageUp`, `Shift+Home` | scroll back |
+| `Ctrl+Shift+Left`, `Ctrl+Shift+Right` | go to the prompt before, after |
+| `Ctrl+Shift+O` | copy the last command's output |
+| `Ctrl+Shift+K` | forget the scrollback |
 | `Ctrl++`, `Ctrl+-`, `Ctrl+0` | the size of the text |
 | `Ctrl+,` | the settings, where every key can be changed |
 
 `Ctrl` and a click opens a link. `Shift` keeps the mouse from a program that asked for it. `Alt` selects a
 block.
 
+Going between prompts, copying output and the marks beside prompts need a shell that says where its prompts
+are (OSC 133). fish does unasked.
+
 ## Settings
 
 `Ctrl+,` opens them. They are kept in `~/.config/vibeterm/config.toml`, which is taken up as soon as it is
 saved; whatever it leaves out keeps its default. `man vibeterm-config` lists every key.
+
+Typing in the settings finds one by its name, and striking a chord finds what it does. How everything looks
+is the first of them, `design`:
+
+| Design | Tabs | Settings |
+|---|---|---|
+| `rail` | a column at the right that says what each tab is doing | in place of the terminal |
+| `hairline` | a thin line above, which opens under the pointer | a palette to type in |
+| `beside` | a strip above | beside the terminal, which shows each change |
+| `ledger` | numbered cells along the bottom | a table of the file's own keys |
+| `island` | one floating shape that turns into whatever is asked | tiles with a picture of each choice |
 
 ```toml
 theme = "vibe-dark"
 
 [font]
 family = "JetBrains Mono"
+interface = "Inter"       # tabs and settings
 size = 12
+hinting = "desktop"       # or none, slight, full, strong
+ligatures = false
+line-spacing = 0
 
 [window]
+columns = 110
+lines = 32
 padding = 8
 
 [cursor]
 shape = "beam"
-blink = false
+motion = "glide"          # none, glide, trail
 
 [keys]
 open-tab = ["ctrl+shift+t", "ctrl+shift+enter"]
 
 [terminal]
 scrollback-lines = 10000
+smooth-scrolling = true
+
+[send]
+"shift+enter" = "\u001b\r"
 ```
 
 ## Themes
 
 vibeterm ships `vibe-dark`, `vibe-light` and a dozen well-known ones: Catppuccin, Dracula, Everforest,
-Gruvbox, Kanagawa, Nord, Rosé Pine, Solarized, Tokyo Night. `theme = { dark = "vibe-dark", light =
-"vibe-light" }` follows the desktop.
+Gruvbox, Kanagawa, Nord, Rosé Pine, Ruby Plum, Solarized, Tokyo Night. `theme = { dark = "vibe-dark", light
+= "vibe-light" }` follows the desktop.
 
 A theme of your own is a file in `~/.config/vibeterm/themes/`, named by its file name. The settings copy one
 there to start from.

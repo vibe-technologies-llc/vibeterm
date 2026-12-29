@@ -118,6 +118,7 @@ impl Keyboard {
     pub fn stroked(&mut self, code: u32, stroke: Stroke) -> Option<KeyEvent> {
         let keycode = Keycode::from_evdev(code);
         let symbol = self.symbol(keycode, self.held.mods)?;
+
         let bare = self
             .symbol(
                 keycode,
@@ -218,6 +219,7 @@ impl Masks {
 
         let alt = named("Alt").unwrap_or(ALT_UNLESS_SAID);
         let logo = named("Super").unwrap_or(SUPER_UNLESS_SAID);
+
         let of_its_own = |mask: Option<u32>| {
             mask.filter(|mask| mask & (alt | logo | CONTROL | SHIFT) == 0)
                 .unwrap_or(0)
@@ -336,6 +338,7 @@ mod tests {
     fn keyboard(layout: &str, variant: &str) -> Option<Keyboard> {
         let context = Context::default();
         let groups = [Group { layout, variant }];
+
         let keymap = context.keymap_from_names(Silent, None, None, Some(&groups), None);
 
         keymap.keys().next()?;

@@ -89,6 +89,7 @@ pub fn reported(event: &MouseEvent, modes: &Modes) -> Option<Vec<u8>> {
         .map(|(_, code)| code)
         .sum()
     };
+
     let code = u32::from(button) + held;
 
     let column = u32::from(event.at.column) + 1;

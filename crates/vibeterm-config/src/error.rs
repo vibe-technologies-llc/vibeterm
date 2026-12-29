@@ -41,6 +41,12 @@ pub enum Error {
     FontSizeOutOfRange { points: f32, least: f32, most: f32 },
     #[error("an opacity of {opacity} is outside {least} to {most}")]
     OpacityOutOfRange { opacity: f32, least: f32, most: f32 },
+    #[error("a spacing of {pixels} pixels is outside {least} to {most}")]
+    SpacingOutOfRange { pixels: i8, least: i8, most: i8 },
+    #[error("a window {cells} cells long is outside {least} to {most}")]
+    LengthOutOfRange { cells: u16, least: u16, most: u16 },
+    #[error("{lines} lines a notch of the wheel is outside 1 to {most}")]
+    WheelLinesOutOfRange { lines: u8, most: u8 },
     #[error("`{text}` is not a key written as ctrl+shift+c")]
     NotAChord { text: String },
 }

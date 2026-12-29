@@ -33,6 +33,13 @@ paths:
 - **Scrollback is rows packed** as they leave the screen (`Packed`), bounded by the lines kept. The
   alternate screen has none. A resize wraps lines again, and a `Mark` carries the cursor and the pictures
   to where their text went.
+- **A shell that marks its prompts (OSC 133)** leaves `Marks` on the rows, with the code and the time of a
+  command that ended, which go with them into the scrollback and over a resize. By them one goes from prompt
+  to prompt, takes a command's output, sees beside a prompt how its command went, and is told when a long one
+  ends. A new prompt also ends the progress and the work of a program that died without saying so.
+- **Where the view stands is a line and a part of one.** `Glide` eases it toward where a scroll went, by the time
+  it is told, and `scroll_finely` moves it by a finger's width. What is typed goes to the end at once
+  (`show_the_end`), and output never glides.
 - **A line has a number that never changes** while it is kept, so a selection, a match or a picture holds
   its place while more is written.
 - **What is never answered**, since the answer is typed into the shell: the window's title, the clipboard

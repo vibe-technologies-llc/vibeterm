@@ -19,6 +19,8 @@ pub enum Format {
     #[default]
     Rgba,
     Png,
+    Sixel,
+    AsItBegins,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -28,6 +30,7 @@ pub enum Medium {
     File,
     TemporaryFile,
     SharedMemory,
+    Raw,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,6 +65,8 @@ pub struct Command {
     pub columns: u32,
     pub rows: u32,
     pub cursor_stays: bool,
+    pub cursor_returns: bool,
+    pub keeps_its_shape: bool,
     pub by_placeholder: bool,
     pub depth: i32,
     pub deleted: u8,
@@ -75,6 +80,7 @@ impl Command {
             .iter()
             .position(|byte| *byte == b';')
             .unwrap_or(bytes.len());
+
         let (header, payload) = bytes.split_at(header_end);
 
         if header.len() > LONGEST_HEADER {

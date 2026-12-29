@@ -83,6 +83,7 @@ impl Swapchain {
         } else {
             can.max_image_count
         };
+
         let count = if mode == vk::PresentModeKHR::MAILBOX {
             can.min_image_count.max(TO_NEVER_BLOCK_ON)
         } else {
@@ -114,6 +115,7 @@ impl Swapchain {
         let calls = khr::swapchain::Device::new(&device.instance.raw, &device.raw);
         let raw = unsafe { calls.create_swapchain(&asked, None) }
             .map_err(lost_or(Op::CreatingTheSwapchain))?;
+
         let mut swapchain = Self {
             raw,
             calls,
@@ -189,6 +191,7 @@ impl Swapchain {
         let swapchains = [self.raw];
         let indices = [index];
         let waited = [finished];
+
         let asked = vk::PresentInfoKHR::default()
             .wait_semaphores(&waited)
             .swapchains(&swapchains)

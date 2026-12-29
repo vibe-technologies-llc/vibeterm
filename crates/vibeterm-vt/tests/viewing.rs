@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use vibeterm_vt::{By, Point, Reason, Scroll, Terminal, View};
 
 use crate::{CELL, fed, feed};
@@ -32,6 +34,7 @@ fn selected(terminal: &mut Terminal, by: By, from: (u64, u16), to: (u64, u16)) -
 #[test]
 fn only_the_rows_that_changed_are_looked_at_again() {
     let mut terminal = fed(8, 4, "one\r\ntwo");
+
     let mut view = View::new(terminal.size(), CELL);
 
     assert_eq!(seen(&mut terminal, &mut view), [0, 1, 2, 3]);
@@ -83,6 +86,7 @@ fn what_is_read_back_does_not_move_while_more_is_written() {
 #[test]
 fn a_row_changed_and_then_scrolled_away_is_seen_as_it_became() {
     let mut terminal = fed(8, 2, "a\r\nb\r\nc");
+
     let mut view = View::new(terminal.size(), CELL);
 
     terminal.scroll(Scroll::Up(1));
@@ -146,6 +150,7 @@ fn an_address_in_the_text_is_a_link_without_what_ends_the_sentence() {
         3,
         "(see https://a.org/x_(y)). \x1b]8;;https://b.org\x07here\x1b]8;;\x07",
     );
+
     let top = terminal.first_line_seen();
     let link = |terminal: &Terminal, row: u64, column| {
         terminal.link_at(top + row, column).map(|link| link.address)
@@ -168,4 +173,99 @@ fn an_address_in_the_text_is_a_link_without_what_ends_the_sentence() {
     terminal.look(&mut view, linked.as_ref());
 
     assert_eq!(view.rows[1].highlights[0].columns, 7..11);
+}
+
+fn numbered() -> Terminal {
+    let lines: Vec<String> = (0..40).map(|line| line.to_string()).collect();
+
+    fed(8, 4, &lines.join("\r\n"))
+}
+
+fn first_letters(view: &View) -> String {
+    view.rows[0].row.text_in(0..2)
+}
+
+#[test]
+fn a_scroll_glides_to_where_it_goes_and_then_rests() {
+    let mut terminal = numbered();
+
+    let mut view = View::new(terminal.size(), CELL);
+    let start = Instant::now();
+
+    view.glides_at = Some(start);
+    terminal.look(&mut view, None);
+
+    assert_eq!(
+        (first_letters(&view).as_str(), view.is_moving),
+        ("36", false)
+    );
+
+    terminal.scroll(Scroll::Up(3));
+
+    let mut last = f32::MIN;
+
+    for frame in 1..=60 {
+        view.glides_at = Some(start + frame * Duration::from_millis(16));
+        terminal.look(&mut view, None);
+
+        assert!(view.lines_above >= last);
+        assert_eq!(view.rows.len(), 4 + usize::from(view.shift > 0));
+
+        last = view.lines_above;
+    }
+
+    assert_eq!((first_letters(&view).as_str(), view.shift), ("33", 0));
+    assert!(!view.is_moving);
+}
+
+#[test]
+fn what_is_typed_is_seen_at_once_however_far_the_screen_was_scrolled() {
+    let mut terminal = numbered();
+
+    let mut view = View::new(terminal.size(), CELL);
+
+    view.glides_at = Some(Instant::now());
+    terminal.scroll(Scroll::ToTheTop);
+    terminal.look(&mut view, None);
+    terminal.show_the_end();
+    terminal.look(&mut view, None);
+
+    assert_eq!((first_letters(&view).as_str(), view.shift), ("36", 0));
+}
+
+#[test]
+fn output_at_the_end_never_glides() {
+    let mut terminal = numbered();
+
+    let mut view = View::new(terminal.size(), CELL);
+
+    view.glides_at = Some(Instant::now());
+    terminal.look(&mut view, None);
+    feed(&mut terminal, "\r\na\r\nb");
+    terminal.look(&mut view, None);
+
+    assert_eq!(
+        (first_letters(&view).as_str(), view.is_moving),
+        ("38", false)
+    );
+}
+
+#[test]
+fn a_finger_moves_the_lines_by_less_than_one() {
+    let mut terminal = numbered();
+
+    let mut view = View::new(terminal.size(), CELL);
+
+    terminal.scroll_finely(1.25);
+    terminal.look(&mut view, None);
+
+    assert_eq!((first_letters(&view).as_str(), view.shift), ("34", 15));
+    assert_eq!(view.rows.len(), 5);
+    assert_eq!(view.rows[4].row.text_in(0..2), "38");
+
+    terminal.scroll_finely(-9.0);
+    terminal.look(&mut view, None);
+
+    assert_eq!((first_letters(&view).as_str(), view.shift), ("36", 0));
+    assert!(!terminal.is_scrolled_back());
 }

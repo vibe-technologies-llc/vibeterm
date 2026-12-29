@@ -14,6 +14,7 @@ pub use crate::{
     error::{Error, Result},
     event::{Can, Clipboard, Configured, Event, Pointed, PointerButton, Sides, States},
     keyboard::Keyboard,
+    state::{LINES_A_NOTCH, PIXELS_A_LINE},
     transfer::{Arrived, Source},
     wake::Waker,
     window::{PointerShape, SCALE_ONE, Window},

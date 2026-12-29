@@ -1,5 +1,6 @@
 use vibeterm_core::Rgb;
-use vibeterm_ui::{Rect, Shape, Tint};
+use vibeterm_render::CursorPath;
+use vibeterm_ui::{Design, Gaps, Rect, Shape, Tint};
 use vibeterm_vt::{By, Point};
 
 use crate::Stand;
@@ -95,4 +96,128 @@ fn a_picture_covers_its_cells_and_the_interface_covers_the_picture() {
     );
     assert_eq!(stand.middle_of(&covered, 0, 3), Rgb::new(1, 2, 3));
     assert_eq!(stand.middle_of(&covered, 2, 3), Rgb::new(255, 0, 0));
+}
+
+#[test]
+fn a_screen_scrolled_by_part_of_a_line_shows_that_part_and_nothing_outside() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+    let height = stand.cell.height.get();
+    let red = Rgb::new(200, 10, 30);
+
+    stand.write("\x1b[48;2;200;10;30m\x1b[2K\x1b[0m".as_bytes());
+    stand.write("\r\n".repeat(12).as_bytes());
+
+    let still = stand.draw(&[]);
+
+    assert!(still.iter().all(|pixel| pixel[..3] != [200, 10, 30]));
+
+    stand.terminal.scroll_finely(0.5);
+
+    let between = stand.draw(&[]);
+    let half = height / 2;
+    let at = |down: u32| {
+        let [red, green, blue, _] =
+            between[((crate::INSET as u32 + down) * stand.size.0 + crate::INSET as u32) as usize];
+
+        Rgb::new(red, green, blue)
+    };
+    let above = between[((crate::INSET as u32 - 1) * stand.size.0 + crate::INSET as u32) as usize];
+
+    assert_eq!(at(0), red);
+    assert_eq!(at(half - 1), red);
+    assert_ne!(at(half + 1), red);
+    assert_ne!(above[..3], [200, 10, 30]);
+}
+
+#[test]
+fn a_cursor_on_its_way_is_smeared_between_where_it_was_and_where_it_is() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+    let away = |cells: f32| -cells * stand.cell.width.get() as f32;
+    let from = (away(8.0), 0.0);
+
+    stand.write(b"\x1b[1;11H");
+
+    let still = stand.draw(&[]);
+
+    stand.cursor_path = Some(CursorPath {
+        head: (0.0, 0.0),
+        tail: from,
+    });
+
+    let moving = stand.draw(&[]);
+    let colours = stand.terminal.colours().clone();
+
+    assert_eq!(stand.middle_of(&still, 0, 6), colours.background);
+    assert_ne!(stand.middle_of(&moving, 0, 6), colours.background);
+    assert_eq!(stand.middle_of(&moving, 0, 10), colours.cursor);
+    assert_eq!(stand.middle_of(&moving, 0, 12), colours.background);
+    assert_eq!(stand.middle_of(&moving, 1, 6), colours.background);
+}
+
+#[test]
+fn in_every_design_a_failed_command_is_marked_beside_its_prompt_and_nowhere_in_its_text() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+
+    stand.write(b"\x1b[?25l");
+
+    let bare = stand.draw(&[]);
+
+    stand.write(b"\x1b]133;A\x07\r\n\x1b]133;C\x07\r\n\x1b]133;D;3\x07\x1b[H");
+
+    let width = stand.size.0 as usize;
+    let height = stand.cell.height.get() as usize;
+    let inset = crate::INSET as usize;
+
+    for design in Design::ALL {
+        stand.design = design;
+
+        let marked = stand.draw(&[]);
+        let differs = |x: usize, y: usize| marked[y * width + x] != bare[y * width + x];
+        let in_the_margin = (inset..inset + height)
+            .flat_map(|y| (0..inset).map(move |x| (x, y)))
+            .filter(|(x, y)| differs(*x, *y))
+            .count();
+        let in_the_text = (inset..inset + height)
+            .flat_map(|y| (inset..width / 2).map(move |x| (x, y)))
+            .filter(|(x, y)| differs(*x, *y))
+            .count();
+
+        assert!(in_the_margin > 8, "{design:?}: {in_the_margin}");
+        assert_eq!(in_the_text, 0, "{design:?}");
+    }
+}
+
+#[test]
+fn a_light_is_brightest_in_its_middle_and_keeps_its_gaps() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+    let light = |gaps: Option<Gaps>| Shape::Light {
+        rect: Rect::new(0.0, 0.0, 100.0, 4.0),
+        tint: Tint::solid(Rgb::new(255, 255, 255)),
+        radius: 0.0,
+        middle: 50.0,
+        reach: if gaps.is_some() { 0.0 } else { 20.0 },
+        gaps,
+    };
+
+    let glow = stand.draw(&[light(None)]);
+    let segments = stand.draw(&[light(Some(Gaps {
+        shown: 7.0,
+        step: 9.0,
+    }))]);
+    let row = stand.size.0 as usize;
+
+    assert!(glow[row + 50][0] > 240);
+    assert!(glow[row + 30][0] < glow[row + 40][0]);
+    assert!(glow[row + 2][0] < 60);
+    assert_eq!(segments[row + 3][0], 255);
+    assert!(segments[row + 8][0] < 60);
+    assert_eq!(segments[row + 9][0], 255);
 }

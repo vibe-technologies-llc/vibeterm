@@ -3,7 +3,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use fontconfig_parser::{Alias, FontConfig};
+use fontconfig_parser::{
+    Alias, Constant, EditMode, Expression, FontConfig, Match, MatchTarget, Property, Value,
+};
+
+use crate::Hinting;
 
 const SYSTEM: &str = "/etc/fonts/fonts.conf";
 const FOLDERS_UNLESS_SAID: [&str; 2] = ["/usr/share/fonts", "/usr/local/share/fonts"];
@@ -17,6 +21,7 @@ pub struct Preferences {
     pub monospace: Vec<String>,
     pub emoji: Vec<String>,
     pub proportional: Vec<String>,
+    pub hinting: Hinting,
 }
 
 impl Preferences {
@@ -60,7 +65,46 @@ impl Preferences {
             monospace: families(&said.aliases, MONOSPACE),
             emoji: families(&said.aliases, EMOJI),
             proportional: families(&said.aliases, PROPORTIONAL),
+            hinting: hinting(&said.matches),
         }
+    }
+}
+
+fn hinting(matches: &[Match]) -> Hinting {
+    let mut is_wanted = None;
+    let mut style = None;
+
+    for target in [MatchTarget::Pattern, MatchTarget::Font] {
+        let of_every_font = matches
+            .iter()
+            .filter(|rule| rule.target == target && rule.tests.is_empty());
+
+        for edit in of_every_font.flat_map(|rule| &rule.edits) {
+            let is_last = matches!(edit.mode, EditMode::Append | EditMode::AppendLast);
+
+            match &edit.value {
+                Property::Hinting(Expression::Simple(Value::Bool(said)))
+                    if !(is_last && is_wanted.is_some()) =>
+                {
+                    is_wanted = Some(*said);
+                }
+
+                Property::HintStyle(Expression::Simple(said)) if !(is_last && style.is_some()) => {
+                    style = Some(!matches!(
+                        said,
+                        Value::Constant(Constant::Hintnone) | Value::Int(0)
+                    ));
+                }
+
+                _ => {}
+            }
+        }
+    }
+
+    if is_wanted.unwrap_or(true) && style.unwrap_or(true) {
+        Hinting::Slight
+    } else {
+        Hinting::None
     }
 }
 
@@ -88,9 +132,61 @@ fn families(aliases: &[Alias], wanted: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use fontconfig_parser::{Alias, FontConfig};
+    use fontconfig_parser::{
+        Alias, Constant, Edit, EditMode, Expression, FontConfig, Match, MatchTarget, Property,
+        Test, Value,
+    };
 
-    use super::Preferences;
+    use super::{Preferences, hinting};
+    use crate::Hinting;
+
+    fn rule(target: MatchTarget, mode: EditMode, value: Property) -> Match {
+        Match {
+            target,
+            tests: Vec::new(),
+            edits: vec![Edit {
+                mode,
+                value,
+                ..Edit::default()
+            }],
+        }
+    }
+
+    fn style(said: Constant) -> Property {
+        Property::HintStyle(Expression::Simple(Value::Constant(said)))
+    }
+
+    #[test]
+    fn letters_are_hinted_as_the_desktop_says() {
+        let by_the_system = rule(
+            MatchTarget::Pattern,
+            EditMode::Append,
+            style(Constant::Hintslight),
+        );
+        let turned_off = rule(
+            MatchTarget::Font,
+            EditMode::Assign,
+            Property::Hinting(Expression::Simple(Value::Bool(false))),
+        );
+        let none = rule(
+            MatchTarget::Font,
+            EditMode::Assign,
+            style(Constant::Hintnone),
+        );
+        let only_for_some = Match {
+            tests: vec![Test::default()],
+            ..none.clone()
+        };
+
+        assert_eq!(hinting(&[]), Hinting::Slight);
+        assert_eq!(
+            hinting(std::slice::from_ref(&by_the_system)),
+            Hinting::Slight
+        );
+        assert_eq!(hinting(&[turned_off]), Hinting::None);
+        assert_eq!(hinting(&[none, by_the_system]), Hinting::None);
+        assert_eq!(hinting(&[only_for_some]), Hinting::Slight);
+    }
 
     #[test]
     fn every_family_an_alias_lists_is_kept_in_order() {

@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
-use vibeterm_font::{Fonts, Glyph, Ink, Manner, Metrics, Set, Typeface, Typesetter};
+use vibeterm_font::{Fonts, Glyph, Ink, Lettering, Manner, Metrics, Set, Typeface, Typesetter};
 use vibeterm_ui::Icon;
 use vibeterm_vk::{Painter, Sheet};
 
@@ -14,14 +14,18 @@ const MANNERS: usize = 4;
 const NOT_A_LETTER: &str = "\u{fffd}";
 
 type Kept = Option<Slot>;
+type Joined = Option<Arc<[(u16, Kept)]>>;
 
 pub struct Glyphs {
     fonts: Arc<Fonts>,
     typesetter: Typesetter,
     ascii: Vec<Option<Kept>>,
     letters: HashMap<(char, Manner, Room), Kept>,
+    signs: HashMap<(u16, Manner, u8), Kept>,
     clusters: HashMap<(Box<str>, Manner, Room), Kept>,
     icons: HashMap<(Icon, u32), Kept>,
+    joined: HashMap<(Box<str>, Manner), Joined>,
+    joins: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -51,14 +55,17 @@ pub struct Setting<'a> {
 }
 
 impl Glyphs {
-    pub fn new(fonts: Arc<Fonts>, typeface: Typeface, pixels: f32) -> Self {
+    pub fn new(fonts: Arc<Fonts>, typeface: Typeface, lettering: Lettering, joins: bool) -> Self {
         Self {
             fonts,
-            typesetter: Typesetter::new(typeface, pixels),
+            typesetter: Typesetter::new(typeface, lettering),
             ascii: vec![None; ASCII * MANNERS],
             letters: HashMap::new(),
+            signs: HashMap::new(),
             clusters: HashMap::new(),
             icons: HashMap::new(),
+            joined: HashMap::new(),
+            joins,
         }
     }
 
@@ -77,8 +84,14 @@ impl Glyphs {
         }
 
         self.letters.retain(|_, kept| !is_there(kept));
+        self.signs.retain(|_, kept| !is_there(kept));
         self.clusters.retain(|_, kept| !is_there(kept));
         self.icons.retain(|_, kept| !is_there(kept));
+        self.joined.retain(|_, joined| {
+            joined
+                .as_ref()
+                .is_none_or(|joined| !joined.iter().any(|(_, kept)| is_there(kept)))
+        });
     }
 
     pub fn letter(
@@ -113,6 +126,26 @@ impl Glyphs {
         set
     }
 
+    pub fn sign(
+        &mut self,
+        glyph: u16,
+        manner: Manner,
+        (part, parts): (u8, f32),
+        with: &mut Setting<'_>,
+    ) -> Kept {
+        if let Some(kept) = self.signs.get(&(glyph, manner, part)) {
+            return touched(*kept, with);
+        }
+
+        let set = self
+            .typesetter
+            .set_sign(glyph, manner, f32::from(part) / parts)
+            .and_then(|glyph| placed(&glyph, with));
+
+        self.signs.insert((glyph, manner, part), set);
+        set
+    }
+
     pub fn cluster(
         &mut self,
         letter: char,
@@ -135,6 +168,32 @@ impl Glyphs {
 
         self.clusters.insert(key, set);
         set
+    }
+
+    pub fn joins(&self) -> bool {
+        self.joins
+    }
+
+    pub fn joined(&mut self, run: &str, manner: Manner, with: &mut Setting<'_>) -> Joined {
+        let key = (Box::from(run), manner);
+
+        if let Some(joined) = self.joined.get(&key) {
+            for (_, kept) in joined.iter().flat_map(|joined| joined.iter()) {
+                touched(*kept, with);
+            }
+
+            return joined.clone();
+        }
+
+        let joined: Joined = self.typesetter.set_joined(run, manner).map(|glyphs| {
+            glyphs
+                .iter()
+                .map(|(column, glyph)| (*column, placed(glyph, with)))
+                .collect()
+        });
+
+        self.joined.insert(key, joined.clone());
+        joined
     }
 
     pub fn icon(&mut self, icon: Icon, side: u32, with: &mut Setting<'_>) -> Kept {
@@ -177,6 +236,7 @@ impl Glyphs {
                     self.typesetter
                         .set_a_symbol(&face, symbol, room == Room::OneCellAndABlankOne)
                 }
+
                 None => self.typesetter.set_in(&face, cluster, room.cells()),
             })
         };
@@ -191,6 +251,7 @@ fn symbol_in(cluster: &str) -> Option<char> {
     const AS_TEXT: char = '\u{fe0e}';
 
     let mut letters = cluster.chars().filter(|letter| *letter != AS_TEXT);
+
     let first = letters.next()?;
 
     (letters.next().is_none() && !first.is_alphanumeric()).then_some(first)

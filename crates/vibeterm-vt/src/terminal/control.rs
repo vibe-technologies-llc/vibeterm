@@ -61,7 +61,7 @@ impl Terminal {
                 self.tab_stops[column] = true;
             }
 
-            ([], b'Z') => self.reply("\x1b[?62;22;52c"),
+            ([], b'Z') => self.reply("\x1b[?62;4;22;52c"),
             ([b'#'], b'8') => self.fill_with_letters(),
 
             ([set @ (b'(' | b')' | b'*' | b'+')], last) => {
@@ -110,7 +110,7 @@ impl Terminal {
             (None, [], b'X') => self.erase_letters(count),
             (None, [], b'Z') => self.go_back_to_tab_stop(count),
             (None, [], b'b') => self.repeat_the_last(count),
-            (None, [], b'c') if said.or(0, 0) == 0 => self.reply("\x1b[?62;22;52c"),
+            (None, [], b'c') if said.or(0, 0) == 0 => self.reply("\x1b[?62;4;22;52c"),
             (Some(b'>'), [], b'c') if said.or(0, 0) == 0 => self.reply("\x1b[>1;10;0c"),
 
             (Some(b'='), [], b'c') if said.or(0, 0) == 0 => {
@@ -132,6 +132,7 @@ impl Terminal {
             (Some(b'>'), [], b'n') if said.or(0, 0) == 4 => self.other_keys = 0,
             (None, [], b'n') => self.tell_status(said.or(0, 0)),
             (Some(b'?'), [], b'n') => self.tell_private_status(said.or(0, 0)),
+
             (Some(b'>'), [], b'q') if said.or(0, 0) == 0 => {
                 self.reply(&format!("\x1bP>|{NAME}\x1b\\"));
             }
@@ -543,6 +544,7 @@ impl Terminal {
     fn erase_screen(&mut self, which: u16, erased: Erased) {
         let at = self.cursor();
         let size = self.settings.size;
+
         let rows = match which {
             0 => at.row + 1..size.rows.get(),
             1 => 0..at.row,
@@ -822,6 +824,7 @@ impl Terminal {
     fn do_window(&mut self, sequence: &Sequence) {
         let size = self.settings.size;
         let cell = self.settings.cell;
+
         let pixels = size.in_pixels(cell);
 
         match sequence.parameters.or(0, 0) {
@@ -912,9 +915,14 @@ impl Terminal {
         };
     }
 
-    fn clear_history(&mut self) {
+    pub fn forget_the_scrollback(&mut self) {
+        self.clear_history();
+    }
+
+    pub(super) fn clear_history(&mut self) {
         self.history.clear();
         self.offset = 0;
+        self.settle();
         self.selection = None;
         self.matches.clear();
         self.is_all_changed = true;
@@ -1021,6 +1029,7 @@ impl Terminal {
         match (sequence.private, sequence.intermediates(), sequence.last) {
             (None, [b'$'], b'q') => self.tell_setting(data),
             (None, [b'+'], b'q') => self.tell_capabilities(data),
+            (None, [], b'q') => self.take_a_sixel(data),
             _ => {}
         }
     }

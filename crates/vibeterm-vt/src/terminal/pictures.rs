@@ -151,6 +151,7 @@ impl Terminal {
         let x = command.source_x.min(whole.width - 1);
         let y = command.source_y.min(whole.height - 1);
         let taken = |asked: u32, left: u32| if asked == 0 { left } else { asked.min(left) };
+
         let width = taken(command.source_width, whole.width - x);
         let height = taken(command.source_height, whole.height - y);
 
@@ -165,7 +166,25 @@ impl Terminal {
             (u64::from(length) * u64::from(by) / u64::from(over.max(1))).max(1) as u32
         };
 
+        let is_fitted = command.keeps_its_shape && (columns > 0) == (rows > 0);
         let size = match (columns, rows) {
+            _ if is_fitted => {
+                let screen = self.settings.size.in_pixels(cell);
+                let room = |cells: u32, cell: u32, most: u32| {
+                    if cells > 0 { cells * cell } else { most }
+                };
+
+                let across = room(columns, cell.width.get(), width.min(screen.width));
+                let down = room(rows, cell.height.get(), height);
+
+                let share = (across as f32 / width as f32).min(down as f32 / height as f32);
+
+                PixelSize {
+                    width: ((width as f32 * share) as u32).max(1),
+                    height: ((height as f32 * share) as u32).max(1),
+                }
+            }
+
             (0, 0) => PixelSize { width, height },
 
             (columns, 0) => {
@@ -195,12 +214,12 @@ impl Terminal {
         let covered = |length: u32, offset: u32, cell: u32| {
             length.saturating_add(offset).div_ceil(cell).min(MOST_CELLS)
         };
-        let columns = if columns > 0 {
+        let columns = if columns > 0 && !is_fitted {
             columns
         } else {
             covered(size.width, offset.width, cell.width.get())
         };
-        let rows = if rows > 0 {
+        let rows = if rows > 0 && !is_fitted {
             rows
         } else {
             covered(size.height, offset.height, cell.height.get())
@@ -242,7 +261,7 @@ impl Terminal {
         self.placements.push(placement);
 
         if !command.by_placeholder && !command.cursor_stays {
-            self.go_past(columns, rows);
+            self.go_past(if command.cursor_returns { 0 } else { columns }, rows);
         }
     }
 
@@ -269,6 +288,7 @@ impl Terminal {
         let first = self.first_line_on_screen();
         let rows = u64::from(self.settings.size.rows.get());
         let at = self.cursor();
+
         let cursor_line = first + u64::from(at.row);
         let named_line = first + u64::from(command.source_y.max(1) - 1);
         let named_column = command.source_x.max(1) - 1;
@@ -425,7 +445,7 @@ impl Terminal {
             let is_seen = !placement.by_placeholder
                 && placement.on_alternate == self.is_alternate
                 && *lines.end() >= top
-                && *lines.start() < top + rows;
+                && *lines.start() <= top + rows;
 
             if !is_seen {
                 continue;
@@ -478,6 +498,7 @@ impl Terminal {
 
         let room_across = placement.columns as f32 * across;
         let room_down = placement.rows as f32 * down;
+
         let scale = (room_across / width).min(room_down / height);
         let left = (room_across - width * scale) / 2.0;
         let top = (room_down - height * scale) / 2.0;

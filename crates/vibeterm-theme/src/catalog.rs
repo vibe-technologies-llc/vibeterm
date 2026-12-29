@@ -9,7 +9,7 @@ use crate::{Error, Result, Theme};
 pub const DEFAULT: &str = "vibe-dark";
 
 const EXTENSION: &str = "toml";
-const SHIPPED: [(&str, &str); 15] = [
+const SHIPPED: [(&str, &str); 17] = [
     (DEFAULT, include_str!("../themes/vibe-dark.toml")),
     ("vibe-light", include_str!("../themes/vibe-light.toml")),
     (
@@ -36,6 +36,11 @@ const SHIPPED: [(&str, &str); 15] = [
     (
         "rose-pine-dawn",
         include_str!("../themes/rose-pine-dawn.toml"),
+    ),
+    ("ruby-plum", include_str!("../themes/ruby-plum.toml")),
+    (
+        "ruby-plum-light",
+        include_str!("../themes/ruby-plum-light.toml"),
     ),
     (
         "solarized-dark",

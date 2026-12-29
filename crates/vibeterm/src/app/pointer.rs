@@ -4,15 +4,18 @@ use std::{
     time::{Duration, Instant},
 };
 
+use vibeterm_config::Design;
 use vibeterm_core::{Key, KeyEvent, Modifiers, Position};
 use vibeterm_ui::{Part, Searched, TabId};
 use vibeterm_vt::{
     Button, By, LinkSeen, MouseAction, MouseEncoding, MouseEvent, MouseTracking, Point, Scroll,
     reported, typed,
 };
-use vibeterm_wayland::{Clipboard, Pointed, PointerButton, PointerShape};
+use vibeterm_wayland::{
+    Clipboard, LINES_A_NOTCH, PIXELS_A_LINE, Pointed, PointerButton, PointerShape,
+};
 
-use super::{App, Content};
+use super::App;
 
 const AGAIN_WITHIN: u32 = 400;
 const AGAIN_AS_NEAR_AS: f32 = 5.0;
@@ -27,7 +30,9 @@ enum Holding {
     Selecting,
     Told(Button),
     Tab(TabId),
-    Bar { x: f32, y: f32 },
+    Slider,
+    Scrollbar,
+    Chrome { x: f32, y: f32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,7 +52,9 @@ pub(super) struct Pointer {
     last: Option<Press>,
     told_at: Option<(Position, u32, u32)>,
     unscrolled: (f64, f64),
-    pub over_the_bar: Option<Part>,
+    pub over_the_chrome: Option<Part>,
+    pub is_at_the_chrome: bool,
+    pub is_at_the_scrollbar: bool,
     pub link: Option<LinkSeen>,
     pub is_hidden: bool,
     pub scrolls_at: Option<Instant>,
@@ -79,8 +86,11 @@ impl App {
             Pointed::Left => {
                 self.pointer.surface = None;
                 self.pointer.link = None;
-                self.pointer.over_the_bar = None;
+                self.pointer.over_the_chrome = None;
+                self.pointer.is_at_the_chrome = false;
+                self.pointer.is_at_the_scrollbar = false;
                 self.is_stale = true;
+                self.point_at_the_panel();
             }
         }
     }
@@ -102,10 +112,10 @@ impl App {
             Some(Holding::Told(_)) => self.tell_of_a_move(),
 
             Some(Holding::Tab(tab)) => {
-                if let Some(bar) = &self.layout.bar
+                if let Some(chrome) = &self.layout.chrome
                     && let Some(from) = self.tabs.place_of(tab)
                 {
-                    let before = bar.place_at(inner_x);
+                    let before = chrome.place_at(inner_x, inner_y);
                     let to = if before > from { before - 1 } else { before };
 
                     if to != from {
@@ -115,7 +125,15 @@ impl App {
                 }
             }
 
-            Some(Holding::Bar { x, y }) => {
+            Some(Holding::Slider) => {
+                let asked = self.with_the_panel(|panel, around| panel.slid(inner_x, around));
+
+                self.do_what_is_asked(asked.unwrap_or_default());
+            }
+
+            Some(Holding::Scrollbar) => self.scroll_to_the_pointer(),
+
+            Some(Holding::Chrome { x, y }) => {
                 if (inner_x - x).hypot(inner_y - y) > MOVES_AFTER * self.measure.scale {
                     self.pointer.holding = None;
                     self.window.start_moving();
@@ -128,29 +146,79 @@ impl App {
             }
         }
 
+        self.look_at_the_chrome();
+        self.point_at_the_panel();
+        self.point();
+    }
+
+    fn look_at_the_chrome(&mut self) {
         let over = if self.question.is_some() {
             None
         } else {
             self.part_under()
         };
+        let is_at_the_chrome = self.is_within()
+            && self
+                .layout
+                .chrome
+                .as_ref()
+                .is_some_and(|chrome| chrome.whole.holds(self.pointer.x, self.pointer.y))
+            || matches!(self.pointer.holding, Some(Holding::Tab(_)));
+        let is_at_the_scrollbar = self.pointer.holding == Some(Holding::Scrollbar)
+            || self.is_within()
+                && self.pointer.holding.is_none()
+                && self.scrollbar().is_at(self.pointer.x, self.pointer.y);
 
-        if over != self.pointer.over_the_bar {
-            self.pointer.over_the_bar = over;
-            self.is_stale = true;
+        let has_opened =
+            is_at_the_chrome != self.pointer.is_at_the_chrome && self.design() == Design::Hairline;
+
+        self.is_stale |= over != self.pointer.over_the_chrome
+            || is_at_the_scrollbar != self.pointer.is_at_the_scrollbar
+            || has_opened;
+        self.pointer.over_the_chrome = over;
+        self.pointer.is_at_the_chrome = is_at_the_chrome;
+        self.pointer.is_at_the_scrollbar = is_at_the_scrollbar;
+
+        if has_opened {
+            self.lay_out();
         }
+    }
 
-        self.point();
+    fn point_at_the_panel(&mut self) {
+        let at = (self.is_within() && self.pointer.over_the_chrome.is_none())
+            .then_some((self.pointer.x, self.pointer.y));
+
+        if self.with_the_panel(|panel, around| panel.point(at, around)) == Some(true) {
+            self.is_stale = true;
+            self.wear_what_is_tried();
+        }
+    }
+
+    fn is_within(&self) -> bool {
+        self.pointer
+            .surface
+            .is_some_and(|(x, y)| self.extent.edges_at(x, y).is_none())
+    }
+
+    fn scroll_to_the_pointer(&mut self) {
+        let Some(shell) = self.shell() else {
+            return;
+        };
+        let kept = shell.terminal().lines_kept();
+        let rows = usize::from(self.layout.grid.rows.get());
+
+        let above = self.scrollbar().lines_above_at(self.pointer.y, kept, rows);
+
+        self.scroll(Scroll::To(above));
     }
 
     fn part_under(&self) -> Option<Part> {
-        let (x, y) = self.pointer.surface?;
-
-        if self.extent.edges_at(x, y).is_some() {
+        if !self.is_within() {
             return None;
         }
 
         self.layout
-            .bar
+            .chrome
             .as_ref()?
             .part_at(self.pointer.x, self.pointer.y)
             .filter(|part| *part != Part::Empty)
@@ -167,44 +235,59 @@ impl App {
             return PointerShape::Arrow;
         };
         let Pointer { x: px, y: py, .. } = self.pointer;
-        let body = self.layout.body;
 
         if let Some(sides) = self.extent.edges_at(x, y) {
             return PointerShape::Resize(sides);
         }
 
-        if self.question.is_some() || !body.holds(px, py) {
-            return PointerShape::Arrow;
+        if let Some(panel) = &self.panel {
+            if panel.is_over_a_control() {
+                return PointerShape::Hand;
+            }
+
+            if panel.is_over_what_is_typed() {
+                return PointerShape::Text;
+            }
+
+            if self.design() != Design::Beside || panel.holds(px, py, &self.around()) {
+                return PointerShape::Arrow;
+            }
         }
 
-        if self
-            .search
-            .as_ref()
-            .is_some_and(|search| search.part_at(px, py, body, &self.measure).is_some())
+        let is_over_the_search = self.search.as_ref().is_some_and(|search| {
+            search
+                .part_at(px, py, &self.room_beside_the_panel(), &self.measure)
+                .is_some()
+        });
+
+        if self.question.is_some()
+            || is_over_the_search
+            || self.pointer.over_the_chrome.is_some()
+            || self.pointer.is_at_the_scrollbar
+            || !self.layout.body.holds(px, py)
         {
             return PointerShape::Arrow;
         }
 
-        match self.contents.get(&self.tabs.focused().id) {
-            Some(Content::Shell { .. }) if self.pointer.is_hidden => PointerShape::Hidden,
-            Some(Content::Shell { .. }) if self.pointer.link.is_some() => PointerShape::Hand,
+        let Some(open) = self.open.get(&self.tabs.focused().id) else {
+            return PointerShape::Arrow;
+        };
 
-            Some(Content::Shell { shell, pointer }) => pointer.unwrap_or_else(|| {
-                if self.is_told_to_programs(shell) {
-                    PointerShape::Arrow
-                } else {
-                    PointerShape::Text
-                }
-            }),
-
-            Some(Content::Settings(panel))
-                if panel.is_over_a_control(px, py, body, &self.told(), &self.measure) =>
-            {
-                PointerShape::Hand
-            }
-
-            _ => PointerShape::Arrow,
+        if self.pointer.is_hidden {
+            return PointerShape::Hidden;
         }
+
+        if self.pointer.link.is_some() {
+            return PointerShape::Hand;
+        }
+
+        open.pointer.unwrap_or_else(|| {
+            if self.is_told_to_programs(&open.shell) {
+                PointerShape::Arrow
+            } else {
+                PointerShape::Text
+            }
+        })
     }
 
     fn is_told_to_programs(&self, shell: &crate::shell::Shell) -> bool {
@@ -228,23 +311,38 @@ impl App {
         }
 
         if let Some(question) = &self.question {
-            let answer = question.answer_at(px, py, self.layout.body, &self.measure);
+            let answer = question.answer_at(px, py, &self.room_to_ask_in(), &self.measure);
 
             self.take_answer(answer);
             return;
         }
 
-        let part = self.layout.bar.as_ref().and_then(|bar| bar.part_at(px, py));
-
-        if let Some(part) = part {
-            self.press_the_bar(part, button, count);
+        if self.press_the_panel(button) {
             return;
         }
 
-        let searched = self
-            .search
+        let part = self
+            .layout
+            .chrome
             .as_ref()
-            .and_then(|search| search.part_at(px, py, self.layout.body, &self.measure));
+            .and_then(|chrome| chrome.part_at(px, py));
+
+        if let Some(part) = part {
+            self.press_the_chrome(part, button, count);
+            return;
+        }
+
+        if self.panel.is_some() {
+            self.give_the_terminal_the_keys();
+
+            if self.panel.is_none() {
+                return;
+            }
+        }
+
+        let searched = self.search.as_ref().and_then(|search| {
+            search.part_at(px, py, &self.room_beside_the_panel(), &self.measure)
+        });
 
         if let Some(searched) = searched {
             if searched != Searched::Nothing {
@@ -254,27 +352,44 @@ impl App {
             return;
         }
 
-        let tab = self.tabs.focused().id;
-
-        match self.contents.remove(&tab) {
-            Some(Content::Settings(mut panel)) => {
-                let asked = if button == PointerButton::Left {
-                    panel.pressed(px, py, self.layout.body, &self.told(), &self.measure)
-                } else {
-                    Vec::new()
-                };
-
-                self.contents.insert(tab, Content::Settings(panel));
-                self.do_what_is_asked(asked);
-            }
-
-            Some(content) => {
-                self.contents.insert(tab, content);
-                self.press_the_screen(button, count);
-            }
-
-            None => {}
+        if button == PointerButton::Left && self.scrollbar().is_at(px, py) {
+            self.pointer.holding = Some(Holding::Scrollbar);
+            self.scroll_to_the_pointer();
+            return;
         }
+
+        self.press_the_screen(button, count);
+    }
+
+    fn press_the_panel(&mut self, button: PointerButton) -> bool {
+        let (x, y) = (self.pointer.x, self.pointer.y);
+
+        let is_on_the_panel = self
+            .panel
+            .as_ref()
+            .is_some_and(|panel| panel.holds(x, y, &self.around()));
+
+        if !is_on_the_panel {
+            return false;
+        }
+
+        if button != PointerButton::Left {
+            return true;
+        }
+
+        let asked = self.with_the_panel(|panel, around| {
+            panel.take_the_keys();
+            panel.pressed(x, y, around)
+        });
+
+        if self.panel.as_ref().is_some_and(|panel| panel.is_sliding()) {
+            self.pointer.holding = Some(Holding::Slider);
+        }
+
+        self.do_what_is_asked(asked.unwrap_or_default());
+        self.lay_out();
+        self.point_at_the_panel();
+        true
     }
 
     fn count(&mut self, button: PointerButton, at: u32) -> u32 {
@@ -285,6 +400,7 @@ impl App {
 
         let Pointer { x, y, .. } = self.pointer;
         let near = AGAIN_AS_NEAR_AS * self.measure.scale;
+
         let count = match self.pointer.last {
             Some(last)
                 if at.wrapping_sub(last.at) < AGAIN_WITHIN
@@ -292,6 +408,7 @@ impl App {
             {
                 last.count % 3 + 1
             }
+
             _ => 1,
         };
 
@@ -299,9 +416,10 @@ impl App {
         count
     }
 
-    fn press_the_bar(&mut self, part: Part, button: PointerButton, count: u32) {
+    fn press_the_chrome(&mut self, part: Part, button: PointerButton, count: u32) {
         match (part, button) {
             (Part::Tab(tab), PointerButton::Left) => {
+                self.give_the_terminal_the_keys();
                 self.focus(tab);
                 self.pointer.holding = Some(Holding::Tab(tab));
             }
@@ -309,7 +427,15 @@ impl App {
             (Part::Tab(tab) | Part::CloseTab(tab), PointerButton::Middle)
             | (Part::CloseTab(tab), PointerButton::Left) => self.ask_to_close(tab),
 
-            (Part::OpenTab, PointerButton::Left) => self.open_tab(),
+            (Part::OpenTab, PointerButton::Left) => {
+                self.give_the_terminal_the_keys();
+                self.open_tab();
+            }
+
+            (Part::Settings, PointerButton::Left) if self.panel.is_some() => {
+                self.close_the_settings();
+            }
+
             (Part::Settings, PointerButton::Left) => self.open_settings(),
             (Part::Minimize, PointerButton::Left) => self.window.minimize(),
             (Part::Close, PointerButton::Left) => self.ask_to_close_the_window(),
@@ -327,7 +453,7 @@ impl App {
             }
 
             (Part::Empty, PointerButton::Left) => {
-                self.pointer.holding = Some(Holding::Bar {
+                self.pointer.holding = Some(Holding::Chrome {
                     x: self.pointer.x,
                     y: self.pointer.y,
                 });
@@ -417,6 +543,12 @@ impl App {
                 self.pointer.holding = None;
                 self.pointer.scrolls_at = None;
 
+                if holding == Holding::Slider
+                    && let Some(panel) = &mut self.panel
+                {
+                    panel.let_go();
+                }
+
                 if holding == Holding::Selecting {
                     self.copy(Clipboard::Primary);
 
@@ -450,13 +582,19 @@ impl App {
     fn point_under(&self) -> Point {
         let (at, ..) = self.cell_under();
         let width = self.layout.cell.width.get() as f32;
+
         let x = self.pointer.x - self.layout.cells.x - f32::from(at.column) * width;
-        let first = self
-            .shell()
-            .map_or(0, |shell| shell.terminal().first_line_seen());
+        let down = (self.pointer.y - self.layout.cells.y)
+            .clamp(0.0, self.layout.cells.height - 1.0)
+            / self.layout.cell.height.get() as f32;
+        let (first, part) = self.shell().map_or((0, 0.0), |shell| {
+            let terminal = shell.terminal();
+
+            (terminal.first_line_seen(), terminal.part_of_a_line_above())
+        });
 
         Point {
-            line: first + u64::from(at.row),
+            line: first.saturating_add_signed((down - part).floor() as i64),
             column: at.column,
             is_past_the_middle: x > width / 2.0,
         }
@@ -516,6 +654,7 @@ impl App {
             return;
         };
         let (at, x, y) = self.cell_under();
+
         let event = MouseEvent {
             action,
             at,
@@ -545,6 +684,7 @@ impl App {
 
         let is_by_pixels = shell.terminal().modes().mouse_encoding == MouseEncoding::SgrPixels;
         let (at, x, y) = self.cell_under();
+
         let here = if is_by_pixels {
             (at, x as u32, y as u32)
         } else {
@@ -567,13 +707,30 @@ impl App {
             return;
         }
 
-        let tab = self.tabs.focused().id;
+        let (x, y) = (self.pointer.x, self.pointer.y);
+        let by = down as f32 * self.measure.plain.height;
+
+        let is_scrolled = self.with_the_panel(|panel, around| {
+            let is_on_the_panel = panel.holds(x, y, around);
+
+            if is_on_the_panel {
+                panel.scroll(by, around);
+            }
+
+            is_on_the_panel
+        });
+
+        if is_scrolled == Some(true) {
+            self.is_stale = true;
+            self.point_at_the_panel();
+            return;
+        }
 
         if self
             .layout
-            .bar
+            .chrome
             .as_ref()
-            .is_some_and(|bar| bar.whole.holds(self.pointer.x, self.pointer.y))
+            .is_some_and(|chrome| chrome.whole.holds(x, y))
         {
             if !is_smooth && down != 0.0 {
                 self.focus_beside(down > 0.0);
@@ -582,25 +739,37 @@ impl App {
             return;
         }
 
-        if let Some(Content::Settings(mut panel)) = self.contents.remove(&tab) {
-            let by = down as f32 * self.measure.letter_height;
-
-            panel.scroll(by, self.layout.body, &self.told(), &self.measure);
-            self.contents.insert(tab, Content::Settings(panel));
-            self.is_stale = true;
+        if self.panel.is_some() && self.design() != Design::Beside {
             return;
         }
 
-        self.wheel_over_the_screen(across, down);
+        self.wheel_over_the_screen(across, down, is_smooth);
     }
 
-    fn wheel_over_the_screen(&mut self, across: f64, down: f64) {
+    fn wheel_over_the_screen(&mut self, across: f64, down: f64, is_smooth: bool) {
         let Some(shell) = self.shell() else {
             return;
         };
 
         let is_told = self.is_told_to_programs(&shell);
+        let config = &self.dress.config.terminal;
+
+        if is_smooth && config.smooth_scrolling && !is_told && !shell.terminal().is_alternate() {
+            let pixels = down * PIXELS_A_LINE * f64::from(self.extent.factor());
+            let lines = pixels / f64::from(self.layout.cell.height.get());
+
+            shell.terminal().scroll_finely(-lines as f32);
+            self.stage.touched(shell.tab);
+            return;
+        }
+
+        let down = if is_told || is_smooth {
+            down
+        } else {
+            down / LINES_A_NOTCH * f64::from(config.wheel_lines.a_notch())
+        };
         let a_step = if is_told { 3.0 } else { 1.0 };
+
         let steps_down = whole(&mut self.pointer.unscrolled.1, down, a_step);
         let steps_across = whole(&mut self.pointer.unscrolled.0, across, a_step);
 
@@ -665,6 +834,7 @@ impl App {
             .then(|| {
                 let shell = self.shell()?;
                 let at = self.point_under();
+
                 let link = shell.terminal().link_at(at.line, at.column);
 
                 link.filter(|link| can_be_opened(&link.address))

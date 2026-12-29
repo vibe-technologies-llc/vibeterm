@@ -73,6 +73,7 @@ impl Canvas {
             top,
             bottom,
         } = shown.margins;
+
         let whole = (shown.width + left + right, shown.height + top + bottom);
 
         self.window.set_window_geometry(

@@ -1,5 +1,5 @@
 use std::{
-    fs,
+    env, fs,
     num::NonZeroU32,
     time::{Duration, Instant},
 };
@@ -27,11 +27,21 @@ fn main() {
         })
         .collect();
 
+    let scripts = "héllo wörld 你好 世界 → λx Ж ñandú 🚀 日本語 │ ✓\r\n"
+        .repeat(64)
+        .into_bytes();
+
+    let wanted = env::args().skip(1).find(|said| !said.starts_with("--"));
+
     for (name, sample) in [
         ("a harness", recorded),
         ("source code", source),
         ("colours", coloured),
-    ] {
+        ("other scripts", scripts),
+    ]
+    .into_iter()
+    .filter(|(name, _)| wanted.as_deref().is_none_or(|wanted| name.contains(wanted)))
+    {
         println!("{name}: {:.0} MB a second", speed_over(&sample));
     }
 }

@@ -13,7 +13,7 @@ use std::{
 use parking_lot::Mutex;
 use swash::{Attributes, FontRef, StringId, Style, Weight};
 
-use crate::{Error, Face, Manner, Result, preferences::Preferences, sfnt::tables_alone};
+use crate::{Error, Face, Hinting, Manner, Result, preferences::Preferences, sfnt::tables_alone};
 
 const EXTENSIONS: [&str; 4] = ["ttf", "otf", "ttc", "otc"];
 const NAMING: [&[u8; 4]; 4] = [b"name", b"OS/2", b"post", b"head"];
@@ -67,10 +67,23 @@ impl Fonts {
         }
     }
 
+    pub fn hinting(&self) -> Hinting {
+        self.preferences.hinting
+    }
+
     pub fn family(&self, family: &str) -> Result<Typeface> {
         self.typeface(family).ok_or_else(|| Error::FamilyMissing {
             family: family.to_owned(),
         })?
+    }
+
+    pub fn interface(&self) -> Option<Typeface> {
+        const FIRST: [&str; 2] = ["Inter", "Inter Variable"];
+
+        FIRST
+            .into_iter()
+            .chain(self.preferences.proportional.iter().map(String::as_str))
+            .find_map(|family| self.typeface(family)?.ok())
     }
 
     pub fn monospace(&self) -> Result<Typeface> {
@@ -99,6 +112,20 @@ impl Fonts {
             .filter_map(|face| face.families.first())
             .map(String::as_str)
             .filter(|family| !family.contains("Emoji") && !family.contains("CJK"))
+            .collect();
+
+        families.sort_unstable();
+        families.dedup();
+        families
+    }
+
+    pub fn families(&self) -> Vec<&str> {
+        let mut families: Vec<&str> = self
+            .installed
+            .iter()
+            .filter_map(|face| face.families.first())
+            .map(String::as_str)
+            .filter(|family| !family.contains("Emoji"))
             .collect();
 
         families.sort_unstable();
@@ -184,14 +211,11 @@ impl Fonts {
     }
 
     fn typeface(&self, family: &str) -> Option<Result<Typeface>> {
+        let wanted = spelled(family);
         let nearest = |manner: Manner| {
             self.installed
                 .iter()
-                .filter(|face| {
-                    face.families
-                        .iter()
-                        .any(|named| named.eq_ignore_ascii_case(family))
-                })
+                .filter(|face| face.families.iter().any(|named| spelled(named) == wanted))
                 .min_by_key(|face| face.distance(manner))
         };
         let read = |manner: Manner| nearest(manner).map(|face| Face::read(face, manner));
@@ -233,6 +257,14 @@ impl Typeface {
     pub fn face(&self, manner: Manner) -> &Arc<Face> {
         &self.faces[manner as usize]
     }
+}
+
+fn spelled(family: &str) -> String {
+    family
+        .chars()
+        .filter(|letter| letter.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 impl Installed {
@@ -452,6 +484,15 @@ fn is_an_emoji(letter: char) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_family_is_known_however_its_words_are_parted() {
+        assert_eq!(
+            super::spelled("Hack Slash Nerd Font"),
+            super::spelled("HackSlash nerd-font")
+        );
+        assert_ne!(super::spelled("Hack"), super::spelled("Hack Nerd Font"));
+    }
+
     use std::env;
 
     use super::Fonts;

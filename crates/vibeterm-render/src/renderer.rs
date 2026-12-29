@@ -1,8 +1,10 @@
 use std::{collections::HashMap, sync::Arc};
 
 use vibeterm_core::Rgb;
-use vibeterm_font::{Fonts, Manner, Metrics, Typeface};
-use vibeterm_ui::{Icon, Measure, Rect, Shape, Tint, Wear, columns};
+use vibeterm_font::{
+    Fonts, Hinting, Lettering, Manner, Metrics, Prose, Sign as Letterform, Typeface,
+};
+use vibeterm_ui::{Icon, Letters, Measure, Rect, Ruler, Shape, Size, Tint, Wear, columns};
 use vibeterm_vk::{Adapter, Batch, Clip, Look, Paint, Painted, Painter, PictureId, Quad};
 use vibeterm_vt::{Attributes, CursorSeen, CursorShape, Shown, Span, View};
 
@@ -11,7 +13,8 @@ use crate::{
     atlas::Atlas,
     glyphs::{Glyphs, Room, Setting},
     inked::inked,
-    rows::{Placing, RowQuads, glyph_quad, highlighted, manner_of, packed},
+    marks::{Annotation, Marks, Sign},
+    rows::{MAY_JOIN, Placing, RowQuads, glyph_quad, highlighted, manner_of, packed},
 };
 
 const LAYERS: usize = 3;
@@ -19,7 +22,15 @@ const MOST_TRIES: usize = 3;
 const FRAMES_UNSEEN: u64 = 600;
 const MOST_PICTURES: usize = 512;
 const MOST_PICTURE_BYTES: usize = 512 << 20;
-const INTERFACE_PIXELS: f32 = 13.0;
+const INTERFACE: [(Size, f32); 6] = [
+    (Size::Small, 12.0),
+    (Size::Plain, 13.0),
+    (Size::Large, 20.0),
+    (Size::Huge, 40.0),
+    (Size::Code, 12.0),
+    (Size::Sample, 20.0),
+];
+const PARTS_OF_A_PIXEL: f32 = 4.0;
 const TOO_ALIKE: f32 = 1.35;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,11 +40,28 @@ pub enum CursorLook {
     Hidden,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CursorPath {
+    pub head: (f32, f32),
+    pub tail: (f32, f32),
+}
+
+#[derive(Clone, Debug)]
+pub struct Hand {
+    pub typeface: Typeface,
+    pub interface: Arc<Prose>,
+    pub lettering: Lettering,
+    pub joins: bool,
+    pub scale: f32,
+}
+
 #[derive(Debug)]
 pub struct Screen<'a> {
     pub view: &'a View,
     pub on: Rect,
     pub cursor: CursorLook,
+    pub cursor_path: Option<CursorPath>,
+    pub marks: Option<Marks>,
     pub composing: &'a str,
 }
 
@@ -50,10 +78,72 @@ pub struct Scene<'a> {
     pub shapes: &'a [Shape],
 }
 
+impl Hand {
+    fn of_the_interface(&self, pixels: f32) -> Lettering {
+        Lettering {
+            hinting: self.lettering.hinting,
+            ..Lettering::of(pixels * self.scale)
+        }
+    }
+
+    fn glyphs(&self, fonts: &Arc<Fonts>) -> (Glyphs, [Glyphs; INTERFACE.len()]) {
+        let glyphs = |typeface: &Typeface, lettering, joins| {
+            Glyphs::new(Arc::clone(fonts), typeface.clone(), lettering, joins)
+        };
+
+        (
+            glyphs(&self.typeface, self.lettering, self.joins),
+            INTERFACE.map(|(size, pixels)| {
+                glyphs(self.typeface_of(size), self.of_the_interface(pixels), false)
+            }),
+        )
+    }
+
+    fn parts_of_a_pixel(&self) -> f32 {
+        if matches!(self.lettering.hinting, Hinting::None | Hinting::Slight) {
+            PARTS_OF_A_PIXEL
+        } else {
+            1.0
+        }
+    }
+
+    fn typeface_of(&self, size: Size) -> &Typeface {
+        if size.is_of_the_terminal() {
+            &self.typeface
+        } else {
+            self.interface.typeface()
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Ruling {
+    prose: Arc<Prose>,
+    scale: f32,
+}
+
+impl Ruler for Ruling {
+    fn width_of(&self, text: &str, size: Size, is_bold: bool) -> f32 {
+        let pixels = pixels_of(size) * self.scale;
+
+        self.prose
+            .line(text, pixels, Manner::of(is_bold, false))
+            .width
+    }
+}
+
 struct Held {
     id: PictureId,
     bytes: usize,
     seen: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Written {
+    size: Size,
+    tint: Tint,
+    behind: Rgb,
+    is_bold: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -73,7 +163,9 @@ pub struct Renderer {
     painter: Painter,
     atlas: Atlas,
     cells: Glyphs,
-    interface: Glyphs,
+    interface: [Glyphs; INTERFACE.len()],
+    prose: Arc<Prose>,
+    parts: f32,
     scale: f32,
     laid: Laid,
     is_all_stale: bool,
@@ -85,19 +177,17 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub fn new(
-        painter: Painter,
-        fonts: &Arc<Fonts>,
-        typeface: Typeface,
-        pixels: f32,
-        scale: f32,
-    ) -> Self {
+    pub fn new(painter: Painter, fonts: &Arc<Fonts>, hand: &Hand) -> Self {
+        let (cells, interface) = hand.glyphs(fonts);
+
         Self {
             painter,
             atlas: Atlas::default(),
-            cells: Glyphs::new(Arc::clone(fonts), typeface.clone(), pixels),
-            interface: Glyphs::new(Arc::clone(fonts), typeface, INTERFACE_PIXELS * scale),
-            scale,
+            cells,
+            interface,
+            prose: Arc::clone(&hand.interface),
+            parts: hand.parts_of_a_pixel(),
+            scale: hand.scale,
             laid: Laid::default(),
             is_all_stale: true,
             row: RowQuads::default(),
@@ -120,11 +210,12 @@ impl Renderer {
         self.cells.metrics()
     }
 
-    pub fn write_with(&mut self, fonts: &Arc<Fonts>, typeface: Typeface, pixels: f32, scale: f32) {
-        self.cells = Glyphs::new(Arc::clone(fonts), typeface.clone(), pixels);
-        self.interface = Glyphs::new(Arc::clone(fonts), typeface, INTERFACE_PIXELS * scale);
+    pub fn write_with(&mut self, fonts: &Arc<Fonts>, hand: &Hand) {
+        (self.cells, self.interface) = hand.glyphs(fonts);
         self.atlas = Atlas::default();
-        self.scale = scale;
+        self.prose = Arc::clone(&hand.interface);
+        self.parts = hand.parts_of_a_pixel();
+        self.scale = hand.scale;
         self.is_all_stale = true;
     }
 
@@ -149,7 +240,10 @@ impl Renderer {
 
             for (sheet, page) in self.atlas.take_dropped() {
                 self.cells.forget_page(sheet, page);
-                self.interface.forget_page(sheet, page);
+
+                for glyphs in &mut self.interface {
+                    glyphs.forget_page(sheet, page);
+                }
             }
 
             self.is_all_stale = true;
@@ -181,7 +275,7 @@ impl Renderer {
             .map_or(Laid::default(), |screen| Laid {
                 rows: screen.view.rows.len(),
                 columns: usize::from(screen.view.size.columns.get()),
-                at: (screen.on.x, screen.on.y),
+                at: (screen.on.x, screen.on.y - screen.view.shift as f32),
             });
 
         if laid != self.laid {
@@ -261,7 +355,7 @@ impl Renderer {
 
             let at = Placing {
                 x: screen.on.x,
-                y: screen.on.y + row as f32 * height,
+                y: self.laid.at.1 + row as f32 * height,
                 metrics,
                 wear: scene.wear,
                 selection: scene.selection,
@@ -294,17 +388,19 @@ impl Renderer {
 
     fn draw_screen(&mut self, screen: &Screen<'_>, scene: &Scene<'_>) -> Result<()> {
         let cells = self.laid.cells() as u32;
+        let cell = self.metrics().cell;
+        let clip = clip_of(Rect {
+            width: self.laid.columns as f32 * cell.width.get() as f32,
+            height: f32::from(screen.view.size.rows.get()) * cell.height.get() as f32,
+            ..screen.on
+        });
+        let between_lines = (screen.view.shift > 0).then_some(clip);
+
         let layer = |from: u32, to: u32| Batch {
             quads: from * cells..to * cells,
             picture: None,
-            clip: None,
+            clip: between_lines,
         };
-        let height = self.metrics().cell.height.get() as f32;
-        let clip = clip_of(Rect {
-            width: self.laid.columns as f32 * self.metrics().cell.width.get() as f32,
-            height: self.laid.rows as f32 * height,
-            ..screen.on
-        });
         let above = screen
             .view
             .pictures
@@ -322,6 +418,10 @@ impl Renderer {
             self.draw_picture(shown, screen.on, clip)?;
         }
 
+        if let Some(marks) = &screen.marks {
+            self.draw_marks(marks, screen, scene);
+        }
+
         let start = self.loose.len();
 
         if let Some(cursor) = &screen.view.cursor {
@@ -332,8 +432,75 @@ impl Renderer {
             }
         }
 
-        self.batch(start, None, None);
+        self.batch(start, None, between_lines);
         Ok(())
+    }
+
+    fn draw_marks(&mut self, marks: &Marks, screen: &Screen<'_>, scene: &Scene<'_>) {
+        let start = self.loose.len();
+        let cell = self.metrics().cell;
+        let height = cell.height.get() as f32;
+        let width = cell.width.get() as f32;
+        let right = screen.on.x + self.laid.columns as f32 * width;
+        let behind = screen_ground(screen.view);
+
+        for (row, seen) in screen.view.rows.iter().enumerate() {
+            let y = self.laid.at.1 + row as f32 * height;
+            let beside = Rect::new(screen.on.x - marks.margin, y, marks.margin, height);
+
+            match marks.sign_of(seen, beside, width, self.scale, scene.wear) {
+                Some(Sign::Drawn(quad)) => self.loose.push(quad),
+
+                Some(Sign::Written { letter, x, colour }) => {
+                    let mut with = Setting {
+                        atlas: &mut self.atlas,
+                        painter: &mut self.painter,
+                    };
+
+                    let slot = self
+                        .cells
+                        .letter(letter, Manner::Plain, Room::OneCell, &mut with);
+
+                    if let Some(slot) = slot {
+                        self.loose
+                            .push(glyph_quad(&slot, x, y, colour, behind, u8::MAX));
+                    }
+                }
+
+                None => {}
+            }
+
+            let Some(Annotation { text, colour }) = marks.annotation_of(seen, scene.wear) else {
+                continue;
+            };
+            let letters = letters_of(self.interface[place_of(Size::Code)].metrics());
+
+            let left = right - text.chars().count() as f32 * letters.width;
+            let used = screen.on.x + (seen.row.used() + 2) as f32 * width;
+
+            if left > used {
+                self.draw_text(
+                    (left, letters.top_within(y, height)),
+                    &text,
+                    &Written {
+                        size: Size::Code,
+                        tint: Tint::solid(colour),
+                        behind,
+                        is_bold: false,
+                    },
+                );
+            }
+        }
+
+        let rows = f32::from(screen.view.size.rows.get());
+        let clip = clip_of(Rect::new(
+            screen.on.x - marks.margin,
+            screen.on.y,
+            right - screen.on.x + marks.margin,
+            rows * height,
+        ));
+
+        self.batch(start, None, Some(clip));
     }
 
     fn draw_picture(&mut self, shown: &Shown, on: Rect, clip: Clip) -> Result<()> {
@@ -371,7 +538,7 @@ impl Renderer {
         let height = size.height as f32;
 
         self.loose.push(Quad {
-            at: [on.x + shown.on.x, on.y + shown.on.y],
+            at: [on.x + shown.on.x, self.laid.at.1 + shown.on.y],
             size: [shown.on.width, shown.on.height],
             from: [
                 shown.source.x / width,
@@ -415,8 +582,9 @@ impl Renderer {
         let width = metrics.cell.width.get() as f32;
         let height = metrics.cell.height.get() as f32;
         let x = screen.on.x + f32::from(cursor.at.column) * width;
-        let y = screen.on.y + f32::from(cursor.at.row) * height;
+        let y = self.laid.at.1 + f32::from(cursor.at.row) * height;
         let cells = if cursor.is_wide { 2 } else { 1 };
+
         let wide = width * f32::from(cells as u8);
         let line = (metrics.line as f32).max(self.scale.round());
 
@@ -452,6 +620,24 @@ impl Renderer {
             ..Quad::default()
         };
 
+        let thick = (2.0 * line).round();
+        let shape = match cursor.shape {
+            CursorShape::Block => Rect::new(x, y, wide, height),
+            CursorShape::Beam => Rect::new(x, y, line.max(2.0 * self.scale).round(), height),
+            CursorShape::Underline => Rect::new(x, y + height - thick, wide, thick),
+        };
+
+        if let Some(path) = screen
+            .cursor_path
+            .filter(|_| screen.cursor == CursorLook::Solid)
+        {
+            self.loose.push(smear(shape, path, packed(colour, 255)));
+
+            if path.head != (0.0, 0.0) {
+                return;
+            }
+        }
+
         match (screen.cursor, cursor.shape) {
             (CursorLook::Hidden, _) => {}
 
@@ -461,16 +647,9 @@ impl Renderer {
                 ..fill([x, y], [wide, height])
             }),
 
-            (CursorLook::Solid, CursorShape::Beam) => {
+            (CursorLook::Solid, CursorShape::Beam | CursorShape::Underline) => {
                 self.loose
-                    .push(fill([x, y], [line.max(2.0 * self.scale).round(), height]));
-            }
-
-            (CursorLook::Solid, CursorShape::Underline) => {
-                let thick = (2.0 * line).round();
-
-                self.loose
-                    .push(fill([x, y + height - thick], [wide, thick]));
+                    .push(fill([shape.x, shape.y], [shape.width, shape.height]));
             }
 
             (CursorLook::Solid, CursorShape::Block) => {
@@ -507,8 +686,9 @@ impl Renderer {
         let taken: usize = screen.composing.chars().map(columns).sum();
         let last = self.laid.columns.saturating_sub(taken);
         let first = usize::from(cursor.at.column).min(last);
+
         let mut x = screen.on.x + first as f32 * width;
-        let y = screen.on.y + f32::from(cursor.at.row) * height;
+        let y = self.laid.at.1 + f32::from(cursor.at.row) * height;
         let behind = scene.wear.raised;
 
         self.loose.push(Quad {
@@ -567,6 +747,24 @@ impl Renderer {
                         .push(boxed(rect.moved(from.0, from.1), *tint, *radius));
                 }
 
+                Shape::Light {
+                    rect,
+                    tint,
+                    radius,
+                    middle,
+                    reach,
+                    gaps,
+                } => self.loose.push(Quad {
+                    from: [
+                        *middle,
+                        *reach,
+                        gaps.map_or(0.0, |gaps| gaps.shown),
+                        gaps.map_or(0.0, |gaps| gaps.step),
+                    ],
+                    paint: Paint::Light,
+                    ..boxed(rect.moved(from.0, from.1), *tint, *radius)
+                }),
+
                 Shape::Border {
                     rect,
                     tint,
@@ -592,10 +790,22 @@ impl Renderer {
                     x,
                     y,
                     text,
+                    size,
                     tint,
                     behind,
                     is_bold,
-                } => self.draw_text(from.0 + x, from.1 + y, text, *tint, *behind, *is_bold),
+                } => self.draw_text(
+                    (from.0 + x, from.1 + y),
+                    text,
+                    &Written {
+                        size: *size,
+                        tint: *tint,
+                        behind: *behind,
+                        is_bold: *is_bold,
+                    },
+                ),
+
+                Shape::Moving(_) => {}
 
                 Shape::Icon {
                     rect,
@@ -609,32 +819,121 @@ impl Renderer {
         self.batch(start, None, clip);
     }
 
-    fn draw_text(&mut self, x: f32, y: f32, text: &str, tint: Tint, behind: Rgb, is_bold: bool) {
-        let width = self.interface.metrics().cell.width.get() as f32;
-        let mut x = x.round();
+    fn draw_prose(&mut self, at: (f32, f32), text: &str, written: &Written) {
+        let Written {
+            size,
+            tint,
+            behind,
+            is_bold,
+        } = *written;
+        let manner = Manner::of(is_bold, false);
 
-        for letter in text.chars() {
+        let line = self.prose.line(text, pixels_of(size) * self.scale, manner);
+        let glyphs = &mut self.interface[place_of(size)];
+        let mut with = Setting {
+            atlas: &mut self.atlas,
+            painter: &mut self.painter,
+        };
+
+        let left = at.0.round();
+        let top = at.1.round();
+
+        for placed in &line.signs {
+            let x = ((left + placed.x) * self.parts).round() / self.parts;
+            let whole = x.floor();
+
+            let slot = match placed.sign {
+                Letterform::Ours(glyph) => {
+                    let part = ((x - whole) * self.parts) as u8;
+
+                    glyphs.sign(glyph, manner, (part, self.parts), &mut with)
+                }
+
+                Letterform::Elsewhere { letter, cells } => {
+                    glyphs.letter(letter, manner, Room::of(cells), &mut with)
+                }
+            };
+
+            if let Some(slot) = slot {
+                self.loose.push(glyph_quad(
+                    &slot,
+                    whole,
+                    top - placed.y.round(),
+                    tint.colour,
+                    behind,
+                    opacity_of(tint),
+                ));
+            }
+        }
+    }
+
+    fn draw_text(&mut self, at: (f32, f32), text: &str, written: &Written) {
+        if !written.size.is_of_the_terminal() {
+            self.draw_prose(at, text, written);
+            return;
+        }
+
+        let Written {
+            size,
+            tint,
+            behind,
+            is_bold,
+        } = *written;
+        let glyphs = match INTERFACE.iter().position(|(of, _)| *of == size) {
+            Some(place) => &mut self.interface[place],
+            None => &mut self.cells,
+        };
+        let width = glyphs.metrics().cell.width.get() as f32;
+        let manner = Manner::of(is_bold, false);
+        let y = at.1.round();
+        let mut with = Setting {
+            atlas: &mut self.atlas,
+            painter: &mut self.painter,
+        };
+
+        let mut x = at.0.round();
+        let mut left = text;
+
+        while let Some(letter) = left.chars().next() {
+            let run = if glyphs.joins() { run_of(left) } else { "" };
+
+            if let Some(joined) = Some(run)
+                .filter(|run| run.len() > 1)
+                .and_then(|run| glyphs.joined(run, manner, &mut with))
+            {
+                for (place, slot) in joined.iter() {
+                    if let Some(slot) = slot {
+                        let x = x + f32::from(*place) * width;
+
+                        self.loose.push(glyph_quad(
+                            slot,
+                            x,
+                            y,
+                            tint.colour,
+                            behind,
+                            opacity_of(tint),
+                        ));
+                    }
+                }
+
+                x += run.len() as f32 * width;
+                left = &left[run.len()..];
+                continue;
+            }
+
             let cells = columns(letter);
+
+            left = &left[letter.len_utf8()..];
 
             if cells == 0 {
                 continue;
             }
 
-            let slot = self.interface.letter(
-                letter,
-                Manner::of(is_bold, false),
-                Room::of(cells),
-                &mut Setting {
-                    atlas: &mut self.atlas,
-                    painter: &mut self.painter,
-                },
-            );
-
-            if let Some(slot) = slot {
+            if let Some(slot) = glyphs.letter(letter, manner, Room::of(cells), &mut with) {
                 self.loose.push(glyph_quad(
                     &slot,
                     x,
-                    y.round(),
+                    y,
                     tint.colour,
                     behind,
                     opacity_of(tint),
@@ -652,7 +951,7 @@ impl Renderer {
             return;
         }
 
-        let slot = self.interface.icon(
+        let slot = self.interface[0].icon(
             icon,
             side,
             &mut Setting {
@@ -687,18 +986,80 @@ impl Renderer {
     }
 }
 
-pub fn interface_measure(typeface: &Typeface, scale: f32) -> Measure {
-    let metrics = metrics_at(typeface, INTERFACE_PIXELS * scale);
+fn smear(shape: Rect, path: CursorPath, colour: [u8; 4]) -> Quad {
+    let CursorPath { head, tail } = path;
 
-    Measure {
-        scale,
-        letter_width: metrics.cell.width.get() as f32,
-        letter_height: metrics.cell.height.get() as f32,
+    let left = head.0.min(tail.0);
+    let top = head.1.min(tail.1);
+
+    Quad {
+        at: [shape.x + left, shape.y + top],
+        size: [
+            shape.width + (head.0 - tail.0).abs(),
+            shape.height + (head.1 - tail.1).abs(),
+        ],
+        from: [tail.0 - left, tail.1 - top, head.0 - left, head.1 - top],
+        colour,
+        paint: Paint::Smear,
+        ..Quad::default()
     }
 }
 
-pub fn metrics_at(typeface: &Typeface, pixels: f32) -> Metrics {
-    vibeterm_font::Typesetter::new(typeface.clone(), pixels).metrics()
+pub fn interface_measure(hand: &Hand) -> Measure {
+    let [small, plain, large, huge, code, sample] = INTERFACE.map(|(size, pixels)| {
+        letters_of(metrics_at(
+            hand.typeface_of(size),
+            hand.of_the_interface(pixels),
+        ))
+    });
+
+    Measure {
+        scale: hand.scale,
+        small,
+        plain,
+        large,
+        huge,
+        terminal: letters_of(metrics_at(&hand.typeface, hand.lettering)),
+        code,
+        sample,
+        ruler: Some(Arc::new(Ruling {
+            prose: Arc::clone(&hand.interface),
+            scale: hand.scale,
+        })),
+    }
+}
+
+fn place_of(size: Size) -> usize {
+    INTERFACE
+        .iter()
+        .position(|(of, _)| *of == size)
+        .unwrap_or(0)
+}
+
+fn pixels_of(size: Size) -> f32 {
+    INTERFACE[place_of(size)].1
+}
+
+fn letters_of(metrics: Metrics) -> Letters {
+    Letters {
+        width: metrics.cell.width.get() as f32,
+        height: metrics.cell.height.get() as f32,
+        baseline: metrics.baseline as f32,
+        capital: metrics.capital as f32,
+    }
+}
+
+fn run_of(text: &str) -> &str {
+    let end = text
+        .bytes()
+        .position(|letter| !MAY_JOIN.contains(&letter))
+        .unwrap_or(text.len());
+
+    &text[..end]
+}
+
+pub fn metrics_at(typeface: &Typeface, lettering: Lettering) -> Metrics {
+    vibeterm_font::Typesetter::new(typeface.clone(), lettering).metrics()
 }
 
 fn screen_ground(view: &View) -> Rgb {

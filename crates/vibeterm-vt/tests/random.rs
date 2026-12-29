@@ -108,6 +108,7 @@ fn use_it(terminal: &mut Terminal, view: &mut View, random: &mut Random) {
         column: random.below(usize::from(size.columns.get())) as u16,
         is_past_the_middle: random.below(2) == 0,
     };
+
     let (from, to) = (point(), point());
     let link: Option<LinkSeen> = terminal.link_at(from.line, from.column);
 
@@ -123,10 +124,12 @@ fn use_it(terminal: &mut Terminal, view: &mut View, random: &mut Random) {
             from,
         ),
         4 => terminal.select_to(to),
+
         5 => {
             terminal.search("a");
             terminal.next_match(random.below(2) == 0);
         }
+
         6 => terminal.keep_lines(random.below(100)),
         _ => terminal.stop_searching(),
     }
@@ -150,6 +153,7 @@ fn nothing_a_program_writes_breaks_the_terminal() {
 
         let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
         let mut terminal = terminal(20, 6);
+
         let mut view = View::new(terminal.size(), CELL);
 
         for _ in 0..20 {
@@ -163,6 +167,7 @@ fn nothing_a_program_writes_breaks_the_terminal() {
                     read.length > 0 || read.job.is_some(),
                     "stuck at seed {seed}"
                 );
+
                 left = &left[read.length..];
 
                 if let Some(job) = read.job {
@@ -171,7 +176,9 @@ fn nothing_a_program_writes_breaks_the_terminal() {
             }
 
             assert!(terminal.size().holds(terminal.cursor()), "seed {seed}");
+
             use_it(&mut terminal, &mut view, &mut random);
+
             assert!(terminal.size().holds(terminal.cursor()), "seed {seed}");
 
             terminal.take_events();

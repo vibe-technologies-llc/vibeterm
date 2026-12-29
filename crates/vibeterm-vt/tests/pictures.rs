@@ -4,6 +4,7 @@ use vibeterm_vt::{Scroll, Shown, Terminal, View};
 use crate::{CELL, answered, fed, feed, sized};
 
 const FOUR_BY_TWO: &str = "f=32,s=4,v=2;AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+const A_PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 fn shown(terminal: &mut Terminal) -> Vec<Shown> {
     let mut view = View::new(terminal.size(), CELL);
@@ -41,6 +42,7 @@ fn a_picture_is_placed_at_the_cursor_which_goes_past_it() {
         5,
         &format!("ab\x1b_Ga=T,i=1,c=3,r=2,{FOUR_BY_TWO}\x1b\\"),
     );
+
     let pictures = shown(&mut terminal);
 
     assert_eq!(pictures.len(), 1);
@@ -101,6 +103,7 @@ fn a_picture_by_placeholder_is_where_its_cells_are() {
             row("\u{30d}")
         ),
     );
+
     let pictures = shown(&mut terminal);
 
     assert_eq!(pictures.len(), 2);
@@ -137,4 +140,50 @@ fn a_picture_command_that_is_nonsense_is_passed_over() {
 
     assert!(shown(&mut terminal).is_empty());
     assert_eq!(terminal.text_seen()[0], "ok");
+}
+
+#[test]
+fn a_sixel_picture_stands_where_the_cursor_was_and_the_cursor_goes_below() {
+    let mut terminal = fed(20, 6, "");
+
+    feed(
+        &mut terminal,
+        "\r\n  \x1bPq#1;2;100;0;0#1!30~-!30~-!30~-!30~\x1b\\",
+    );
+
+    let shown = shown(&mut terminal);
+
+    assert_eq!(shown.len(), 1);
+    assert_eq!((shown[0].on.x, shown[0].on.y), (20.0, 20.0));
+    assert_eq!((shown[0].on.width, shown[0].on.height), (30.0, 24.0));
+    assert_eq!((terminal.cursor().row, terminal.cursor().column), (2, 2));
+}
+
+#[test]
+fn a_picture_sent_as_iterm_does_keeps_its_shape_in_the_room_it_is_given() {
+    let png = A_PIXEL;
+    let mut terminal = fed(20, 6, "");
+
+    feed(
+        &mut terminal,
+        &format!("\x1b]1337;File=inline=1;width=6;height=2:{png}\x07"),
+    );
+    feed(&mut terminal, &format!("\x1b]1337;File=width=6:{png}\x07"));
+
+    let whole = shown(&mut terminal);
+
+    assert_eq!(whole.len(), 1);
+    assert_eq!((whole[0].on.width, whole[0].on.height), (40.0, 40.0));
+
+    feed(
+        &mut terminal,
+        &format!(
+            "\x1b[2J\x1b]1337;MultipartFile=inline=1;height=20px\x07\x1b]1337;FilePart={png}\x07\x1b]1337;FileEnd\x07"
+        ),
+    );
+
+    let in_parts = shown(&mut terminal);
+
+    assert_eq!(in_parts.len(), 1);
+    assert_eq!((in_parts[0].on.width, in_parts[0].on.height), (20.0, 20.0));
 }

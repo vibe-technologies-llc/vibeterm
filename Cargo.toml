@@ -63,6 +63,7 @@ rustix = {
 serde = { version = "1.0.230", default-features = false, features = ["derive", "std"] }
 serde_ignored = { version = "0.1.14", default-features = false }
 signal-hook = { version = "0.4.7", default-features = false }
+skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
 swash = { version = "0.2.11", default-features = false, features = ["render", "scale", "std"] }
 thiserror = { version = "2.0.27", default-features = false, features = ["std"] }
 toml = {
@@ -93,6 +94,7 @@ wayland-protocols = {
     features = ["client", "staging", "unstable"]
 }
 zbus = { version = "6.10.0", default-features = false, features = ["default-rt"] }
+zune-jpeg = { version = "0.5.19", default-features = false, features = ["neon", "std", "x86"] }
 
 [profile.dev]
 debug = "line-tables-only"

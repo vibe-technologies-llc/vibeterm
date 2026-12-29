@@ -1,6 +1,9 @@
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -28,6 +31,7 @@ pub struct Shell {
     terminal: Mutex<Terminal>,
     updated: Condvar,
     session: Session,
+    read: AtomicU64,
 }
 
 impl Shell {
@@ -51,6 +55,7 @@ impl Shell {
             terminal: Mutex::new(Terminal::new(settings, colours)),
             updated: Condvar::new(),
             session,
+            read: AtomicU64::new(0),
         });
 
         let read = Arc::clone(&shell);
@@ -64,6 +69,10 @@ impl Shell {
         });
 
         Ok(shell)
+    }
+
+    pub fn bytes_read(&self) -> u64 {
+        self.read.load(Ordering::Relaxed)
     }
 
     pub fn terminal(&self) -> MutexGuard<'_, Terminal> {
@@ -120,6 +129,22 @@ impl Shell {
         self.write(&replies);
     }
 
+    pub fn end_what_was_under_way(&self, herald: &Herald) {
+        let events = {
+            let mut terminal = self.terminal.lock();
+
+            terminal.end_what_was_under_way();
+            terminal.take_events()
+        };
+
+        for event in events {
+            herald.tell(News::Said {
+                tab: self.tab,
+                event,
+            });
+        }
+    }
+
     pub fn wear(&self, colours: Colours) {
         let mut terminal = self.terminal.lock();
 
@@ -164,7 +189,11 @@ impl Shell {
         loop {
             match self.session.read(&mut bytes) {
                 Ok(0) => return,
-                Ok(length) => self.take(&bytes[..length], stage, herald),
+
+                Ok(length) => {
+                    self.read.fetch_add(length as u64, Ordering::Relaxed);
+                    self.take(&bytes[..length], stage, herald);
+                }
 
                 Err(error) => {
                     tracing::warn!(error = &error as &dyn std::error::Error, "a session broke");
@@ -179,6 +208,7 @@ impl Shell {
 
         while !left.is_empty() {
             let mut terminal = self.terminal.lock();
+
             let Read { length, job } = terminal.read(left);
 
             left = &left[length..];

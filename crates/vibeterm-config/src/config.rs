@@ -7,12 +7,13 @@ use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
 use crate::{
-    Error, FontSize, Keys, Opacity, Result, Stranger, Themes,
+    Error, FontSize, Keys, Length, Opacity, Result, Sent, Spacing, Stranger, Themes, WheelLines,
     migration::{MIGRATIONS, brought_up_to_date, newest},
 };
 
 const DEFAULT_SCROLLBACK: usize = 10_000;
 const DEFAULT_PADDING: u16 = 8;
+const DEFAULT_NOTIFY_AFTER: u32 = 10;
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default, rename_all = "kebab-case")]
@@ -24,18 +25,69 @@ pub struct Config {
     pub cursor: Cursor,
     pub terminal: Terminal,
     pub keys: Keys,
+    pub send: Sent,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Font {
     pub family: Option<String>,
+    pub interface: Option<String>,
     pub size: FontSize,
+    pub hinting: Hinting,
+    pub letter_spacing: Spacing,
+    pub line_spacing: Spacing,
+    pub ligatures: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Hinting {
+    #[default]
+    Desktop,
+    None,
+    Slight,
+    Full,
+    Strong,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Design {
+    Rail,
+    Hairline,
+    #[default]
+    Beside,
+    Ledger,
+    Island,
+}
+
+impl Design {
+    pub const ALL: [Self; 5] = [
+        Self::Rail,
+        Self::Hairline,
+        Self::Beside,
+        Self::Ledger,
+        Self::Island,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Rail => "rail",
+            Self::Hairline => "hairline",
+            Self::Beside => "beside",
+            Self::Ledger => "ledger",
+            Self::Island => "island",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Window {
+    pub design: Design,
+    pub columns: Length,
+    pub lines: Length,
     pub padding: u16,
     pub opacity: Opacity,
     pub gpu: Option<String>,
@@ -46,6 +98,16 @@ pub struct Window {
 pub struct Cursor {
     pub shape: CursorShape,
     pub blink: bool,
+    pub motion: CursorMotion,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CursorMotion {
+    None,
+    #[default]
+    Glide,
+    Trail,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -64,6 +126,11 @@ pub struct Terminal {
     pub shell: Option<PathBuf>,
     pub copy_on_select: bool,
     pub asks_before_closing: bool,
+    pub smooth_scrolling: bool,
+    pub wheel_lines: WheelLines,
+    pub progress_bar: bool,
+    pub command_marks: bool,
+    pub notify_after: u32,
 }
 
 impl Default for Config {
@@ -76,6 +143,7 @@ impl Default for Config {
             cursor: Cursor::default(),
             terminal: Terminal::default(),
             keys: Keys::default(),
+            send: Sent::default(),
         }
     }
 }
@@ -83,6 +151,9 @@ impl Default for Config {
 impl Default for Window {
     fn default() -> Self {
         Self {
+            design: Design::default(),
+            columns: Length::COLUMNS,
+            lines: Length::LINES,
             padding: DEFAULT_PADDING,
             opacity: Opacity::default(),
             gpu: None,
@@ -97,6 +168,11 @@ impl Default for Terminal {
             shell: None,
             copy_on_select: false,
             asks_before_closing: true,
+            smooth_scrolling: true,
+            wheel_lines: WheelLines::default(),
+            progress_bar: true,
+            command_marks: true,
+            notify_after: DEFAULT_NOTIFY_AFTER,
         }
     }
 }
@@ -126,6 +202,7 @@ impl Settings {
         let settings = brought_up_to_date(settings, MIGRATIONS)?;
 
         let mut unread = Vec::new();
+
         let config: Config = serde_ignored::deserialize(Value::Table(settings), |path| {
             unread.push(path.to_string());
         })
@@ -146,7 +223,9 @@ impl Settings {
 mod tests {
     use std::path::Path;
 
-    use super::{Config, CursorShape, Settings};
+    use vibeterm_core::{Key, KeyEvent, Modifiers};
+
+    use super::{Config, CursorShape, Design, Hinting, Settings};
     use crate::Error;
 
     fn parsed(text: &str) -> crate::Result<Config> {
@@ -187,6 +266,55 @@ mod tests {
 
             assert!(matches!(refused, Err(Error::Unreadable { .. })), "{size}");
         }
+    }
+
+    #[test]
+    fn a_length_or_a_spacing_nothing_could_use_is_refused() {
+        for text in [
+            "[window]\ncolumns = 1",
+            "[window]\nlines = 2000",
+            "[font]\nline-spacing = -9",
+            "[font]\nletter-spacing = 1.5",
+            "[terminal]\nwheel-lines = 0",
+        ] {
+            assert!(
+                matches!(parsed(text), Err(Error::Unreadable { .. })),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_window_and_its_font_are_set_as_other_terminals_set_theirs() {
+        let config = parsed(
+            "[window]\ncolumns = 100\nlines = 26\n[font]\nsize = 14\nline-spacing = 1\nhinting = \"strong\"\n",
+        )
+        .unwrap();
+
+        assert_eq!(config.window.columns.cells().get(), 100);
+        assert_eq!(config.window.lines.cells().get(), 26);
+        assert_eq!(config.font.line_spacing.pixels(), 1);
+        assert_eq!(config.font.hinting, Hinting::Strong);
+    }
+
+    #[test]
+    fn every_design_is_read_by_the_name_it_goes_by() {
+        for design in Design::ALL {
+            let config = parsed(&format!("[window]\ndesign = \"{}\"\n", design.name())).unwrap();
+
+            assert_eq!(config.window.design, design);
+        }
+    }
+
+    #[test]
+    fn a_chord_may_send_text_of_ones_own() {
+        let config = parsed("[send]\n\"ctrl+backspace\" = \"\\u001b\\u007f\"\n").unwrap();
+        let struck = KeyEvent::pressed(Key::Backspace, Modifiers::CONTROL);
+        let plain = KeyEvent::pressed(Key::Backspace, Modifiers::NONE);
+
+        assert_eq!(config.send.by(&struck), Some("\u{1b}\u{7f}"));
+        assert_eq!(config.send.by(&plain), None);
+        assert!(Settings::parsed("[send]\nnothing = \"x\"\n").is_err());
     }
 
     #[test]

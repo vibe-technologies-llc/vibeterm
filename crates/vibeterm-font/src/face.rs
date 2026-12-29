@@ -40,6 +40,7 @@ impl Manner {
 
 pub struct Face {
     data: Vec<u8>,
+    index: u32,
     offset: u32,
     key: CacheKey,
     is_coloured: bool,
@@ -85,6 +86,7 @@ impl Face {
         });
 
         Ok(Self {
+            index: installed.index as u32,
             offset,
             key,
             is_coloured,
@@ -105,6 +107,10 @@ impl Face {
             offset: self.offset,
             key: self.key,
         }
+    }
+
+    pub(crate) fn outlines(&self) -> Option<skrifa::FontRef<'_>> {
+        skrifa::FontRef::from_index(&self.data, self.index).ok()
     }
 
     pub(crate) fn variations(&self) -> impl Iterator<Item = Setting<f32>> + Clone + use<> {

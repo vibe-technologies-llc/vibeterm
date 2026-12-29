@@ -1,18 +1,117 @@
 use std::fs;
 
 use vibeterm_config::{Change, Config, Said, Settings};
-use vibeterm_ui::{Asked, Told, Wear};
+use vibeterm_core::KeyEvent;
+use vibeterm_ui::{Around, Asked, Panel, Told, Wear};
 
-use super::{App, Content, bound, chosen, typeface_of};
+use super::{App, bound, chosen, interface_of, typeface_of};
 use crate::loaded::{Loaded, in_a_line};
 
 impl App {
-    pub(super) fn told(&self) -> Told<'_> {
+    fn told(&self) -> Told<'_> {
         Told {
             config: &self.dress.config,
             themes: &self.dress.themes,
+            theme: &self.dress.theme,
             families: &self.families,
+            interface_families: &self.interface_families,
             is_dark: self.dress.is_dark,
+        }
+    }
+
+    pub(super) fn around(&self) -> Around<'_> {
+        Around {
+            room: self.layout.room,
+            told: self.told(),
+            measure: &self.measure,
+        }
+    }
+
+    pub(super) fn open_settings(&mut self) {
+        if self.has_the_panel_the_keys() {
+            self.close_the_settings();
+            return;
+        }
+
+        if self.panel.is_none() {
+            self.leave_the_search();
+            self.panel = Some(Box::new(Panel::for_a(self.design())));
+            self.lay_out();
+        }
+
+        if let Some(panel) = &mut self.panel {
+            panel.take_the_keys();
+        }
+
+        self.pointer.forget();
+        self.is_stale = true;
+        self.is_urgent = true;
+    }
+
+    pub(super) fn close_the_settings(&mut self) {
+        if self.panel.take().is_none() {
+            return;
+        }
+
+        self.is_stale = true;
+        self.is_urgent = true;
+        self.try_on(None);
+    }
+
+    pub(super) fn has_the_panel_the_keys(&self) -> bool {
+        self.panel
+            .as_ref()
+            .is_some_and(|panel| panel.has_the_keys())
+    }
+
+    pub(super) fn give_the_terminal_the_keys(&mut self) {
+        self.close_the_settings_in_the_way();
+
+        if let Some(panel) = &mut self.panel {
+            panel.give_the_keys_back();
+            self.is_stale = true;
+        }
+    }
+
+    pub(super) fn close_the_settings_in_the_way(&mut self) {
+        if self.design() != vibeterm_config::Design::Beside {
+            self.close_the_settings();
+        }
+    }
+
+    pub(super) fn with_the_panel<R>(
+        &mut self,
+        done: impl FnOnce(&mut Panel, &Around<'_>) -> R,
+    ) -> Option<R> {
+        let mut panel = self.panel.take()?;
+
+        let result = done(&mut panel, &self.around());
+
+        self.panel = Some(panel);
+        Some(result)
+    }
+
+    pub(super) fn type_in_the_panel(&mut self, event: &KeyEvent) {
+        let asked = self.with_the_panel(|panel, around| panel.typed(event, around));
+
+        self.do_what_is_asked(asked.unwrap_or_default());
+        self.point();
+    }
+
+    pub(super) fn wear_what_is_tried(&mut self) {
+        let tried = self
+            .panel
+            .as_ref()
+            .and_then(|panel| panel.tries(&self.around()))
+            .map(str::to_owned);
+
+        self.try_on(tried);
+    }
+
+    fn try_on(&mut self, tried: Option<String>) {
+        if self.dress.tried != tried {
+            self.dress.tried = tried;
+            self.wear_the_theme();
         }
     }
 
@@ -41,6 +140,12 @@ impl App {
             }
         }
 
+        if (&before.font.family, &before.font.interface)
+            != (&config.font.family, &config.font.interface)
+        {
+            self.dress.interface = interface_of(config, &self.fonts, &self.dress.typeface, faults);
+        }
+
         if before.keys != config.keys {
             self.dress.bound = bound(config);
         }
@@ -50,13 +155,11 @@ impl App {
         let has_new_length = before.terminal.scrollback_lines != config.terminal.scrollback_lines;
         let lines = config.terminal.scrollback_lines;
         let blinks = config.cursor.blink;
+        let has_new_design = before.window.design != config.window.design;
         let shape = self.cursor_shape();
 
-        for content in self.contents.values() {
-            let Content::Shell { shell, .. } = content else {
-                continue;
-            };
-            let mut terminal = shell.terminal();
+        for open in self.open.values() {
+            let mut terminal = open.shell.terminal();
 
             if has_new_cursor {
                 terminal.use_cursor(shape, blinks);
@@ -73,6 +176,16 @@ impl App {
 
         self.dress_in_the_theme(faults);
         self.is_stale = true;
+
+        if has_new_design {
+            self.is_urgent = true;
+            self.pointer.is_at_the_chrome = false;
+            self.tell_the_tabs();
+            self.lay_out();
+            self.with_the_panel(Panel::wear_another_design);
+            self.wear_what_is_tried();
+            self.point();
+        }
     }
 
     pub(super) fn wear_the_theme(&mut self) {
@@ -81,7 +194,17 @@ impl App {
 
     fn dress_in_the_theme(&mut self, faults: &mut Vec<String>) {
         let dress = &mut self.dress;
-        let Ok(theme) = chosen(&dress.config, &dress.themes, dress.is_dark, faults) else {
+        let tried = dress.tried.as_ref().and_then(|tried| {
+            dress
+                .themes
+                .iter()
+                .find(|(name, _)| name == tried)
+                .map(|(_, theme)| theme.clone())
+        });
+
+        let Some(theme) =
+            tried.or_else(|| chosen(&dress.config, &dress.themes, dress.is_dark, faults).ok())
+        else {
             return;
         };
 
@@ -94,10 +217,8 @@ impl App {
 
         let colours = self.dress.colours();
 
-        for content in self.contents.values() {
-            if let Content::Shell { shell, .. } = content {
-                shell.wear(colours.clone());
-            }
+        for open in self.open.values() {
+            open.shell.wear(colours.clone());
         }
 
         self.is_stale = true;
@@ -111,13 +232,11 @@ impl App {
                 Asked::Change(change) => self.make(&change),
                 Asked::CopyTheme(name) => self.copy_theme(&name),
 
-                Asked::Leave => {
-                    let tab = self.tabs.focused().id;
-
-                    self.drop_tab(tab);
-                }
+                Asked::Leave => self.close_the_settings(),
             }
         }
+
+        self.wear_what_is_tried();
     }
 
     fn make(&mut self, change: &Change) {

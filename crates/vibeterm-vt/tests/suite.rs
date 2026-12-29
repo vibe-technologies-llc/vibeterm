@@ -4,6 +4,7 @@ mod pictures;
 mod random;
 mod recorded;
 mod screen;
+mod shells;
 mod viewing;
 
 use std::num::{NonZeroU16, NonZeroU32};

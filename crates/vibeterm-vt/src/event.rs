@@ -1,13 +1,26 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
+
+use crate::Status;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     Titled(String),
     Rang,
     Notified(Notification),
-    NotificationClosed { id: String },
+    NotificationClosed {
+        id: String,
+    },
     Progressed(Progress),
-    Copied { to: Clipboard, text: String },
+    StatusChanged(Option<Status>),
+    CommandEnded {
+        line: Option<String>,
+        took: Duration,
+        code: Option<i32>,
+    },
+    Copied {
+        to: Clipboard,
+        text: String,
+    },
     Pointed(Option<String>),
 }
 

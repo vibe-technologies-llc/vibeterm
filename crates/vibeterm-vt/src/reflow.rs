@@ -6,6 +6,7 @@ use crate::{
     More, Row,
     cell::{Cell, Span},
     history::{History, Packed},
+    row::Marks,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +52,7 @@ impl Either {
 struct Joined {
     cells: Vec<(Cell, Option<More>)>,
     marks: Vec<(usize, usize)>,
+    steps: Marks,
 }
 
 pub fn wrapped_again(
@@ -77,6 +79,7 @@ pub fn wrapped_again(
         .iter()
         .rposition(|row| row.used() > 0)
         .map_or(first_line, |place| first_line + place as u64);
+
     let end = last_marked.max(last_used);
 
     let mut new: VecDeque<Either> = VecDeque::with_capacity(old.len());
@@ -112,6 +115,7 @@ pub fn wrapped_again(
     let rows = usize::from(size.rows.get());
     let place_of = |line: u64| line.saturating_sub(first_line) as usize;
     let cursor = marks.first().map_or(0, |mark| place_of(mark.line));
+
     let top = new
         .len()
         .saturating_sub(rows)
@@ -143,6 +147,8 @@ pub fn wrapped_again(
 
 impl Joined {
     fn take(&mut self, mut row: Row, goes_on: bool) {
+        self.steps.add(row.marks);
+
         let used = if goes_on { row.cells.len() } else { row.used() };
 
         for (column, cell) in (0..).zip(row.cells.iter().take(used)) {
@@ -161,6 +167,9 @@ impl Joined {
     ) {
         let first_row = into.len();
         let mut row = Row::blank(columns);
+
+        row.marks = self.steps;
+
         let mut column = 0;
         let mut rows = 0;
         let mut row_starts = vec![0];

@@ -10,10 +10,15 @@ use std::{
 use flate2::read::ZlibDecoder;
 use rustix::fs::{Mode, OFlags};
 use vibeterm_core::PixelSize;
+use zune_jpeg::{
+    JpegDecoder,
+    zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions},
+};
 
 use crate::{
     Error, Picture, Result, base64,
     kitty::{Command, Format, Medium},
+    sixel,
 };
 
 const MOST_BYTES: usize = 400 << 20;
@@ -44,10 +49,14 @@ impl Job {
 }
 
 fn decoded(command: &Command) -> Result<Picture> {
+    if command.medium == Medium::Raw {
+        return of_format(&command.payload, command);
+    }
+
     let sent = base64::decoded(&command.payload)?;
 
     let bytes = match command.medium {
-        Medium::Direct => sent,
+        Medium::Direct | Medium::Raw => sent,
         Medium::File => read_from(&path_of(&sent)?, command)?,
 
         Medium::TemporaryFile => {
@@ -78,16 +87,62 @@ fn decoded(command: &Command) -> Result<Picture> {
         bytes
     };
 
+    of_format(&bytes, command)
+}
+
+fn of_format(bytes: &[u8], command: &Command) -> Result<Picture> {
     let size = PixelSize {
         width: command.width,
         height: command.height,
     };
 
     match command.format {
-        Format::Png => png(&bytes),
-        Format::Rgb => Picture::from_rgb(size, whole_picture(&bytes, size, 3)),
-        Format::Rgba => Picture::from_rgba(size, whole_picture(&bytes, size, 4).to_vec()),
+        Format::Png => png(bytes),
+        Format::Sixel => sixel::decoded(bytes),
+        Format::AsItBegins => as_it_begins(bytes),
+        Format::Rgb => Picture::from_rgb(size, whole_picture(bytes, size, 3)),
+        Format::Rgba => Picture::from_rgba(size, whole_picture(bytes, size, 4).to_vec()),
     }
+}
+
+fn as_it_begins(bytes: &[u8]) -> Result<Picture> {
+    const PNG: &[u8] = b"\x89PNG";
+    const JPEG: &[u8] = b"\xff\xd8\xff";
+
+    if bytes.starts_with(PNG) {
+        png(bytes)
+    } else if bytes.starts_with(JPEG) {
+        jpeg(bytes)
+    } else {
+        Err(Error::OfAnotherFormat)
+    }
+}
+
+fn jpeg(bytes: &[u8]) -> Result<Picture> {
+    let not_jpeg = |source| Error::NotJpeg {
+        source: Box::new(source),
+    };
+
+    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
+
+    decoder.decode_headers().map_err(not_jpeg)?;
+
+    let (width, height) = decoder.dimensions().ok_or(Error::OfAnotherFormat)?;
+
+    if width.saturating_mul(height).saturating_mul(4) > MOST_BYTES {
+        return Err(Error::TooLarge { most: MOST_BYTES });
+    }
+
+    let pixels = decoder.decode().map_err(not_jpeg)?;
+
+    Picture::from_rgba(
+        PixelSize {
+            width: width as u32,
+            height: height as u32,
+        },
+        pixels,
+    )
 }
 
 fn whole_picture(bytes: &[u8], size: PixelSize, bytes_a_pixel: usize) -> &[u8] {
@@ -109,6 +164,7 @@ fn png(bytes: &[u8]) -> Result<Picture> {
     decoder.set_transformations(png::Transformations::normalize_to_color8());
 
     let mut reader = decoder.read_info().map_err(not_png)?;
+
     let size = PixelSize {
         width: reader.info().width,
         height: reader.info().height,
@@ -119,6 +175,7 @@ fn png(bytes: &[u8]) -> Result<Picture> {
         .filter(|length| *length <= MOST_BYTES)
         .ok_or(Error::TooLarge { most: MOST_BYTES })?;
     let mut pixels = vec![0; length];
+
     let frame = reader.next_frame(&mut pixels).map_err(not_png)?;
 
     pixels.truncate(frame.buffer_size());
@@ -194,6 +251,7 @@ fn read_from(path: &Path, command: &Command) -> Result<Vec<u8>> {
     let opened = rustix::fs::open(path, never_waiting, Mode::empty())
         .map_err(|error| unreadable(error.into()))?;
     let mut file = File::from(opened);
+
     let said = file.metadata().map_err(unreadable)?;
 
     if !said.is_file() {
@@ -228,6 +286,8 @@ fn read_at_most(from: impl Read, failed: impl Fn(std::io::Error) -> Error) -> Re
 
 #[cfg(test)]
 mod tests {
+    const A_JPEG: &str = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAIAAgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABwj/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCBADJcb//Z";
+
     use std::{env, fs, io::Write, path::PathBuf, process};
 
     use flate2::{Compression, write::ZlibEncoder};
@@ -243,6 +303,7 @@ mod tests {
 
     fn as_png() -> Vec<u8> {
         let mut written = Vec::new();
+
         let mut encoder = png::Encoder::new(&mut written, 2, 1);
 
         encoder.set_color(png::ColorType::Rgba);
@@ -276,6 +337,27 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         env::temp_dir().join(format!("vibeterm-{}-{name}", process::id()))
+    }
+
+    #[test]
+    fn a_picture_named_by_nothing_is_read_as_it_begins() {
+        let job = |payload: &str| Job {
+            command: Command {
+                format: Format::AsItBegins,
+                payload: payload.as_bytes().to_vec(),
+                ..Command::default()
+            },
+        };
+        let picture = job(A_JPEG).done().picture.unwrap();
+        let red = picture.rgba()[0];
+        let green = picture.rgba()[1];
+
+        assert_eq!((picture.size().width, picture.size().height), (8, 8));
+        assert!(red > 190 && green < 45);
+        assert!(matches!(
+            job("R0lGODlh").done().picture,
+            Err(Error::OfAnotherFormat)
+        ));
     }
 
     #[test]
@@ -428,6 +510,7 @@ mod tests {
             }
 
             broken.truncate(1 + (seed >> 40) as usize % whole.len());
+
             let _ = done(two_by_one(Format::Png), &broken);
         }
     }

@@ -41,6 +41,7 @@ impl Terminal {
             8 => self.open_link(&text()),
             9 => self.notify_or_progress(&text()),
             10..=12 => self.set_or_tell_named(number, &text(), ending),
+            21 => self.set_or_tell_keyed(&text(), ending),
             22 => self.tell(Event::Pointed(
                 Some(text()).filter(|shape| !shape.is_empty() && shape != "default"),
             )),
@@ -62,6 +63,10 @@ impl Terminal {
                 self.said.cursor = None;
                 self.colour_again();
             }
+
+            133 => self.mark_the_shells_step(&text()),
+            1337 => self.do_what_iterm_does(rest, ending),
+            7501 => self.take_status(rest, ending),
 
             777 => {
                 if let Some(said) = text().strip_prefix("notify;") {
@@ -117,6 +122,55 @@ impl Terminal {
         }
     }
 
+    fn set_or_tell_keyed(&mut self, text: &str, ending: &str) {
+        let mut answers = String::new();
+
+        for part in text.split(';').filter(|part| !part.is_empty()) {
+            let (key, said) = match part.split_once('=') {
+                Some((key, said)) => (key, Some(said)),
+                None => (part, None),
+            };
+            let index = key.parse::<u8>().ok();
+
+            let known = match (key, index) {
+                ("foreground", _) => Some((&mut self.said.foreground, self.colours.foreground)),
+                ("background", _) => Some((&mut self.said.background, self.colours.background)),
+                ("cursor", _) => Some((&mut self.said.cursor, self.colours.cursor)),
+                _ => None,
+            };
+
+            match (said, known, index) {
+                (Some("?"), Some((_, now)), _) => {
+                    answers.push_str(&format!(";{key}={}", told(now)));
+                }
+
+                (Some("?"), None, Some(index)) => {
+                    let now = self.colours.indexed[usize::from(index)];
+
+                    answers.push_str(&format!(";{key}={}", told(now)));
+                }
+
+                (Some("?"), None, None) => answers.push_str(&format!(";{key}=?")),
+                (said, Some((place, _)), _) => *place = said.and_then(read),
+
+                (said, None, Some(index)) => {
+                    match said.and_then(read) {
+                        Some(colour) => self.said.indexed.insert(index, colour),
+                        None => self.said.indexed.remove(&index),
+                    };
+                }
+
+                (_, None, None) => {}
+            }
+        }
+
+        if !answers.is_empty() {
+            self.reply(&format!("\x1b]21{answers}{ending}"));
+        }
+
+        self.colour_again();
+    }
+
     fn forget_indexed(&mut self, text: &str) {
         if text.is_empty() {
             self.said.indexed.clear();
@@ -139,12 +193,20 @@ impl Terminal {
         };
 
         let (host, path) = rest.split_at(path_start);
+
         let folder = Folder {
             host: String::from_utf8_lossy(host).into_owned(),
             path: PathBuf::from(OsString::from_vec(without_percents(path))),
         };
 
         self.folder = Some(folder);
+    }
+
+    pub(super) fn go_to_path(&mut self, path: &[u8]) {
+        self.folder = Some(Folder {
+            host: String::new(),
+            path: PathBuf::from(OsString::from_vec(path.to_vec())),
+        });
     }
 
     fn open_link(&mut self, text: &str) {
@@ -176,6 +238,7 @@ impl Terminal {
         match command {
             Some(4) => {
                 let mut parts = rest.split(';');
+
                 let state = parts.next().unwrap_or_default();
                 let percent = parts
                     .next()
@@ -191,10 +254,7 @@ impl Terminal {
                     _ => return,
                 };
 
-                if self.progress != progress {
-                    self.progress = progress;
-                    self.tell(Event::Progressed(progress));
-                }
+                self.progress_to(progress);
             }
 
             Some(_) if text.contains(';') => {}
@@ -345,7 +405,7 @@ fn cut(bytes: &[u8], at: u8) -> (&[u8], &[u8]) {
     }
 }
 
-fn shown(text: &str, most: usize) -> String {
+pub(super) fn shown(text: &str, most: usize) -> String {
     let mut shown: String = text
         .chars()
         .map(|letter| if letter == '\n' { ' ' } else { letter })
@@ -364,7 +424,7 @@ fn shown(text: &str, most: usize) -> String {
     shown
 }
 
-fn without_percents(path: &[u8]) -> Vec<u8> {
+pub(super) fn without_percents(path: &[u8]) -> Vec<u8> {
     let digit = |byte: Option<&u8>| char::from(*byte?).to_digit(16);
 
     let mut decoded = Vec::with_capacity(path.len());

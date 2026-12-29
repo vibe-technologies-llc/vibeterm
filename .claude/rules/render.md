@@ -28,7 +28,17 @@ paths:
 ## Glyphs
 
 - **A cell is as wide as the font's `0` and as tall as its line** (`Metrics`), in whole pixels, so every glyph
-  of a size falls on the same place of the pixel grid.
+  of a size falls on the same place of the pixel grid. Ascent and descent are each rounded up, and the
+  spacing of the settings added, which gives the cells Alacritty has at the same size.
+- **Letters look as the desktop asks, and so as they do in Alacritty.** Fontconfig's `hinting` and `hintstyle`
+  give `Hinting::None` or `Hinting::Slight`, which draw what FreeType does unhinted and by its light target. A
+  default sharper than that made the same font look foreign beside every other program.
+- **A letter can be fitted both ways** (`fitted.rs`), only where the settings ask. The font's own hints place
+  its horizontals and an automatic hinter its stems; both move the same points, so the heights are taken from
+  one and the sides from the other. `Hinting::Full` keeps the weight of a stem, `Hinting::Strong` makes it
+  whole pixels.
+- **Ligatures, where asked for**: a run of signs in one ink is shaped as one (`set_joined`) and kept by its text.
+  Letters are never joined, and a run the font leaves alone is drawn letter by letter.
 - **A monospace font is one that writes letters** (`Fonts::monospace`). Noto Color Emoji calls itself
   monospace and has digits, for its keycaps, so neither alone is believed. Every family fontconfig
   prefers is tried, in its order.
@@ -39,6 +49,15 @@ paths:
   bullets and spinners of harnesses are a cell wide and drawn for two.
 - **Box drawing, blocks, braille, sextants and Powerline separators are drawn by us**, never from the font,
   so they meet at any size.
+- **A screen between two lines** has a row more, drawn shifted and clipped to the cells.
+- **A cursor on its way** is a `Smear`: the hull of where it is and where its tail is, fainter toward the tail.
+- **How commands went is drawn in the margin** (`Marks`), in the manner of the design, and never over the
+  text: what is said at the end of a row is left out where the row is too long for it.
+- **The interface has sizes of its own** (`Size`), each a glyph set. Its text is set by `Prose`, shared by the window
+  thread that measures and the render thread that draws, and never reads a file: a letter its font lacks keeps a
+  place of whole cells (`Sign::Elsewhere`) and is found when drawn.
+- **Letters of the interface stand at quarters of a pixel** (`PARTS_OF_A_PIXEL`), each quarter drawn anew, or their
+  spacing would be uneven. Where stems are fitted to the pixels they stand on whole ones.
 - **`inked` resolves a cell's colours**, inverse, faint and hidden included.
 
 ## Tests
@@ -46,7 +65,3 @@ paths:
 `suite` of `vibeterm-render` draws off screen with validation layers on, where any message is a failure. It
 replays the recorded session and holds each frame, drawn from the damaged rows alone, to be the same bytes
 as one drawn whole. No picture is kept to compare with, since the fonts of machines differ.
-
-## Decided
-
-- **Ligatures**: shaping by run, kept by row, and skipped where a run is plain ASCII and the font has none.

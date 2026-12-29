@@ -4,13 +4,14 @@ use swash::{
     GlyphId,
     scale::{Render, ScaleContext, Source, StrikeWith, image::Content},
     shape::ShapeContext,
-    zeno::{Angle, Transform},
+    zeno::{Angle, Placement, Transform, Vector},
 };
 use vibeterm_core::CellSize;
 
 use crate::{
     Face, Manner, Typeface,
     drawn::{drawn, draws},
+    fitted::{Fitters, Hinting},
 };
 
 const WIDTH_IS_THAT_OF: char = '0';
@@ -18,10 +19,29 @@ const SLANT: f32 = 14.0;
 const THICKENED_BY: f32 = 1.0 / 28.0;
 const MAY_OVERHANG: f32 = 1.12;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Lettering {
+    pub pixels: f32,
+    pub hinting: Hinting,
+    pub letter_spacing: i32,
+    pub line_spacing: i32,
+}
+
+impl Lettering {
+    pub fn of(pixels: f32) -> Self {
+        Self {
+            pixels,
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Metrics {
     pub cell: CellSize,
+    pub aside: i32,
     pub baseline: u32,
+    pub capital: u32,
     pub underline: u32,
     pub strike: u32,
     pub line: u32,
@@ -58,18 +78,20 @@ struct Piece {
 
 pub struct Typesetter {
     typeface: Typeface,
-    pixels: f32,
+    lettering: Lettering,
     metrics: Metrics,
+    fitters: Fitters,
     scaling: ScaleContext,
     shaping: ShapeContext,
 }
 
 impl Typesetter {
-    pub fn new(typeface: Typeface, pixels: f32) -> Self {
+    pub fn new(typeface: Typeface, lettering: Lettering) -> Self {
         Self {
-            metrics: measured(typeface.face(Manner::Plain), pixels),
+            metrics: measured(typeface.face(Manner::Plain), lettering),
             typeface,
-            pixels,
+            lettering,
+            fitters: Fitters::default(),
             scaling: ScaleContext::new(),
             shaping: ShapeContext::new(),
         }
@@ -84,8 +106,9 @@ impl Typesetter {
     }
 
     pub fn resize(&mut self, pixels: f32) {
-        self.pixels = pixels;
-        self.metrics = measured(self.typeface.face(Manner::Plain), pixels);
+        self.lettering.pixels = pixels;
+        self.metrics = measured(self.typeface.face(Manner::Plain), self.lettering);
+        self.fitters.clear();
     }
 
     pub fn set(&mut self, cluster: &str, manner: Manner, cells: u32) -> Set {
@@ -115,7 +138,7 @@ impl Typesetter {
         self.set_in(&face, cluster, cells)
     }
 
-    pub fn set_a_symbol(&mut self, face: &Face, symbol: char, may_spill: bool) -> Set {
+    pub fn set_a_symbol(&mut self, face: &Arc<Face>, symbol: char, may_spill: bool) -> Set {
         const SPILLS_OVER: f32 = 1.8;
 
         let glyph = face.font().charmap().map(symbol);
@@ -127,15 +150,16 @@ impl Typesetter {
             width
         };
 
-        let Some(whole) = self.rendered(face, glyph, self.pixels) else {
+        let Some(whole) = self.rendered(face, glyph, self.lettering.pixels) else {
             return Set::Blank;
         };
 
         let is_too_large = whole.width as f32 > room || whole.height > height;
         let share = (room / whole.width as f32).min(height as f32 / whole.height as f32);
         let middle = whole.top as f32 + whole.height as f32 / 2.0;
+
         let fitted = if is_too_large {
-            self.rendered(face, glyph, self.pixels * share)
+            self.rendered(face, glyph, self.lettering.pixels * share)
         } else {
             Some(whole)
         };
@@ -150,10 +174,11 @@ impl Typesetter {
         Set::Glyph(fitted)
     }
 
-    pub fn set_in(&mut self, face: &Face, cluster: &str, cells: u32) -> Set {
+    pub fn set_in(&mut self, face: &Arc<Face>, cluster: &str, cells: u32) -> Set {
         let room = (self.metrics.cell.width.get() * cells) as f32;
         let height = self.metrics.cell.height.get() as f32;
-        let mut pixels = self.pixels;
+        let mut pixels = self.lettering.pixels;
+
         let (mut pieces, mut advance) = self.shaped(face, cluster, pixels);
 
         let most = if face.is_coloured() {
@@ -167,12 +192,11 @@ impl Typesetter {
             (pieces, advance) = self.shaped(face, cluster, pixels);
         }
 
-        let is_ours = std::ptr::eq(face, Arc::as_ptr(self.typeface.face(Manner::Plain)))
-            || Manner::ALL
-                .iter()
-                .any(|manner| std::ptr::eq(face, Arc::as_ptr(self.typeface.face(*manner))));
+        let is_ours = Manner::ALL
+            .iter()
+            .any(|manner| Arc::ptr_eq(face, self.typeface.face(*manner)));
         let inset = if is_ours {
-            0.0
+            self.metrics.aside as f32
         } else {
             ((room - advance) / 2.0).max(0.0).floor()
         };
@@ -209,6 +233,64 @@ impl Typesetter {
         }
     }
 
+    pub fn set_sign(&mut self, glyph: u16, manner: Manner, aside: f32) -> Option<Glyph> {
+        let face = Arc::clone(self.typeface.face(manner));
+
+        self.rendered_aside(&face, glyph, self.lettering.pixels, aside)
+    }
+
+    pub fn set_joined(&mut self, run: &str, manner: Manner) -> Option<Vec<(u16, Glyph)>> {
+        let face = Arc::clone(self.typeface.face(manner));
+        let map = face.font().charmap();
+        let pixels = self.lettering.pixels;
+        let aside = self.metrics.aside;
+
+        let mut pieces = Vec::new();
+        let mut is_joined = false;
+        let mut shaper = self
+            .shaping
+            .builder(face.font())
+            .size(pixels)
+            .variations(face.variations())
+            .build();
+
+        shaper.add_str(run);
+        shaper.shape_with(|shaped| {
+            let first = shaped.source.start as usize;
+            let letter = run.get(first..).and_then(|rest| rest.chars().next());
+            let is_alone = shaped.source.end - shaped.source.start == 1;
+
+            for glyph in shaped.glyphs {
+                let is_as_written = letter.is_some_and(|letter| map.map(letter) == glyph.id);
+
+                is_joined |= !is_alone || !is_as_written;
+                pieces.push((first as u16, glyph.id, glyph.x, glyph.y));
+            }
+        });
+
+        if !is_joined || pieces.iter().any(|(_, glyph, ..)| *glyph == 0) {
+            return None;
+        }
+
+        Some(
+            pieces
+                .into_iter()
+                .filter_map(|(column, glyph, x, y)| {
+                    let glyph = self.rendered(&face, glyph, pixels)?;
+
+                    Some((
+                        column,
+                        Glyph {
+                            left: glyph.left + aside + x.round() as i32,
+                            top: glyph.top - y.round() as i32,
+                            ..glyph
+                        },
+                    ))
+                })
+                .collect(),
+        )
+    }
+
     fn shaped(&mut self, face: &Face, cluster: &str, pixels: f32) -> (Vec<Piece>, f32) {
         let font = face.font();
         let mut letters = cluster.chars();
@@ -219,6 +301,7 @@ impl Typesetter {
                 .variations()
                 .normalized_coords(face.variations())
                 .collect();
+
             let advance = font
                 .glyph_metrics(&coords)
                 .scale(pixels)
@@ -261,12 +344,32 @@ impl Typesetter {
         (pieces, advance)
     }
 
-    fn rendered(&mut self, face: &Face, glyph: GlyphId, pixels: f32) -> Option<Glyph> {
+    fn rendered(&mut self, face: &Arc<Face>, glyph: GlyphId, pixels: f32) -> Option<Glyph> {
+        self.rendered_aside(face, glyph, pixels, 0.0)
+    }
+
+    fn rendered_aside(
+        &mut self,
+        face: &Arc<Face>,
+        glyph: GlyphId,
+        pixels: f32,
+        aside: f32,
+    ) -> Option<Glyph> {
+        let hinting = self.lettering.hinting;
+        let is_fitted = hinting != Hinting::None
+            && !(face.is_coloured() || face.is_thickened || face.is_slanted);
+
+        if is_fitted
+            && let Some((mask, placement)) = self.fitters.drawn(face, glyph, pixels, aside, hinting)
+        {
+            return self.placed(Ink::Coverage, placement, mask);
+        }
+
         let mut scaler = self
             .scaling
             .builder(face.font())
             .size(pixels)
-            .hint(true)
+            .hint(hinting != Hinting::None)
             .variations(face.variations())
             .build();
         let mut render = Render::new(&[
@@ -274,6 +377,8 @@ impl Typesetter {
             Source::ColorBitmap(StrikeWith::BestFit),
             Source::Outline,
         ]);
+
+        render.offset(Vector::new(aside, 0.0));
 
         if face.is_thickened {
             render.embolden(pixels * THICKENED_BY);
@@ -287,32 +392,43 @@ impl Typesetter {
         }
 
         let image = render.render(&mut scaler, glyph)?;
-        let placement = image.placement;
+        let ink = match image.content {
+            Content::Color => Ink::Colour,
+            Content::Mask | Content::SubpixelMask => Ink::Coverage,
+        };
 
+        self.placed(ink, image.placement, image.data)
+    }
+
+    fn placed(&self, ink: Ink, placement: Placement, pixels: Vec<u8>) -> Option<Glyph> {
         if placement.width == 0 || placement.height == 0 {
             return None;
         }
 
         Some(Glyph {
-            ink: match image.content {
-                Content::Color => Ink::Colour,
-                Content::Mask | Content::SubpixelMask => Ink::Coverage,
-            },
+            ink,
             left: placement.left,
             top: self.metrics.baseline as i32 - placement.top,
             width: placement.width,
             height: placement.height,
-            pixels: image.data,
+            pixels,
         })
     }
 }
 
-fn measured(face: &Face, pixels: f32) -> Metrics {
+pub(crate) fn measured(face: &Face, lettering: Lettering) -> Metrics {
+    let Lettering {
+        pixels,
+        letter_spacing,
+        line_spacing,
+        ..
+    } = lettering;
     let font = face.font();
     let coords: Vec<_> = font
         .variations()
         .normalized_coords(face.variations())
         .collect();
+
     let lines = font.metrics(&coords).scale(pixels);
     let letter = font.charmap().map(WIDTH_IS_THAT_OF);
     let width = font
@@ -320,11 +436,16 @@ fn measured(face: &Face, pixels: f32) -> Metrics {
         .scale(pixels)
         .advance_width(letter);
 
-    let height = whole_pixels((lines.ascent + lines.descent + lines.leading).ceil());
-    let baseline = ((lines.ascent + lines.leading / 2.0).round() as u32).min(height.get());
+    let above = lines.ascent.ceil() + (lines.leading / 2.0).round();
+    let whole = above + lines.descent.ceil() + (lines.leading / 2.0).round();
+
+    let height = whole_pixels(whole + line_spacing as f32);
+    let baseline = above + (line_spacing as f32 / 2.0).floor();
+
+    let baseline = (baseline as u32).min(height.get());
     let line = whole_pixels(lines.stroke_size.round()).get();
     let below = whole_pixels(-lines.underline_offset.round()).get();
-    let above = if lines.strikeout_offset > 0.0 {
+    let struck = if lines.strikeout_offset > 0.0 {
         lines.strikeout_offset
     } else {
         lines.x_height / 2.0
@@ -332,12 +453,14 @@ fn measured(face: &Face, pixels: f32) -> Metrics {
 
     Metrics {
         cell: CellSize {
-            width: whole_pixels(width.round()),
+            width: whole_pixels(width.round() + letter_spacing as f32),
             height,
         },
+        aside: letter_spacing.div_euclid(2),
         baseline,
+        capital: (lines.cap_height.round() as u32).clamp(1, baseline.max(1)),
         underline: (baseline + below).min(height.get().saturating_sub(line)),
-        strike: baseline.saturating_sub(above.round() as u32),
+        strike: baseline.saturating_sub(struck.round() as u32),
         line,
     }
 }
@@ -360,8 +483,10 @@ fn laid_over(under: &Glyph, over: &Glyph) -> Glyph {
     let top = under.top.min(over.top);
     let right = (under.left + under.width as i32).max(over.left + over.width as i32);
     let bottom = (under.top + under.height as i32).max(over.top + over.height as i32);
+
     let width = (right - left) as u32;
     let height = (bottom - top) as u32;
+
     let mut pixels = vec![0; (width * height) as usize * bytes];
 
     for glyph in [under, over] {
@@ -395,15 +520,19 @@ fn laid_over(under: &Glyph, over: &Glyph) -> Glyph {
 mod tests {
     use std::env;
 
-    use super::{Ink, Set, Typesetter};
-    use crate::{Error, Fonts, Manner};
+    use super::{Glyph, Ink, Lettering, Set, Typesetter};
+    use crate::{Error, Fonts, Hinting, Manner};
 
     fn typesetter(fonts: &Fonts, pixels: f32) -> Option<Typesetter> {
+        lettered(fonts, Lettering::of(pixels))
+    }
+
+    fn lettered(fonts: &Fonts, lettering: Lettering) -> Option<Typesetter> {
         let is_required = env::var_os("VIBETERM_FONT_TESTS").is_some_and(|said| said == "required");
 
         match fonts.monospace() {
             Err(Error::NoMonospace) if !is_required => None,
-            found => Some(Typesetter::new(found.unwrap(), pixels)),
+            found => Some(Typesetter::new(found.unwrap(), lettering)),
         }
     }
 
@@ -425,6 +554,83 @@ mod tests {
         assert!(small.underline > small.baseline);
         assert!(small.underline + small.line <= small.cell.height.get());
         assert!(small.strike < small.baseline);
+    }
+
+    fn sharpness(glyph: &Glyph) -> f32 {
+        let solid = glyph.pixels.iter().filter(|pixel| **pixel > 250).count();
+        let inked = glyph.pixels.iter().filter(|pixel| **pixel > 0).count();
+
+        solid as f32 / inked as f32
+    }
+
+    #[test]
+    fn a_letter_fitted_to_the_pixels_has_more_solid_ones() {
+        let fonts = Fonts::installed();
+        let sharpness_with = |hinting, pixels| {
+            let mut typesetter = lettered(
+                &fonts,
+                Lettering {
+                    hinting,
+                    ..Lettering::of(pixels)
+                },
+            )?;
+            let letters = "lithnmuHILTEF";
+
+            let total: f32 = letters
+                .chars()
+                .map(|letter| {
+                    let set = typesetter.set(letter.encode_utf8(&mut [0; 4]), Manner::Plain, 1);
+
+                    match set {
+                        Set::Glyph(glyph) => sharpness(&glyph),
+                        _ => panic!("no {letter}"),
+                    }
+                })
+                .sum();
+
+            Some(total / letters.len() as f32)
+        };
+
+        for pixels in [15.0, 17.3, 18.7] {
+            let Some(none) = sharpness_with(Hinting::None, pixels) else {
+                return;
+            };
+            let strong = sharpness_with(Hinting::Strong, pixels).unwrap();
+
+            assert!(strong > none, "{pixels}: {none} and {strong}");
+        }
+    }
+
+    #[test]
+    fn spacing_widens_a_cell_and_keeps_its_letter_in_the_middle() {
+        let fonts = Fonts::installed();
+        let Some(mut plain) = typesetter(&fonts, 16.0) else {
+            return;
+        };
+        let spaced = Lettering {
+            letter_spacing: 2,
+            line_spacing: 4,
+            ..Lettering::of(16.0)
+        };
+
+        let mut spaced = lettered(&fonts, spaced).unwrap();
+
+        let was = plain.metrics();
+        let is = spaced.metrics();
+
+        assert_eq!(is.cell.width.get(), was.cell.width.get() + 2);
+        assert_eq!(is.cell.height.get(), was.cell.height.get() + 4);
+        assert_eq!(is.baseline, was.baseline + 2);
+
+        let (Set::Glyph(was), Set::Glyph(is)) = (
+            plain.set("n", Manner::Plain, 1),
+            spaced.set("n", Manner::Plain, 1),
+        ) else {
+            panic!("no n");
+        };
+
+        assert_eq!((is.left, is.top), (was.left + 1, was.top + 2));
+        assert_eq!(is.pixels, was.pixels);
     }
 
     #[test]

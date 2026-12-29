@@ -2,7 +2,7 @@ use std::str;
 
 const MOST_PARAMETERS: usize = 32;
 const MOST_INTERMEDIATES: usize = 2;
-const LONGEST_COMMAND: usize = 1 << 20;
+const LONGEST_COMMAND: usize = 32 << 20;
 const LONGEST_PICTURE: usize = 1 << 23;
 const KEPT_BETWEEN_STRINGS: usize = 1 << 16;
 const LONGEST_LETTER: usize = 4;

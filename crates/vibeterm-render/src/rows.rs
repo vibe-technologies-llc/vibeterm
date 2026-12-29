@@ -14,6 +14,7 @@ const NONE: f32 = -1.0;
 const OPAQUE: u8 = u8::MAX;
 const FOUND_SHARE: f32 = 0.4;
 const LEAST_CONTRAST: f32 = 1.6;
+pub const MAY_JOIN: &[u8] = b"!#$%&*+-./:;<=>?@\\^_|~()[]{}";
 
 #[derive(Debug, Default)]
 pub struct RowQuads {
@@ -47,6 +48,9 @@ impl RowQuads {
         let width = at.metrics.cell.width.get() as f32;
         let height = at.metrics.cell.height.get() as f32;
 
+        let joins = glyphs.joins();
+        let mut joined_until = 0;
+
         for (column, cell) in (0..).zip(seen.row.cells()) {
             let (ink, is_pointed) = highlighted(
                 inked(cell, &view.colours, view.is_inverse),
@@ -77,7 +81,26 @@ impl RowQuads {
                 || cell.letter == vibeterm_vt::PLACEHOLDER
                 || matches!(cell.span, Span::SecondHalf | Span::LeftForTheNextRow)
                 || cell.attributes.has(Attributes::HIDDEN)
+                || column < joined_until
             {
+                continue;
+            }
+
+            if joins
+                && let Some(run) = run_from(column, ink, seen, view, at)
+                && let Some(joined) = glyphs.joined(&run, manner_of(cell.attributes), with)
+            {
+                joined_until = column + run.len() as u16;
+
+                for (place, slot) in joined.iter() {
+                    if let Some(slot) = slot {
+                        let x = x + f32::from(*place) * width;
+
+                        self.glyphs
+                            .push(glyph_quad(slot, x, at.y, ink.letter, ink.behind, OPAQUE));
+                    }
+                }
+
                 continue;
             }
 
@@ -172,6 +195,34 @@ impl RowQuads {
             _ => self.lines.push(quad),
         }
     }
+}
+
+fn run_from(first: u16, ink: Ink, seen: &RowSeen, view: &View, at: &Placing<'_>) -> Option<String> {
+    let cells = seen.row.cells().get(usize::from(first)..)?;
+    let manner = manner_of(cells.first()?.attributes);
+
+    let run: String = (first..)
+        .zip(cells)
+        .take_while(|(column, cell)| {
+            u8::try_from(cell.letter).is_ok_and(|letter| MAY_JOIN.contains(&letter))
+                && seen
+                    .row
+                    .more(*column)
+                    .is_none_or(|more| more.joined.is_empty())
+                && !cell.attributes.has(Attributes::HIDDEN)
+                && manner_of(cell.attributes) == manner
+                && highlighted(
+                    inked(cell, &view.colours, view.is_inverse),
+                    *column,
+                    &seen.highlights,
+                    at,
+                )
+                .0 == ink
+        })
+        .map(|(_, cell)| cell.letter)
+        .collect();
+
+    (run.len() > 1).then_some(run)
 }
 
 fn is_blank(seen: &RowSeen, column: u16) -> bool {

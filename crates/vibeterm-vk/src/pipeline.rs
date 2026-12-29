@@ -85,6 +85,7 @@ impl Pipeline {
             offset: 0,
             size: size_of::<Look>() as u32,
         }];
+
         let asked = vk::PipelineLayoutCreateInfo::default()
             .set_layouts(&sets)
             .push_constant_ranges(&constants);
@@ -130,6 +131,7 @@ impl Pipeline {
         let raw = &self.device.raw;
         let code = ash::util::read_spv(&mut Cursor::new(SPIRV))
             .map_err(|_| vk::Result::ERROR_INITIALIZATION_FAILED)?;
+
         let module = unsafe {
             raw.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None)
         }?;
@@ -171,6 +173,7 @@ impl Pipeline {
         let formats = [format];
         let mut rendering =
             vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&formats);
+
         let asked = vk::GraphicsPipelineCreateInfo::default()
             .stages(&stages)
             .vertex_input_state(&vertices)
@@ -240,6 +243,7 @@ impl Pipeline {
             image_view: picture.view,
             image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
         }];
+
         let write = vk::WriteDescriptorSet::default()
             .dst_set(set)
             .dst_binding(0)

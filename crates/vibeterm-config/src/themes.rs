@@ -19,6 +19,7 @@ impl Themes {
     pub fn named(&self, is_dark: bool) -> &str {
         match self {
             Self::One(name) => name,
+
             Self::ByTheDesktop { dark, light } => {
                 if is_dark {
                     dark

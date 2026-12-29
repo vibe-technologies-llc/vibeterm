@@ -1,0 +1,26 @@
+appearance = "light"
+background = "#f7f3f8"
+foreground = "#2a2032"
+cursor = "#c9286f"
+selection = "#dfd5e4"
+accent = "#c9286f"
+normal = [
+    "#dfd5e4",
+    "#bd2c43",
+    "#23744d",
+    "#875700",
+    "#28639f",
+    "#ad2163",
+    "#1d6f7d",
+    "#43374c"
+]
+bright = [
+    "#6c6075",
+    "#c63f53",
+    "#2f8259",
+    "#966512",
+    "#3a74b0",
+    "#a03b7c",
+    "#2a7e8c",
+    "#2a2032"
+]

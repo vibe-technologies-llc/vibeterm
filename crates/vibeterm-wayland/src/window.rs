@@ -312,6 +312,7 @@ impl Window {
 
         let waker = self.state.waker.clone();
         let connection: BorrowedFd<'_> = reading.connection_fd();
+
         let mut watched = [
             PollFd::from_borrowed_fd(connection, PollFlags::IN),
             PollFd::from_borrowed_fd(waker.fd(), PollFlags::IN),

@@ -7,10 +7,10 @@ use std::{
 };
 
 use vibeterm_core::{CellSize, GridSize, Rgb};
-use vibeterm_font::Fonts;
-use vibeterm_render::{CursorLook, Renderer, Scene, Screen};
+use vibeterm_font::{Fonts, Lettering, Prose};
+use vibeterm_render::{CursorLook, CursorPath, Hand, Marks, Renderer, Scene, Screen};
 use vibeterm_theme::{Catalog, DEFAULT};
-use vibeterm_ui::{Rect, Shape, Wear};
+use vibeterm_ui::{Design, Rect, Shape, Wear};
 use vibeterm_vk::{Instance, Painted, Painter, Wanted};
 use vibeterm_vt::{Colours, CursorShape, Settings, Terminal, View};
 
@@ -27,6 +27,8 @@ struct Stand {
     selection: Rgb,
     cell: CellSize,
     size: (u32, u32),
+    cursor_path: Option<CursorPath>,
+    design: Design,
 }
 
 impl Stand {
@@ -48,12 +50,25 @@ impl Stand {
         }
 
         let typeface = fonts.monospace().unwrap();
-        let renderer = Renderer::new(opened.unwrap(), &fonts, typeface, PIXELS, 1.0);
+        let renderer = Renderer::new(
+            opened.unwrap(),
+            &fonts,
+            &Hand {
+                interface: Arc::new(Prose::new(
+                    fonts.interface().unwrap_or_else(|| typeface.clone()),
+                )),
+                typeface,
+                lettering: Lettering::of(PIXELS),
+                joins: true,
+                scale: 1.0,
+            },
+        );
         let cell = renderer.metrics().cell;
         let grid = GridSize {
             columns: NonZeroU16::new(COLUMNS).unwrap(),
             rows: NonZeroU16::new(ROWS).unwrap(),
         };
+
         let pixels = grid.in_pixels(cell);
         let catalog = Catalog::shipped();
         let theme = catalog.theme(DEFAULT).unwrap();
@@ -78,6 +93,8 @@ impl Stand {
             wear: Wear::of(theme),
             selection: theme.selection,
             cell,
+            cursor_path: None,
+            design: Design::Beside,
             size: (
                 pixels.width + 2 * INSET as u32,
                 pixels.height + 2 * INSET as u32,
@@ -100,6 +117,7 @@ impl Stand {
     }
 
     fn draw(&mut self, shapes: &[Shape]) -> Vec<[u8; 4]> {
+        self.view.follows_commands = self.design == Design::Hairline;
         self.terminal.look(&mut self.view, None);
 
         let whole = Rect::new(0.0, 0.0, self.size.0 as f32, self.size.1 as f32);
@@ -117,6 +135,11 @@ impl Stand {
                     view: &self.view,
                     on: whole.inset(INSET),
                     cursor: CursorLook::Solid,
+                    cursor_path: self.cursor_path,
+                    marks: Some(Marks {
+                        design: self.design,
+                        margin: INSET,
+                    }),
                     composing: "",
                 }),
                 shapes,
@@ -136,6 +159,7 @@ impl Stand {
             |cell: NonZeroU32, place: u32| INSET as u32 + place * cell.get() + cell.get() / 2;
         let x = middle(self.cell.width, column);
         let y = middle(self.cell.height, row);
+
         let [red, green, blue, _] = pixels[(y * self.size.0 + x) as usize];
 
         Rgb::new(red, green, blue)

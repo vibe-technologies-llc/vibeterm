@@ -134,6 +134,7 @@ fn arms(canvas: &mut Canvas, code: u32, line: u32) {
     let line = line as i32;
     let width = canvas.width as i32;
     let height = canvas.height as i32;
+
     let x = (width - line) / 2;
     let y = (height - line) / 2;
 
@@ -226,6 +227,7 @@ fn dashes(canvas: &mut Canvas, code: u32, line: u32) {
     } else {
         canvas.height
     } as i32;
+
     let start = (across - thick) / 2;
     let gap = (length / (count * 4)).max(1);
 
@@ -246,8 +248,10 @@ fn arc(canvas: &mut Canvas, code: u32, line: u32) {
     let width = canvas.width as f32;
     let height = canvas.height as f32;
     let half = line as f32 / 2.0;
+
     let x = ((canvas.width as i32 - line) / 2) as f32 + half;
     let y = ((canvas.height as i32 - line) / 2) as f32 + half;
+
     let radius = x.min(y).min(width - x).min(height - y);
 
     let (goes_right, goes_down) = match code {
@@ -285,6 +289,7 @@ fn slash(canvas: &mut Canvas, rises: bool, line: u32) {
     let width = canvas.width as f32;
     let height = canvas.height as f32;
     let half = line as f32 / 2.0;
+
     let length = width.hypot(height);
 
     canvas.fill_where(|x, y| {
@@ -380,6 +385,7 @@ fn braille(canvas: &mut Canvas, code: u32) {
     let dots = code - 0x2800;
     let width = canvas.width as f32;
     let height = canvas.height as f32;
+
     let radius = (width / 2.0).min(height / 4.0) * 0.32;
 
     for (dot, (column, row)) in PLACES.into_iter().enumerate() {
@@ -399,6 +405,7 @@ fn separators(canvas: &mut Canvas, code: u32, line: u32) {
     let height = canvas.height as f32;
     let middle = height / 2.0;
     let half = line as f32 / 2.0;
+
     let slope = middle.hypot(width);
 
     let from_the_point =
@@ -442,7 +449,9 @@ mod tests {
                 width: NonZeroU32::new(width).unwrap(),
                 height: NonZeroU32::new(height).unwrap(),
             },
+            aside: 0,
             baseline: height * 3 / 4,
+            capital: height / 2,
             underline: height * 4 / 5,
             strike: height / 2,
             line: 1,

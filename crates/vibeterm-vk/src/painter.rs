@@ -114,6 +114,7 @@ impl Painter {
     ) -> Result<Self> {
         let instance = instance.shared();
         let surface = Arc::new(Surface::of(&instance, connection, surface)?);
+
         let device = Device::open(&instance, Some(&surface), wanted)?;
         let format = Swapchain::format(&device, &surface)?;
         let swapchain = Swapchain::of(&device, &surface, extent(size), None)?;
@@ -266,6 +267,7 @@ impl Painter {
             Sheet::Coloured => 4,
         };
         let side = patch.sheet.side();
+
         let fits = patch.width > 0
             && patch.height > 0
             && patch.page < patch.sheet.pages()
@@ -294,6 +296,7 @@ impl Painter {
 
     pub fn add_picture(&mut self, size: (u32, u32), rgba: &[u8]) -> Result<Option<PictureId>> {
         let (width, height) = size;
+
         let is_whole = rgba.len() as u64 == u64::from(width) * u64::from(height) * 4;
 
         if !is_whole || width == 0 || height == 0 {
@@ -397,6 +400,7 @@ impl Painter {
                 .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
         });
         let commands = [vk::CommandBufferSubmitInfo::default().command_buffer(self.commands)];
+
         let submitted = [vk::SubmitInfo2::default()
             .command_buffer_infos(&commands)
             .wait_semaphore_infos(waited.as_slice())
@@ -502,6 +506,7 @@ impl Painter {
             .load_op(vk::AttachmentLoadOp::CLEAR)
             .store_op(vk::AttachmentStoreOp::STORE)
             .clear_value(FULLY_CLEAR)];
+
         let rendering = vk::RenderingInfo::default()
             .render_area(area)
             .layer_count(1)
@@ -1088,6 +1093,7 @@ mod tests {
         };
         let green = [0, 200, 0, 255];
         let rgba: Vec<u8> = green.repeat(30 * 20);
+
         let id = painter.add_picture((30, 20), &rgba).unwrap().unwrap();
         let quad = Quad {
             size: [SIDE as f32; 2],

@@ -1,3 +1,5 @@
+pub const PULSES: usize = 9;
+
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct TabId(u64);
 
@@ -9,23 +11,64 @@ pub enum Working {
     Going,
     Failed,
     Paused(u8),
+    Waiting,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Called,
+    Waits,
+    Done,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Idle,
+    Working,
+    Running(u8),
+    Waiting,
+    Done,
+    Failed,
+    Called,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tab {
     pub id: TabId,
     pub title: String,
-    pub is_marked: bool,
+    pub mark: Option<Mark>,
     pub working: Working,
+    pub says: String,
+    pub time: String,
+    pub pulse: Option<[u8; PULSES]>,
+    pub has_just_called: bool,
 }
 
 impl Tab {
+    pub fn state(&self) -> State {
+        match (self.working, self.mark) {
+            (Working::Waiting | Working::Paused(_), _) | (_, Some(Mark::Waits)) => State::Waiting,
+            (Working::Failed, _) => State::Failed,
+            (Working::Going, _) => State::Working,
+            (Working::Somewhat(percent), _) => State::Running(percent),
+            (Working::Not, Some(Mark::Done)) => State::Done,
+            (Working::Not, Some(Mark::Failed)) => State::Failed,
+            (Working::Not, Some(Mark::Called)) => State::Called,
+            (Working::Not, None) => State::Idle,
+        }
+    }
+
     fn new(id: TabId, title: String) -> Self {
         Self {
             id,
             title,
-            is_marked: false,
+            mark: None,
             working: Working::Not,
+            says: String::new(),
+            time: String::new(),
+            pulse: None,
+            has_just_called: false,
         }
     }
 }
@@ -84,7 +127,7 @@ impl Tabs {
             return false;
         };
 
-        tab.is_marked = false;
+        tab.mark = tab.mark.filter(|mark| *mark == Mark::Waits);
         self.focused = place;
         true
     }
@@ -107,6 +150,25 @@ impl Tabs {
 
         self.open.insert(place.min(self.open.len()), tab);
         self.focused = self.place_of(focused).unwrap_or(0);
+    }
+
+    pub fn the_one_that_waits(&self) -> Option<TabId> {
+        let after = self.focused + 1;
+
+        self.open
+            .iter()
+            .cycle()
+            .skip(after)
+            .take(self.open.len() - 1)
+            .find(|tab| tab.state() == State::Waiting)
+            .map(|tab| tab.id)
+    }
+
+    pub fn waiting(&self) -> usize {
+        self.open
+            .iter()
+            .filter(|tab| tab.id != self.focused().id && tab.state() == State::Waiting)
+            .count()
     }
 
     pub fn focused_place(&self) -> usize {
@@ -138,7 +200,7 @@ impl Tabs {
 
 #[cfg(test)]
 mod tests {
-    use super::{Closed, TabId, Tabs};
+    use super::{Closed, Mark, TabId, Tabs, Working};
 
     fn three() -> (Tabs, [TabId; 3]) {
         let mut tabs = Tabs::with_one("first".to_owned());
@@ -222,12 +284,28 @@ mod tests {
     }
 
     #[test]
+    fn the_tab_that_waits_is_found_going_round_and_never_the_one_looked_at() {
+        let (mut tabs, [first, second, third]) = three();
+
+        assert_eq!(tabs.the_one_that_waits(), None);
+
+        tabs.tab_mut(second).unwrap().working = Working::Waiting;
+        tabs.tab_mut(first).unwrap().mark = Some(Mark::Waits);
+
+        assert_eq!(tabs.focused().id, third);
+        assert_eq!(tabs.the_one_that_waits(), Some(first));
+        assert!(tabs.focus(first));
+        assert_eq!(tabs.the_one_that_waits(), Some(second));
+        assert_eq!(tabs.waiting(), 1);
+    }
+
+    #[test]
     fn a_mark_goes_when_its_tab_is_looked_at() {
         let (mut tabs, [first, ..]) = three();
 
-        tabs.tab_mut(first).unwrap().is_marked = true;
+        tabs.tab_mut(first).unwrap().mark = Some(Mark::Called);
 
         assert!(tabs.focus(first));
-        assert!(!tabs.focused().is_marked);
+        assert_eq!(tabs.focused().mark, None);
     }
 }

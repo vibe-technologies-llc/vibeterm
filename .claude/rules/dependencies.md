@@ -33,7 +33,8 @@ Choices, each with what was passed over:
 - **Fonts are found by us**: `fontconfig-parser` reads fontconfig's files, and `sfnt.rs` the few tables wanted
   of each font, in parallel. `fontdb` was used first and took 407 ms for 3200 faces where this takes 34, and
   it keeps only the first family fontconfig prefers. `fontique` binds libfontconfig.
-- **`swash`** for metrics, shaping and rasterizing.
+- **`swash`** for metrics, shaping and rasterizing, and **`skrifa`**, which it is built on, for the two hinters
+  that `fitted.rs` joins and `swash` does not offer.
 - **`pty-process`** starts a child on a pseudo-terminal behind a safe API, over `rustix`. Doing it here
   would take an `unsafe` step between fork and exec.
 - **`clap`** for the command line. **`toml`** for settings and themes.
@@ -42,15 +43,13 @@ Choices, each with what was passed over:
 - **`zbus`** for notifications, their presses and the desktop's light or dark, without its proxies: a few
   calls and signals need none. `futures-core` names the trait its streams have.
 - **`toml_edit`** changes a settings file and keeps its comments; **`serde_ignored`** says which keys nobody read.
-- **`png`**, **`flate2`** and **`base64`** for pictures.
+- **`png`**, **`zune-jpeg`**, **`flate2`** and **`base64`** for pictures.
 - **`parking_lot`** for locks, and for the fair one a reader hands over.
 - **`signal-hook`** puts a handler over a signal inherited as ignored (`terminal.md`), behind a safe API.
 - **`clap_mangen`** and **`clap_complete`** write the manual and the completions in the binary's build script.
 
 **`slangc`** is a tool of the build and not a crate: Arch has it as `shader-slang`, and
 `.github/install-slang.sh` fetches the version CI uses, by its checksum.
-
-Weighed for what is not built: `zune-jpeg` for iTerm2's pictures.
 
 No GUI toolkit: the interface is a few rectangles and lines of text, and a toolkit brings a renderer,
 a loop and frames of its own.

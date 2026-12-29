@@ -26,6 +26,7 @@ fn the_manual_of_the_settings_names_every_key_and_action() {
         match value {
             Value::Table(within) => {
                 assert!(PAGE.contains(&format!(".SS [{name}]")), "[{name}]");
+
                 names.extend(within.into_iter().map(|(name, _)| name));
             }
 

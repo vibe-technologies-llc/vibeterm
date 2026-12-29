@@ -44,10 +44,10 @@ built and installed in a container by hand; the workflows that do it have not ru
 
 ## Later
 
-- [M] Sixel and iTerm2's inline images.
-- [M] Ligatures.
 - [M] Splits within a tab.
-- [M] Shell integration by OSC 133: going from prompt to prompt, selecting one command's output.
+- [S] OSC 133 for bash and zsh with nothing to set up; fish does it by itself.
+- [S] A scroll that goes on after the finger leaves the touchpad.
+- [S] Less memory: the fonts are read whole, and the scrollback could be packed tighter.
 - [M] A screen reader told what is on screen.
 - [M] A Flatpak, if a shell on the host can be had from inside the sandbox without giving up what the
   sandbox is for.

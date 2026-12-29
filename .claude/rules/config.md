@@ -24,8 +24,12 @@ paths:
 - **A key nobody knows is told of** (`Stranger`), with the line it is on, and changes nothing.
 - **The panel writes one key at a time** (`Change`), keeping the comments, the order and the unknown keys of
   the file, through a file beside it that takes its place whole. A symbolic link is followed.
+- **The design is a setting like another** (`window.design`), so the file, the panel and a saved change switch
+  it alike.
 - **A light and a dark theme may be named together** (`Themes`), following the desktop through its settings
   portal, and programs that asked are told of the change.
+- **A chord may send text of one's own** (`Sent`), which goes before any action.
+- **A font's family is known however its words are parted**, since programs spell them differently.
 - **A key of an action replaces its chords**, and a chord given to one action is taken from the defaults of
   the others.
 - **The manual of the settings** is `packaging/vibeterm-config.5`, and a test holds it to name every key and

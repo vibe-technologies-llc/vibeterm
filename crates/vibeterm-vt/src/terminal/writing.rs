@@ -11,31 +11,56 @@ const SHOWN_AS_AN_EMOJI: char = '\u{fe0f}';
 impl Terminal {
     pub(super) fn write(&mut self, run: &str) {
         let is_plain = self.screen().cursor.charset() == Charset::Ascii && !self.modes.inserts;
+        let is_simple =
+            is_plain && !self.modes.by_grapheme && !self.screen().cursor.pen.writes_more();
+
+        if is_plain && run.is_ascii() {
+            if !run.is_empty() {
+                self.write_plain(run.as_bytes());
+            }
+
+            return;
+        }
+
         let mut rest = run;
 
-        while !rest.is_empty() {
-            let ascii = if is_plain {
-                rest.bytes()
-                    .position(|byte| !byte.is_ascii())
-                    .unwrap_or(rest.len())
+        while let Some(letter) = rest.chars().next() {
+            let stands_alone = is_simple && letter.width() > Some(0) && !is_half_a_flag(letter);
+            let taken = if stands_alone {
+                self.write_run(rest)
             } else {
                 0
             };
 
-            if ascii > 0 {
-                self.write_plain(&rest.as_bytes()[..ascii]);
-                rest = &rest[ascii..];
-                continue;
-            }
-
-            let mut letters = rest.chars();
-
-            if let Some(letter) = letters.next() {
+            if taken > 0 {
+                rest = &rest[taken..];
+            } else {
                 self.write_letter(letter);
+                rest = &rest[letter.len_utf8()..];
             }
-
-            rest = letters.as_str();
         }
+    }
+
+    fn write_run(&mut self, run: &str) -> usize {
+        self.wrap_if_due();
+
+        let right = self.right_edge();
+        let screen = self.screen_mut();
+        let Position { row, column } = screen.cursor.at;
+
+        let (taken, after) =
+            screen
+                .grid
+                .row_mut(row)
+                .write_run(column, run, right + 1, &screen.cursor.pen);
+
+        if taken > 0 {
+            screen.cursor.at.column = after.min(right);
+            screen.cursor.wraps_next = after > right;
+            self.last_letter = run[..taken].chars().next_back();
+        }
+
+        taken
     }
 
     fn write_plain(&mut self, mut letters: &[u8]) {
@@ -48,6 +73,7 @@ impl Terminal {
             let wraps = self.modes.wraps;
             let screen = self.screen_mut();
             let Position { row, column } = screen.cursor.at;
+
             let room = usize::from(right + 1 - column);
             let taken = room.min(letters.len());
 
@@ -115,6 +141,7 @@ impl Terminal {
         let inserts = self.modes.inserts;
         let screen = self.screen_mut();
         let Position { row, column } = screen.cursor.at;
+
         let row = screen.grid.row_mut(row);
 
         if inserts {
@@ -228,6 +255,7 @@ impl Terminal {
     fn leave_the_last_cell(&mut self) {
         let screen = self.screen_mut();
         let Position { row, column } = screen.cursor.at;
+
         let row = screen.grid.row_mut(row);
 
         row.fill(column..column + 1, Cell::default());
@@ -394,6 +422,6 @@ impl Terminal {
     }
 }
 
-fn is_half_a_flag(letter: char) -> bool {
+pub(crate) fn is_half_a_flag(letter: char) -> bool {
     ('\u{1f1e6}'..='\u{1f1ff}').contains(&letter)
 }

@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, VecDeque};
 use crate::{
     Attributes, Colour, More, Row,
     cell::{Cell, Span},
+    row::Marks,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,60 +18,83 @@ struct Stretch {
 pub struct Packed {
     letters: Box<str>,
     stretches: Box<[Stretch]>,
-    spans: BTreeMap<u16, Span>,
+    spans: Box<[(u16, Span)]>,
     more: BTreeMap<u16, More>,
     used: u16,
     goes_on: bool,
+    marks: Marks,
+}
+
+#[derive(Debug, Default)]
+pub struct Packing {
+    letters: String,
+    stretches: Vec<Stretch>,
+    spans: Vec<(u16, Span)>,
+}
+
+impl Packing {
+    pub fn packed(&mut self, row: &mut Row) -> Packed {
+        let used = row.used();
+
+        self.letters.clear();
+        self.stretches.clear();
+        self.spans.clear();
+
+        let mut left = &row.cells[..used];
+
+        while let Some(first) = left.first() {
+            let goes_on = |cell: &&Cell| {
+                cell.foreground == first.foreground
+                    && cell.background == first.background
+                    && cell.attributes == first.attributes
+            };
+            let length = left.iter().take_while(goes_on).count();
+            let (stretch, rest) = left.split_at(length);
+
+            self.letters.extend(stretch.iter().map(|cell| cell.letter));
+            self.stretches.push(Stretch {
+                cells: length as u16,
+                foreground: first.foreground,
+                background: first.background,
+                attributes: first.attributes,
+            });
+
+            left = rest;
+        }
+
+        let has_other_spans = row.cells[..used].iter().any(|cell| cell.span != Span::One);
+
+        if has_other_spans {
+            self.spans.extend(
+                (0..)
+                    .zip(&row.cells[..used])
+                    .filter(|(_, cell)| cell.span != Span::One)
+                    .map(|(column, cell)| (column, cell.span)),
+            );
+        }
+
+        Packed {
+            letters: Box::from(self.letters.as_str()),
+            stretches: Box::from(self.stretches.as_slice()),
+            spans: Box::from(self.spans.as_slice()),
+            more: std::mem::take(&mut row.more),
+            used: used as u16,
+            goes_on: row.goes_on,
+            marks: row.marks,
+        }
+    }
 }
 
 impl Packed {
     pub fn of(row: &mut Row) -> Self {
-        let used = row.used();
-        let cells = &row.cells[..used];
-
-        let mut letters = String::with_capacity(used);
-        let mut stretches: Vec<Stretch> = Vec::with_capacity(1);
-        let mut spans = BTreeMap::new();
-
-        for (column, cell) in (0..).zip(cells) {
-            letters.push(cell.letter);
-
-            if cell.span != Span::One {
-                spans.insert(column, cell.span);
-            }
-
-            match stretches.last_mut() {
-                Some(last)
-                    if last.foreground == cell.foreground
-                        && last.background == cell.background
-                        && last.attributes == cell.attributes =>
-                {
-                    last.cells += 1;
-                }
-
-                _ => stretches.push(Stretch {
-                    cells: 1,
-                    foreground: cell.foreground,
-                    background: cell.background,
-                    attributes: cell.attributes,
-                }),
-            }
-        }
-
-        Self {
-            letters: letters.into_boxed_str(),
-            stretches: stretches.into_boxed_slice(),
-            spans,
-            more: std::mem::take(&mut row.more),
-            used: used as u16,
-            goes_on: row.goes_on,
-        }
+        Packing::default().packed(row)
     }
 
     pub fn unpack_into(&self, row: &mut Row, columns: usize) {
         row.cells.clear();
         row.more.clone_from(&self.more);
         row.goes_on = self.goes_on;
+        row.marks = self.marks;
 
         let mut letters = self.letters.chars();
 
@@ -110,6 +134,10 @@ impl Packed {
         self.goes_on
     }
 
+    pub fn marks(&self) -> Marks {
+        self.marks
+    }
+
     pub fn used(&self) -> usize {
         usize::from(self.used)
     }
@@ -118,16 +146,20 @@ impl Packed {
 #[derive(Debug)]
 pub struct History {
     rows: VecDeque<Packed>,
+    packing: Packing,
     most: usize,
     gone: u64,
+    failed: VecDeque<u64>,
 }
 
 impl History {
     pub fn keeping(most: usize) -> Self {
         Self {
             rows: VecDeque::new(),
+            packing: Packing::default(),
             most,
             gone: 0,
+            failed: VecDeque::new(),
         }
     }
 
@@ -149,16 +181,46 @@ impl History {
         self.rows.get(usize::try_from(place).ok()?)
     }
 
+    pub fn end_the_last_prompt_with(&mut self, how: Marks) {
+        let last = self
+            .rows
+            .iter_mut()
+            .enumerate()
+            .rev()
+            .find(|(_, row)| row.marks.has(Marks::PROMPT));
+
+        if let Some((place, row)) = last {
+            let line = self.gone + place as u64;
+
+            row.marks.end_with(how);
+            self.failed.retain(|failed| *failed != line);
+
+            if how.has(Marks::FAILED) {
+                self.failed.push_back(line);
+            }
+        }
+    }
+
+    pub fn failed(&self) -> impl DoubleEndedIterator<Item = u64> {
+        self.failed.iter().copied()
+    }
+
     pub fn keep_at_most(&mut self, most: usize) {
         self.most = most;
         self.drop_what_is_over();
     }
 
     pub fn push(&mut self, row: &mut Row) {
-        self.push_packed(Packed::of(row));
+        let packed = self.packing.packed(row);
+
+        self.push_packed(packed);
     }
 
     pub fn push_packed(&mut self, row: Packed) {
+        if row.marks.has(Marks::FAILED) {
+            self.failed.push_back(self.end());
+        }
+
         self.rows.push_back(row);
         self.drop_what_is_over();
     }
@@ -166,9 +228,11 @@ impl History {
     pub fn clear(&mut self) {
         self.gone += self.rows.len() as u64;
         self.rows.clear();
+        self.failed.clear();
     }
 
     pub fn take_all(&mut self) -> VecDeque<Packed> {
+        self.failed.clear();
         std::mem::take(&mut self.rows)
     }
 
@@ -176,6 +240,10 @@ impl History {
         while self.rows.len() > self.most {
             self.rows.pop_front();
             self.gone += 1;
+        }
+
+        while self.failed.front().is_some_and(|line| *line < self.gone) {
+            self.failed.pop_front();
         }
     }
 }

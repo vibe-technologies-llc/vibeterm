@@ -1,23 +1,30 @@
-mod bar;
+mod chrome;
 mod field;
 mod geometry;
+mod keycaps;
+mod mover;
 mod overlay;
 mod panel;
+mod progress;
 mod scrollbar;
 mod shape;
 mod sketch;
 mod tabs;
 mod wear;
 
+pub use vibeterm_config::Design;
+
 pub use crate::{
-    bar::{Bar, BarLook, Part},
+    chrome::{Chrome, ChromeLook, Cover, Part},
     field::TextField,
-    geometry::{Measure, Rect, columns},
-    overlay::{Answer, Message, Question, Search, Searched},
-    panel::{Asked, Panel, Section, Told},
-    scrollbar::draw_position,
-    shape::{Icon, Shape, Tint},
-    sketch::Sketch,
-    tabs::{Closed, Tab, TabId, Tabs, Working},
+    geometry::{Letters, Measure, Rect, Ruler, Size, columns},
+    mover::Mover,
+    overlay::{Answer, Message, Question, Room, Search, Searched},
+    panel::{Around, Asked, Panel, Section, Told},
+    progress::{Meter, Track},
+    scrollbar::{Position, Scrollbar},
+    shape::{Along, Entrance, Gaps, Glider, Icon, Lifted, Moving, Shape, Tint},
+    sketch::{Ink, Sketch},
+    tabs::{Closed, Mark, PULSES, State, Tab, TabId, Tabs, Working},
     wear::{Wear, contrast, mixed},
 };

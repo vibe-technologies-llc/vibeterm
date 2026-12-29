@@ -11,6 +11,7 @@ use crate::{
 
 const BREAKS_WORDS: &str = " \t\"'`()[]{}<>|,;│";
 const MOST_MATCHES: usize = 10_000;
+const MOST_FAILED_SHOWN: usize = 256;
 const FOUND_IN_TEXT: [&str; 7] = [
     "https://", "http://", "file://", "mailto:", "ftp://", "ssh://", "git://",
 ];
@@ -57,14 +58,53 @@ impl Terminal {
         }
         .min(most);
 
+        self.moved += self.offset as f64 + f64::from(self.part) - offset as f64;
+        self.part = 0.0;
+
         if offset != self.offset {
             self.offset = offset;
             self.is_all_changed = true;
         }
     }
 
+    pub fn scroll_finely(&mut self, lines_up: f32) {
+        let most = if self.is_alternate {
+            0
+        } else {
+            self.history.len()
+        };
+        let wanted = (self.offset as f32 + self.part + lines_up).clamp(0.0, most as f32);
+
+        self.offset = wanted.floor() as usize;
+        self.part = wanted.fract();
+        self.is_settled = true;
+    }
+
+    pub fn show_the_end(&mut self) {
+        self.scroll(Scroll::ToTheBottom);
+        self.settle();
+    }
+
+    pub(super) fn settle(&mut self) {
+        self.part = 0.0;
+        self.moved = 0.0;
+        self.is_settled = true;
+    }
+
+    pub fn part_of_a_line_above(&self) -> f32 {
+        self.part
+    }
+
     pub fn is_scrolled_back(&self) -> bool {
-        self.offset > 0
+        self.offset > 0 || self.part > 0.0
+    }
+
+    pub fn lines_kept(&self) -> usize {
+        if self.is_alternate {
+            0
+        } else {
+            self.history.len()
+        }
     }
 
     pub fn first_line_seen(&self) -> u64 {
@@ -74,18 +114,28 @@ impl Terminal {
     pub fn look(&mut self, view: &mut View, pointed: Option<&LinkSeen>) {
         let size = self.settings.size;
         let columns = size.columns.get();
-        let top = self.first_line_seen();
         let on_screen = self.first_line_on_screen();
-        let is_all = std::mem::take(&mut self.is_all_changed) || view.is_new || view.size != size;
+        let is_another = view.is_new || view.size != size;
+        let (top, shift) = self.glided(view, is_another);
+
+        let rows_above = on_screen - top;
+        let rows = usize::from(size.rows.get()) + usize::from(shift > 0);
+
+        let is_all = std::mem::take(&mut self.is_all_changed)
+            || is_another
+            || view.rows_above != rows_above
+            || view.rows.len() != rows;
 
         view.size = size;
         view.cell = self.settings.cell;
         view.is_new = false;
         view.is_inverse = self.modes.inverse_screen;
-        view.lines_above = self.offset;
-        view.lines_kept = self.history.len();
-        view.rows
-            .resize_with(usize::from(size.rows.get()), RowSeen::default);
+        view.shift = shift;
+        view.rows_above = rows_above;
+        view.lines_above =
+            rows_above as f32 - shift as f32 / self.settings.cell.height.get() as f32;
+        view.lines_kept = self.lines_kept();
+        view.rows.resize_with(rows, RowSeen::default);
 
         if view.colours != self.colours {
             view.colours.clone_from(&self.colours);
@@ -93,6 +143,7 @@ impl Terminal {
 
         let alternate = &mut self.alternate;
         let main = &mut self.main;
+
         let grid = if self.is_alternate {
             &mut alternate.grid
         } else {
@@ -137,7 +188,8 @@ impl Terminal {
             seen.has_changed = has_changed;
         }
 
-        view.cursor = self.cursor_seen();
+        self.tell_how_commands_went(top, view);
+        view.cursor = self.cursor_seen(rows_above, rows);
         view.pictures.clear();
         self.placements_shown(top, &mut view.pictures);
 
@@ -152,11 +204,80 @@ impl Terminal {
         view.pictures.sort_by_key(|shown| shown.depth);
     }
 
-    fn cursor_seen(&self) -> Option<CursorSeen> {
-        let mut at = self.cursor();
-        let row = usize::from(at.row) + self.offset;
+    fn tell_how_commands_went(&self, top: u64, view: &mut View) {
+        view.failed.clear();
 
-        if !self.modes.cursor_shows || row >= usize::from(self.settings.size.rows.get()) {
+        if self.is_alternate {
+            view.rows.iter_mut().for_each(|seen| seen.within = None);
+            return;
+        }
+
+        let whole = (view.lines_kept + usize::from(view.size.rows.get())) as f32;
+        let first = self.history.first_line();
+
+        if view.follows_commands {
+            let mut within = self.outcome_above(top);
+
+            for seen in &mut view.rows {
+                if seen.row.is_a_prompt() {
+                    within = seen.row.outcome();
+                }
+
+                seen.within = within;
+            }
+        }
+
+        view.failed.extend(
+            self.failed_lines()
+                .take(MOST_FAILED_SHOWN)
+                .map(|line| (line - first) as f32 / whole),
+        );
+    }
+
+    fn glided(&mut self, view: &mut View, is_another: bool) -> (u64, u32) {
+        let height = f64::from(self.settings.cell.height.get());
+        let moved = std::mem::take(&mut self.moved);
+        let is_settled = std::mem::take(&mut self.is_settled) || is_another || self.is_alternate;
+
+        let away = match view.glides_at {
+            Some(now) if !is_settled => {
+                let most = f64::from(self.settings.size.rows.get());
+
+                view.glide.moved_by(moved, most, now)
+            }
+
+            _ => {
+                view.glide.settle();
+                0.0
+            }
+        };
+
+        view.is_moving = away != 0.0;
+
+        let first = if self.is_alternate {
+            0
+        } else {
+            self.history.first_line()
+        };
+        let shown = (self.first_line_seen() as f64 - f64::from(self.part) + away)
+            .clamp(first as f64, self.first_line_on_screen() as f64);
+        let top = shown.floor();
+
+        let shift = ((shown - top) * height).round();
+
+        if shift >= height {
+            (top as u64 + 1, 0)
+        } else {
+            (top as u64, shift as u32)
+        }
+    }
+
+    fn cursor_seen(&self, rows_above: u64, rows: usize) -> Option<CursorSeen> {
+        let mut at = self.cursor();
+
+        let row = usize::from(at.row).saturating_add(rows_above as usize);
+
+        if !self.modes.cursor_shows || row >= rows {
             return None;
         }
 
@@ -238,7 +359,36 @@ impl Terminal {
     }
 
     pub fn selected_text(&self) -> Option<String> {
-        let selection = self.selection.filter(|selection| !selection.is_empty())?;
+        let Selection { by, from, to, .. } =
+            self.selection.filter(|selection| !selection.is_empty())?;
+
+        self.text_between(from, to, by)
+    }
+
+    pub(super) fn select_between(&mut self, from: Edge, to: Edge, by: By) {
+        self.selection = Some(Selection {
+            by,
+            anchor: Point {
+                line: from.line,
+                column: from.column,
+                is_past_the_middle: false,
+            },
+            from,
+            to,
+        });
+    }
+
+    pub(super) fn text_between(&self, from: Edge, to: Edge, by: By) -> Option<String> {
+        let selection = Selection {
+            by,
+            anchor: Point {
+                line: from.line,
+                column: from.column,
+                is_past_the_middle: false,
+            },
+            from,
+            to,
+        };
         let columns = self.settings.size.columns.get();
         let mut text = String::new();
 
@@ -452,6 +602,7 @@ impl Terminal {
 
         let whole = self.whole_line(line)?;
         let here = Edge { line, column };
+
         let place = whole.letters.iter().position(|(_, edge)| *edge == here)?;
 
         let range = address_around(&whole.letters, place)?;

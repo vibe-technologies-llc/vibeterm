@@ -81,7 +81,8 @@ use crate::{
 };
 
 const STEP: f64 = 120.0;
-const PIXELS_A_LINE: f64 = 15.0;
+pub const PIXELS_A_LINE: f64 = 15.0;
+pub const LINES_A_NOTCH: f64 = 3.0;
 const LARGEST_KEYMAP: u32 = 16 << 20;
 const TERMINAL: zwp_text_input_v3::ContentPurpose = zwp_text_input_v3::ContentPurpose::Terminal;
 
@@ -679,7 +680,7 @@ impl State {
             if steps == 0.0 {
                 moved / PIXELS_A_LINE
             } else {
-                steps * 3.0
+                steps * LINES_A_NOTCH
             }
         };
         let across = lines(scrolled.steps_across, scrolled.across);

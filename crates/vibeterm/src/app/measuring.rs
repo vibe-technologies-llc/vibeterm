@@ -80,7 +80,7 @@ impl Measuring {
 
 impl App {
     pub(super) fn type_to_measure(&mut self, now: Instant) {
-        let is_ready = self.is_focused && !self.contents.is_empty();
+        let is_ready = self.is_focused && !self.open.is_empty();
         let Some(measuring) = &mut self.measuring else {
             return;
         };
@@ -126,6 +126,7 @@ impl App {
             }
 
             measuring.rest();
+            self.stage.answer_was_timed();
         }
     }
 }

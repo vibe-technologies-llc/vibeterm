@@ -7,10 +7,10 @@ use std::{
 };
 
 use vibeterm_pty::Program;
-use vibeterm_ui::{Closed, Panel, Question, TabId};
+use vibeterm_ui::{Closed, Question, TabId};
 use vibeterm_vt::{CursorShape, Settings};
 
-use super::{App, Asking, Content, NAME};
+use super::{App, Asking, NAME, Open};
 use crate::{error::Result, shell::Shell};
 
 impl App {
@@ -18,6 +18,7 @@ impl App {
         let program = self.program.take().unwrap_or_else(|| self.usual_program());
         let folder = self.first_folder.take();
         let tab = self.tabs.focused().id;
+
         let shell = self.started(tab, &program, folder)?;
 
         self.keep(tab, shell);
@@ -75,13 +76,15 @@ impl App {
             tab.title.clone_from(&shell.program);
         }
 
-        self.contents.insert(
+        self.open.insert(
             tab,
-            Content::Shell {
+            Open {
                 shell,
                 pointer: None,
+                watched: super::Watched::default(),
             },
         );
+        self.tell_the_tab(tab);
         self.is_stale = true;
     }
 
@@ -94,8 +97,8 @@ impl App {
     }
 
     pub(super) fn title_or_name(&self, tab: TabId, title: String) -> String {
-        match self.contents.get(&tab) {
-            Some(Content::Shell { shell, .. }) if title.trim().is_empty() => shell.program.clone(),
+        match self.open.get(&tab) {
+            Some(open) if title.trim().is_empty() => open.shell.program.clone(),
             _ => title,
         }
     }
@@ -120,25 +123,6 @@ impl App {
                 self.say_what_failed(&error);
             }
         }
-    }
-
-    pub(super) fn open_settings(&mut self) {
-        let open = self
-            .contents
-            .iter()
-            .find(|(_, content)| matches!(content, Content::Settings(_)))
-            .map(|(tab, _)| *tab);
-
-        if let Some(tab) = open {
-            self.focus(tab);
-            return;
-        }
-
-        let tab = self.tabs.open_beside_the_focused("Settings".to_owned());
-
-        self.contents
-            .insert(tab, Content::Settings(Box::<Panel>::default()));
-        self.after_a_change_of_tab();
     }
 
     pub(super) fn open_window(&mut self) {
@@ -203,14 +187,34 @@ impl App {
         self.is_stale = true;
     }
 
-    fn after_a_change_of_tab(&mut self) {
-        for content in self.contents.values() {
-            if let Content::Shell { shell, .. } = content {
-                shell.terminal().stop_searching();
-            }
+    fn make_way_for_a_question(&mut self) {
+        self.close_the_settings_in_the_way();
+        self.leave_the_search();
+    }
+
+    pub(super) fn leave_the_search(&mut self) {
+        if self.search.take().is_none() {
+            return;
         }
 
-        self.search = None;
+        for open in self.open.values() {
+            open.shell.terminal().stop_searching();
+        }
+    }
+
+    pub(super) fn focus_the_one_that_waits(&mut self) {
+        match self.tabs.the_one_that_waits() {
+            Some(tab) => {
+                self.close_the_settings_in_the_way();
+                self.focus(tab);
+            }
+
+            None => self.say_briefly("No other tab waits"),
+        }
+    }
+
+    fn after_a_change_of_tab(&mut self) {
+        self.leave_the_search();
         self.composing.clear();
         self.pointer.forget();
         self.resized_at = None;
@@ -225,10 +229,7 @@ impl App {
     }
 
     fn running_in(&self, tab: TabId) -> Option<String> {
-        match self.contents.get(&tab)? {
-            Content::Shell { shell, .. } => shell.running(),
-            Content::Settings(_) => None,
-        }
+        self.open.get(&tab)?.shell.running()
     }
 
     pub(super) fn ask_to_close(&mut self, tab: TabId) {
@@ -238,6 +239,7 @@ impl App {
 
         match running {
             Some(program) => {
+                self.make_way_for_a_question();
                 self.question = Some(Question::new(
                     "Close this tab?".to_owned(),
                     format!("{program} is still running."),
@@ -269,6 +271,7 @@ impl App {
             several => format!("{} programs are still running.", several.len()),
         };
 
+        self.make_way_for_a_question();
         self.question = Some(Question::new(
             "Close the window?".to_owned(),
             about,
@@ -281,8 +284,8 @@ impl App {
     pub(super) fn drop_tab(&mut self, tab: TabId) {
         let was_focused = self.tabs.focused().id == tab;
 
-        if let Some(Content::Shell { shell, .. }) = self.contents.remove(&tab) {
-            shell.hang_up();
+        if let Some(open) = self.open.remove(&tab) {
+            open.shell.hang_up();
         }
 
         if self

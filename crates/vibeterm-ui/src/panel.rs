@@ -1,20 +1,24 @@
-use vibeterm_config::{Action, Change, Chord, Config, CursorShape, Said, Themes};
+mod controls;
+mod faces;
+mod fields;
+mod keyboard;
+mod page;
+mod pictures;
+
+use controls::{Style, can_copy_at, families_in, is_pictured, options_in, steps, track_of};
+use faces::Face;
+use fields::{Control, Field, is_of};
+use page::{Asked as Sought, Page};
+use vibeterm_config::{Change, Chord, Config, Design, Said, Themes};
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
-use vibeterm_theme::{Appearance, Theme};
+use vibeterm_theme::Theme;
 
-use crate::{Icon, Measure, Rect, Sketch, TextField, Wear, overlay::draw_field};
+use crate::{Ink, Measure, Rect, Room, Sketch, TextField, overlay::draw_field};
 
-const SECTIONS_WIDTH: f32 = 168.0;
-const WIDEST: f32 = 760.0;
-const PADDING: f32 = 24.0;
-const ROW: f32 = 58.0;
-const CONTROL: f32 = 30.0;
-const CARD_WIDTH: f32 = 216.0;
-const CARD_HEIGHT: f32 = 132.0;
-const NARROW: f32 = 620.0;
 const LISTED: usize = 9;
+const A_PAGE: usize = 9;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 pub enum Section {
     #[default]
     Appearance,
@@ -35,7 +39,7 @@ impl Section {
         Self::Keys,
     ];
 
-    const fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
             Self::Appearance => "Appearance",
             Self::Font => "Font",
@@ -54,46 +58,39 @@ pub enum Asked {
     Leave,
 }
 
+const INTERFACE: &str = "font.interface";
+
 #[derive(Clone, Copy, Debug)]
 pub struct Told<'a> {
     pub config: &'a Config,
     pub themes: &'a [(String, Theme)],
+    pub theme: &'a Theme,
     pub families: &'a [String],
+    pub interface_families: &'a [String],
     pub is_dark: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-enum Control {
-    Switch(bool),
-    Choice(Vec<(&'static str, Said)>, usize),
-    Number {
-        value: f64,
-        least: f64,
-        most: f64,
-        step: f64,
-        shown: String,
-        is_whole: bool,
-    },
-    Pick(Vec<String>, String),
-    Text(String, &'static str),
-    Chords(Vec<Chord>),
-    Themes(Slot),
+impl<'a> Told<'a> {
+    fn families_for(&self, key: &str) -> &'a [String] {
+        if key == INTERFACE {
+            self.interface_families
+        } else {
+            self.families
+        }
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Slot {
-    Only,
-    Dark,
-    Light,
+#[derive(Clone, Copy, Debug)]
+pub struct Around<'a> {
+    pub room: Room,
+    pub told: Told<'a>,
+    pub measure: &'a Measure,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct Field {
-    key: String,
-    label: String,
-    about: &'static str,
-    control: Control,
-    is_said: bool,
+impl Around<'_> {
+    fn design(&self) -> Design {
+        self.room.design
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -112,169 +109,551 @@ enum Doing {
     },
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Panel {
-    section: Section,
-    focused: usize,
-    card: usize,
-    scrolled: f32,
-    doing: Option<Doing>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hit {
+    Leave,
+    Seek,
+    Nav(Option<Section>),
+    Held(Modifiers),
+    Modifier(Modifiers),
+    Undo(usize),
+    Option(usize, usize),
+    Less(usize),
+    More(usize),
+    Slider(usize),
+    Card(usize, usize),
+    Copy(usize, usize),
+    Family(usize, usize),
+    Control(usize),
+    Row(usize),
+    Nothing,
 }
 
-struct Placed {
-    row: Rect,
-    control: Rect,
-    undo: Rect,
+impl Hit {
+    fn place(self) -> Option<usize> {
+        match self {
+            Self::Undo(place)
+            | Self::Option(place, _)
+            | Self::Less(place)
+            | Self::More(place)
+            | Self::Slider(place)
+            | Self::Card(place, _)
+            | Self::Copy(place, _)
+            | Self::Family(place, _)
+            | Self::Control(place)
+            | Self::Row(place) => Some(place),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Panel {
+    section: Option<Section>,
+    focused: Option<usize>,
+    card: usize,
+    is_among_the_cards: bool,
+    scrolled: f32,
+    seek: TextField,
+    struck: Option<Chord>,
+    held: Modifiers,
+    doing: Option<Doing>,
+    hover: Option<Hit>,
+    sliding: Option<String>,
+    has_the_keys: bool,
+}
+
+impl Default for Panel {
+    fn default() -> Self {
+        Self {
+            section: None,
+            focused: None,
+            card: 0,
+            is_among_the_cards: false,
+            scrolled: 0.0,
+            seek: TextField::default(),
+            struck: None,
+            held: keyboard::unless_chosen(),
+            doing: None,
+            hover: None,
+            sliding: None,
+            has_the_keys: true,
+        }
+    }
+}
+
+const fn has_every_section_in_one(design: Design) -> bool {
+    matches!(design, Design::Beside | Design::Ledger)
+}
+
+const fn chooses_from_the_start(design: Design) -> bool {
+    matches!(design, Design::Hairline | Design::Ledger)
 }
 
 impl Panel {
-    pub fn section(&self) -> Section {
-        self.section
+    pub fn for_a(design: Design) -> Self {
+        Self {
+            section: matches!(design, Design::Rail | Design::Island).then_some(Section::Appearance),
+            ..Self::default()
+        }
+    }
+
+    pub fn beside_the_terminal(design: Design, body: Rect, measure: &Measure) -> f32 {
+        page::sheet_width(design, body, measure)
+    }
+
+    pub const fn covers_the_terminal(design: Design) -> bool {
+        matches!(design, Design::Rail | Design::Ledger)
+    }
+
+    pub const fn has_the_keys(&self) -> bool {
+        self.has_the_keys
+    }
+
+    pub const fn take_the_keys(&mut self) {
+        self.has_the_keys = true;
+    }
+
+    pub fn give_the_keys_back(&mut self) {
+        self.has_the_keys = false;
+        self.doing = None;
     }
 
     pub fn is_typing(&self) -> bool {
         self.doing.is_some()
     }
 
-    pub fn go_to(&mut self, section: Section) {
+    pub fn is_sliding(&self) -> bool {
+        self.sliding.is_some()
+    }
+
+    fn is_seeking(&self) -> bool {
+        self.struck.is_some() || !self.seek.text.trim().is_empty()
+    }
+
+    fn at(&self) -> usize {
+        self.focused.unwrap_or(0)
+    }
+
+    pub fn wear_another_design(&mut self, around: &Around<'_>) {
         *self = Self {
-            section,
-            ..Self::default()
+            has_the_keys: self.has_the_keys,
+            ..Self::for_a(around.design())
         };
+
+        if chooses_from_the_start(around.design()) || has_every_section_in_one(around.design()) {
+            self.section = None;
+        }
+
+        let place = self
+            .fields(around)
+            .iter()
+            .position(|field| matches!(field.control, Control::Designs(_)));
+
+        self.focused = place;
+        self.show_the_focused(around);
     }
 
-    pub fn scroll(&mut self, by: f32, within: Rect, told: &Told<'_>, measure: &Measure) {
-        self.scrolled = (self.scrolled + by).clamp(0.0, self.most(within, told, measure));
+    fn fields(&self, around: &Around<'_>) -> Vec<Field> {
+        let told = &around.told;
+        let design = around.design();
+
+        let listed = match self.section {
+            Some(section) if !self.is_seeking() && !has_every_section_in_one(design) => {
+                fields::of(section, told)
+            }
+
+            _ => fields::all(told),
+        };
+
+        let words = self.seek.text.trim();
+        let names_with = |words: &str| -> Vec<usize> {
+            (0..told.themes.len())
+                .filter(|place| told.themes[*place].0.contains(&words.to_lowercase()))
+                .collect()
+        };
+
+        listed
+            .into_iter()
+            .filter_map(|field| {
+                if let Some(struck) = self.struck {
+                    return field.is_struck_by(struck).then_some(field);
+                }
+
+                if words.is_empty() || field.answers_to(words) {
+                    return Some(field);
+                }
+
+                let Control::Themes(_) = field.control else {
+                    return None;
+                };
+                let names = names_with(words);
+
+                (!names.is_empty()).then_some(Field {
+                    control: Control::Themes(names),
+                    ..field
+                })
+            })
+            .filter(|field| {
+                design != Design::Island
+                    || self.is_seeking()
+                    || field.section != Section::Keys
+                    || keyboard::is_struck_with(field, self.held)
+            })
+            .flat_map(|field| {
+                if design == Design::Rail {
+                    by_day_and_by_night(field, told)
+                } else {
+                    vec![field]
+                }
+            })
+            .collect()
     }
 
-    pub fn typed(
-        &mut self,
-        event: &KeyEvent,
-        within: Rect,
-        told: &Told<'_>,
-        measure: &Measure,
-    ) -> Vec<Asked> {
+    fn page(&self, fields: &[Field], around: &Around<'_>) -> Page {
+        Page::of(
+            &Sought {
+                fields,
+                section: self.section,
+                is_seeking: self.is_seeking(),
+                scrolled: self.scrolled,
+                focused: self.at(),
+            },
+            around,
+        )
+    }
+
+    pub fn scroll(&mut self, by: f32, around: &Around<'_>) {
+        let page = self.page(&self.fields(around), around);
+
+        self.scrolled = (page.scrolled + by).clamp(0.0, page.most);
+    }
+
+    pub fn typed(&mut self, event: &KeyEvent, around: &Around<'_>) -> Vec<Asked> {
         if event.stroke == Stroke::Release {
             return Vec::new();
         }
 
+        self.hover = None;
+
         if let Some(doing) = self.doing.take() {
-            return self.go_on(doing, event, told);
+            return self.go_on(doing, event, around);
         }
 
-        let fields = fields(self.section, told);
-        let count = fields.len();
-        let shift = event.modifiers.has(Modifiers::SHIFT);
-        let asked = match event.key {
-            Key::Escape => vec![Asked::Leave],
-
-            Key::Tab if shift => {
-                self.focused = (self.focused + count - 1) % count;
-                Vec::new()
-            }
-
-            Key::Tab => {
-                self.focused = (self.focused + 1) % count;
-                Vec::new()
-            }
-
-            Key::PageDown | Key::PageUp => {
-                let sections = Section::ALL;
-                let step = if event.key == Key::PageDown {
-                    1
-                } else {
-                    sections.len() - 1
-                };
-                let place = sections
-                    .iter()
-                    .position(|section| *section == self.section)
-                    .unwrap_or(0);
-
-                self.go_to(sections[(place + step) % sections.len()]);
-                return Vec::new();
-            }
-
-            key => match fields.get(self.focused) {
-                Some(field) => self.typed_on(field, key, within, told, measure),
-                None => Vec::new(),
-            },
-        };
-
-        self.show_the_focused(within, told, measure);
-        asked
-    }
-
-    fn typed_on(
-        &mut self,
-        field: &Field,
-        key: Key,
-        within: Rect,
-        told: &Told<'_>,
-        measure: &Measure,
-    ) -> Vec<Asked> {
-        let change = |said: Said| vec![Asked::Change(Change::of(&field.key, said))];
-
-        if let Control::Themes(slot) = field.control {
-            let count = told.themes.len();
-            let across = cards_across(self.content(within, measure).width, measure);
-
-            match key {
-                Key::Right => self.card = (self.card + 1).min(count.saturating_sub(1)),
-                Key::Left => self.card = self.card.saturating_sub(1),
-                Key::Down if self.card + across < count => self.card += across,
-                Key::Up if self.card >= across => self.card -= across,
-                Key::Down => self.focused += 1,
-                Key::Up => self.focused = self.focused.saturating_sub(1),
-                Key::Letter('c') => {
-                    return told
-                        .themes
-                        .get(self.card)
-                        .map(|(name, _)| Asked::CopyTheme(name.clone()))
-                        .into_iter()
-                        .collect();
-                }
-                Key::Enter | Key::Letter(' ') => {
-                    return self
-                        .theme_chosen(self.card, slot, told)
-                        .into_iter()
-                        .collect();
-                }
-                _ => {}
-            }
-
-            self.focused = self.focused.min(fields_count(self.section, told) - 1);
+        if let Key::Held(_) = event.key {
             return Vec::new();
         }
 
-        match key {
-            Key::Up => self.focused = self.focused.saturating_sub(1),
+        let fields = self.fields(around);
+        let focused = self
+            .focused
+            .or_else(|| chooses_from_the_start(around.design()).then_some(0))
+            .and_then(|place| fields.get(place));
+        let held = event.modifiers.without_locks();
+        let is_a_chord =
+            !(held & !Modifiers::SHIFT).is_empty() || matches!(event.key, Key::Function(_));
 
-            Key::Down => {
-                self.focused = (self.focused + 1).min(fields_count(self.section, told) - 1);
+        if is_a_chord && !self.edits_what_is_sought(event) {
+            if let Some(Control::Themes(names)) = focused.map(|field| &field.control)
+                && held == Modifiers::CONTROL
+                && event.key == Key::Letter('c')
+            {
+                return self.copied(names, &around.told);
             }
 
-            Key::Backspace | Key::Delete if field.is_said => return change(Said::AsMade),
-            Key::Left => return stepped(field, -1.0).map(change).unwrap_or_default(),
-            Key::Right => return stepped(field, 1.0).map(change).unwrap_or_default(),
-            Key::Enter | Key::Letter(' ') => return self.pressed_on(field, told),
-            _ => {}
+            self.strike(Chord::new(held, event.key));
+            return Vec::new();
         }
 
-        Vec::new()
+        let asked = match event.key {
+            Key::Escape if self.is_seeking() => {
+                self.seek_nothing();
+                Vec::new()
+            }
+
+            Key::Escape => vec![Asked::Leave],
+
+            Key::Tab => {
+                self.go_to_the_next(held.has(Modifiers::SHIFT), &fields, around);
+                return Vec::new();
+            }
+
+            Key::Up | Key::Down | Key::PageUp | Key::PageDown => {
+                self.go(event.key, &fields, around);
+                Vec::new()
+            }
+
+            Key::Left | Key::Right => {
+                let by = if event.key == Key::Left { -1.0 } else { 1.0 };
+
+                match focused {
+                    Some(field) => self.turn(field, by),
+                    None => Vec::new(),
+                }
+            }
+
+            Key::Delete if focused.is_some_and(|field| field.is_said) => focused
+                .map(|field| Asked::Change(Change::of(&field.key, Said::AsMade)))
+                .into_iter()
+                .collect(),
+
+            Key::Enter => match focused {
+                Some(field) => self.press(field, around),
+
+                None => {
+                    self.focused = (!fields.is_empty()).then_some(0);
+                    Vec::new()
+                }
+            },
+
+            Key::Letter(' ') if self.focused.is_some() && !self.is_seeking() => {
+                focused.map_or_else(Vec::new, |field| self.press(field, around))
+            }
+
+            _ => {
+                self.struck = None;
+
+                if self.seek.typed(event) {
+                    self.focused = None;
+                    self.is_among_the_cards = false;
+                    self.card = 0;
+                    self.scrolled = 0.0;
+                }
+
+                return Vec::new();
+            }
+        };
+
+        self.show_the_focused(around);
+        asked
     }
 
-    fn pressed_on(&mut self, field: &Field, told: &Told<'_>) -> Vec<Asked> {
+    fn edits_what_is_sought(&self, event: &KeyEvent) -> bool {
+        !self.seek.text.is_empty()
+            && event.modifiers.without_locks() == Modifiers::CONTROL
+            && matches!(event.key, Key::Backspace | Key::Left | Key::Right)
+    }
+
+    fn strike(&mut self, chord: Chord) {
+        if chord.to_string().parse::<Chord>().is_ok() {
+            self.seek = TextField::default();
+            self.struck = Some(chord);
+            self.focused = None;
+            self.scrolled = 0.0;
+        }
+    }
+
+    fn seek_nothing(&mut self) {
+        self.seek = TextField::default();
+        self.struck = None;
+        self.focused = None;
+        self.is_among_the_cards = false;
+        self.scrolled = 0.0;
+    }
+
+    fn go_to_the_next(&mut self, is_back: bool, fields: &[Field], around: &Around<'_>) {
+        let has_all = around.design() == Design::Hairline;
+        let stops: Vec<Option<Section>> = has_all
+            .then_some(None)
+            .into_iter()
+            .chain(Section::ALL.map(Some))
+            .collect();
+        let shown = if has_every_section_in_one(around.design()) {
+            self.focused
+                .and_then(|place| fields.get(place))
+                .map(|field| field.section)
+                .or_else(|| {
+                    self.page(fields, around)
+                        .section_seen(fields, around.measure)
+                })
+        } else {
+            self.section
+        };
+
+        let place = stops.iter().position(|stop| *stop == shown).unwrap_or(0);
+        let step = if is_back { stops.len() - 1 } else { 1 };
+
+        self.go_to(stops[(place + step) % stops.len()], around);
+    }
+
+    fn go_to(&mut self, section: Option<Section>, around: &Around<'_>) {
+        self.seek_nothing();
+        self.card = 0;
+
+        if !has_every_section_in_one(around.design()) {
+            self.section = section;
+            return;
+        }
+
+        let fields = self.fields(around);
+
+        let Some(first) = fields
+            .iter()
+            .position(|field| Some(field.section) == section)
+        else {
+            return;
+        };
+        let page = self.page(&fields, around);
+        let above = around.measure.of(if around.design() == Design::Beside {
+            36.0
+        } else {
+            40.0
+        });
+
+        self.focused = chooses_from_the_start(around.design()).then_some(first);
+        self.scrolled =
+            (page.scrolled + page.items[first].row.y - page.view.y - above).clamp(0.0, page.most);
+    }
+
+    fn go(&mut self, key: Key, fields: &[Field], around: &Around<'_>) {
+        if fields.is_empty() {
+            return;
+        }
+
+        let page = self.page(fields, around);
+        let is_down = matches!(key, Key::Down | Key::PageDown);
+        let steps = if matches!(key, Key::PageUp | Key::PageDown) {
+            A_PAGE
+        } else {
+            1
+        };
+
+        for _ in 0..steps {
+            if !self.step(is_down, fields, &page, around.design()) {
+                break;
+            }
+        }
+    }
+
+    fn step(&mut self, is_down: bool, fields: &[Field], page: &Page, design: Design) -> bool {
+        let Some(place) = self
+            .focused
+            .or_else(|| chooses_from_the_start(design).then_some(0))
+        else {
+            if is_down {
+                self.enter(0, true, fields, page, design);
+            }
+
+            return is_down;
+        };
+
+        let place = place.min(fields.len() - 1);
+        let cards = page.items[place].cards;
+
+        if cards.count > 0 && (self.is_among_the_cards || design != Design::Ledger) {
+            if is_down && self.card + cards.across < cards.count {
+                self.card += cards.across;
+                self.focused = Some(place);
+                self.is_among_the_cards = true;
+                return true;
+            }
+
+            if !is_down && self.card >= cards.across {
+                self.card -= cards.across;
+                return true;
+            }
+
+            if !is_down && design == Design::Ledger {
+                self.is_among_the_cards = false;
+                return true;
+            }
+        } else if cards.count > 0 && is_down {
+            self.is_among_the_cards = true;
+            self.card = 0;
+            self.focused = Some(place);
+            return true;
+        }
+
+        if is_down {
+            if place + 1 == fields.len() {
+                return false;
+            }
+
+            self.enter(place + 1, true, fields, page, design);
+        } else if place > 0 {
+            self.enter(place - 1, false, fields, page, design);
+        } else {
+            self.focused = None;
+            self.is_among_the_cards = false;
+            return false;
+        }
+
+        true
+    }
+
+    fn enter(
+        &mut self,
+        place: usize,
+        is_from_above: bool,
+        fields: &[Field],
+        page: &Page,
+        design: Design,
+    ) {
+        let cards = page.items[place].cards;
+        let has_cards = matches!(fields[place].control, Control::Themes(_));
+
+        self.focused = Some(place);
+        self.is_among_the_cards = has_cards && (design != Design::Ledger || !is_from_above);
+        self.card = if is_from_above {
+            0
+        } else {
+            cards.count.saturating_sub(1)
+        };
+    }
+
+    fn turn(&mut self, field: &Field, by: f64) -> Vec<Asked> {
+        if let Control::Themes(names) = &field.control {
+            self.card = if by > 0.0 {
+                (self.card + 1).min(names.len().saturating_sub(1))
+            } else {
+                self.card.saturating_sub(1)
+            };
+            return Vec::new();
+        }
+
+        if let Control::Pick(options, chosen) = &field.control {
+            let place = options.iter().position(|option| option == chosen);
+            let next = match place {
+                Some(place) if by < 0.0 => place.checked_sub(1),
+                Some(place) => Some(place + 1),
+                None => Some(0),
+            };
+
+            return next
+                .and_then(|next| options.get(next))
+                .map(|family| changed(&field.key, Said::Text(family.clone())))
+                .into_iter()
+                .collect();
+        }
+
+        field
+            .control
+            .stepped(by)
+            .map(|said| changed(&field.key, said))
+            .into_iter()
+            .collect()
+    }
+
+    fn press(&mut self, field: &Field, around: &Around<'_>) -> Vec<Asked> {
         let key = field.key.clone();
 
         self.doing = match &field.control {
-            Control::Switch(on) => {
-                return vec![Asked::Change(Change::of(&key, Said::Yes(!on)))];
-            }
+            Control::Switch { turned, .. } => return vec![changed(&key, turned.clone())],
 
             Control::Choice(options, chosen) => {
                 let next = (chosen + 1) % options.len();
 
-                return vec![Asked::Change(Change::of(&key, options[next].1.clone()))];
+                return vec![changed(&key, options[next].1.clone())];
+            }
+
+            Control::Designs(design) => {
+                let place = Design::ALL
+                    .iter()
+                    .position(|one| one == design)
+                    .unwrap_or(0);
+                let next = Design::ALL[(place + 1) % Design::ALL.len()];
+
+                return vec![changed(&key, Said::Text(next.name().to_owned()))];
             }
 
             Control::Text(text, _) => Some(Doing::Text {
@@ -293,9 +672,10 @@ impl Panel {
                     .unwrap_or(0),
             }),
 
-            Control::Themes(slot) => {
-                return self
-                    .theme_chosen(self.card, *slot, told)
+            Control::Themes(names) => {
+                return names
+                    .get(self.card)
+                    .and_then(|name| worn(*name, &around.told))
                     .into_iter()
                     .collect();
             }
@@ -306,7 +686,7 @@ impl Panel {
         Vec::new()
     }
 
-    fn go_on(&mut self, doing: Doing, event: &KeyEvent, told: &Told<'_>) -> Vec<Asked> {
+    fn go_on(&mut self, doing: Doing, event: &KeyEvent, around: &Around<'_>) -> Vec<Asked> {
         match doing {
             Doing::Text { key, mut field } => match event.key {
                 Key::Escape => Vec::new(),
@@ -331,7 +711,7 @@ impl Panel {
                     Key::Escape if held.is_empty() => Vec::new(),
 
                     Key::Backspace if held.is_empty() => {
-                        vec![Asked::Change(Change::of(&key, Said::Several(Vec::new())))]
+                        vec![changed(&key, Said::Several(Vec::new()))]
                     }
 
                     pressed => {
@@ -341,7 +721,7 @@ impl Panel {
                             return Vec::new();
                         }
 
-                        vec![Asked::Change(Change::of(&key, Said::Text(chord)))]
+                        vec![changed(&key, Said::Text(chord))]
                     }
                 }
             }
@@ -351,7 +731,8 @@ impl Panel {
                 mut typed,
                 mut at,
             } => {
-                let options = matching(told.families, &typed.text);
+                let options = matching(around.told.families_for(&key), &typed.text);
+                let last = options.len().saturating_sub(1);
 
                 match event.key {
                     Key::Escape => return Vec::new(),
@@ -359,16 +740,14 @@ impl Panel {
                     Key::Enter => {
                         return options
                             .get(at)
-                            .map(|family| {
-                                Asked::Change(Change::of(&key, Said::Text((*family).clone())))
-                            })
+                            .map(|family| changed(&key, Said::Text((*family).clone())))
                             .into_iter()
                             .collect();
                     }
 
-                    Key::Down | Key::Tab => at = (at + 1).min(options.len().saturating_sub(1)),
+                    Key::Down | Key::Tab => at = (at + 1).min(last),
                     Key::Up => at = at.saturating_sub(1),
-                    Key::PageDown => at = (at + LISTED).min(options.len().saturating_sub(1)),
+                    Key::PageDown => at = (at + LISTED).min(last),
                     Key::PageUp => at = at.saturating_sub(LISTED),
 
                     _ => {
@@ -385,872 +764,527 @@ impl Panel {
     }
 
     pub fn take_text(&mut self, text: &str) {
-        if let Some(Doing::Text { field, .. } | Doing::List { typed: field, .. }) = &mut self.doing
-        {
-            field.insert(text);
+        match &mut self.doing {
+            Some(Doing::Text { field, .. } | Doing::List { typed: field, .. }) => {
+                field.insert(text);
+            }
+
+            Some(Doing::Chord { .. }) => {}
+
+            None => {
+                self.struck = None;
+                self.focused = None;
+                self.seek.insert(text);
+            }
         }
     }
 
-    pub fn pressed(
-        &mut self,
-        x: f32,
-        y: f32,
-        within: Rect,
-        told: &Told<'_>,
-        measure: &Measure,
-    ) -> Vec<Asked> {
-        if let Some(section) = self.section_at(x, y, within, measure) {
-            self.go_to(section);
-            return Vec::new();
-        }
-
-        let fields = fields(self.section, told);
-        let placed = self.placed(&fields, within, told, measure);
-
-        if let Some(Doing::List { key, typed, at }) = self.doing.take() {
-            let options = matching(told.families, &typed.text);
-            let list = self
-                .place_of(&key, &fields)
-                .map(|place| list_rect(placed[place].control, within, measure));
-
-            if let Some((list, row)) = list.filter(|(list, _)| list.holds(x, y)) {
-                let first = first_listed(at);
-                let line = ((y - list.y) / row) as usize;
-
-                return line
-                    .checked_sub(1)
-                    .and_then(|line| options.get(first + line))
-                    .map(|family| Asked::Change(Change::of(&key, Said::Text((*family).clone()))))
-                    .into_iter()
-                    .collect();
-            }
-
-            return Vec::new();
-        }
-
-        let left_text = match self.doing.take() {
-            Some(Doing::Text { key, field }) => vec![Asked::Change(text_change(&key, &field.text))],
-            _ => Vec::new(),
-        };
-
-        let content = self.content(within, measure);
-
-        let Some((place, at)) = placed
-            .iter()
-            .enumerate()
-            .find(|(_, at)| content.holds(x, y) && at.row.holds(x, y))
-        else {
-            return left_text;
-        };
-
-        self.focused = place;
-
-        let field = &fields[place];
-
-        if field.is_said && at.undo.holds(x, y) {
-            return vec![Asked::Change(Change::of(&field.key, Said::AsMade))];
-        }
-
-        if let Control::Themes(slot) = field.control {
-            return self.pressed_on_themes(x, y, at.row, slot, told, measure);
-        }
-
-        if !at.control.holds(x, y) {
-            return left_text;
-        }
-
-        let change = |said: Said| vec![Asked::Change(Change::of(&field.key, said))];
-
-        match &field.control {
-            Control::Choice(options, _) => choices(at.control, options, measure)
-                .into_iter()
-                .zip(options)
-                .find(|(rect, _)| rect.holds(x, y))
-                .map(|(_, (_, said))| change(said.clone()))
-                .unwrap_or_default(),
-
-            Control::Number { .. } => {
-                let (less, more) = steps(at.control);
-                let by = if less.holds(x, y) {
-                    -1.0
-                } else if more.holds(x, y) {
-                    1.0
-                } else {
-                    return Vec::new();
-                };
-
-                stepped(field, by).map(change).unwrap_or_default()
-            }
-
-            _ => self.pressed_on(field, told),
-        }
-    }
-
-    fn pressed_on_themes(
-        &mut self,
-        x: f32,
-        y: f32,
-        row: Rect,
-        slot: Slot,
-        told: &Told<'_>,
-        measure: &Measure,
-    ) -> Vec<Asked> {
-        let Some((place, card)) = cards(row, told.themes.len(), measure)
+    fn copied(&self, names: &[usize], told: &Told<'_>) -> Vec<Asked> {
+        names
+            .get(self.card)
+            .and_then(|name| told.themes.get(*name))
+            .map(|(name, _)| Asked::CopyTheme(name.clone()))
             .into_iter()
-            .enumerate()
-            .find(|(_, card)| card.holds(x, y))
-        else {
-            return Vec::new();
-        };
-
-        self.card = place;
-
-        if copy_button(card, measure).holds(x, y) {
-            return vec![Asked::CopyTheme(told.themes[place].0.clone())];
-        }
-
-        self.theme_chosen(place, slot, told).into_iter().collect()
-    }
-
-    fn theme_chosen(&self, place: usize, slot: Slot, told: &Told<'_>) -> Option<Asked> {
-        let (name, _) = told.themes.get(place)?;
-        let said = match (&told.config.theme, slot) {
-            (Themes::ByTheDesktop { light, .. }, Slot::Dark) => Said::Themes {
-                dark: name.clone(),
-                light: light.clone(),
-            },
-            (Themes::ByTheDesktop { dark, .. }, Slot::Light) => Said::Themes {
-                dark: dark.clone(),
-                light: name.clone(),
-            },
-            _ => Said::Text(name.clone()),
-        };
-
-        Some(Asked::Change(Change::of("theme", said)))
-    }
-
-    pub fn is_over_a_control(
-        &self,
-        x: f32,
-        y: f32,
-        within: Rect,
-        told: &Told<'_>,
-        measure: &Measure,
-    ) -> bool {
-        let fields = fields(self.section, told);
-
-        self.section_at(x, y, within, measure).is_some()
-            || self
-                .placed(&fields, within, told, measure)
-                .iter()
-                .zip(&fields)
-                .any(|(at, field)| at.control.holds(x, y) || field.is_said && at.undo.holds(x, y))
-    }
-
-    pub fn draw(&self, within: Rect, told: &Told<'_>, on: &mut Sketch<'_>) {
-        let wear = *on.wear;
-        let content = self.content(within, on.measure);
-        let fields = fields(self.section, told);
-        let placed = self.placed(&fields, within, told, on.measure);
-
-        on.fill(within, wear.ground, 0.0);
-
-        for (section, rect) in sections(within, on.measure) {
-            let is_shown = section == self.section;
-            let behind = if is_shown { wear.raised } else { wear.ground };
-
-            if is_shown {
-                on.fill(rect, behind, on.of(8.0));
-            }
-
-            let colour = if is_shown { wear.text } else { wear.faint };
-            let aside = on.of(12.0);
-
-            on.text_within(
-                Rect::new(rect.x + aside, rect.y, rect.width - aside, rect.height),
-                section.name(),
-                colour,
-                behind,
-            );
-        }
-
-        on.clip_to(Some(content));
-
-        for (place, (field, at)) in fields.iter().zip(&placed).enumerate() {
-            let is_focused = place == self.focused;
-
-            self.draw_field(field, at, is_focused, told, on);
-        }
-
-        on.clip_to(None);
-
-        if let Some(Doing::List { key, typed, at }) = &self.doing
-            && let Some(place) = self.place_of(key, &fields)
-        {
-            draw_list(placed[place].control, within, told.families, typed, *at, on);
-        }
-
-        let most = self.most(within, told, on.measure);
-
-        if most > 0.0 {
-            draw_scrollbar(content, self.scrolled, most, on);
-        }
-    }
-
-    fn draw_field(
-        &self,
-        field: &Field,
-        at: &Placed,
-        is_focused: bool,
-        told: &Told<'_>,
-        on: &mut Sketch<'_>,
-    ) {
-        let wear = *on.wear;
-        let letter = on.measure.letter_height;
-        let room = (at.undo.x - at.row.x - on.of(8.0)).max(0.0);
-        let ring = on.of(2.0).max(1.0);
-
-        if let Control::Themes(slot) = field.control {
-            on.heading(at.row.x, at.row.y, &field.label, wear.text, wear.ground);
-
-            let told_width = on.measure.width_of(field.about);
-
-            on.text(
-                at.row.right() - told_width,
-                at.row.y,
-                field.about,
-                wear.faint,
-                wear.ground,
-            );
-
-            let chosen = match slot {
-                Slot::Only => told.config.theme.named(told.is_dark),
-                Slot::Dark => told.config.theme.named(true),
-                Slot::Light => told.config.theme.named(false),
-            };
-
-            for (place, card) in cards(at.row, told.themes.len(), on.measure)
-                .into_iter()
-                .enumerate()
-            {
-                let (name, theme) = &told.themes[place];
-
-                draw_card(
-                    card,
-                    name,
-                    theme,
-                    name == chosen,
-                    is_focused && place == self.card,
-                    on,
-                );
-            }
-
-            return;
-        }
-
-        let text_height = letter * 2.0 + on.of(2.0);
-        let top = at.row.y + (at.row.height - text_height) / 2.0;
-
-        on.text(
-            at.row.x,
-            top,
-            &on.measure.fitted(&field.label, room),
-            wear.text,
-            wear.ground,
-        );
-        on.text(
-            at.row.x,
-            top + letter + on.of(2.0),
-            &on.measure.fitted(field.about, room),
-            wear.faint,
-            wear.ground,
-        );
-
-        if field.is_said {
-            let icon = on.of(14.0);
-
-            on.icon(
-                at.undo.centered(icon, icon),
-                Icon::Undo,
-                wear.faint,
-                wear.ground,
-            );
-        }
-
-        self.draw_control(field, at.control, on);
-
-        if is_focused {
-            on.border(
-                at.control.inset(-on.of(3.0)),
-                wear.accent,
-                on.of(11.0),
-                ring,
-            );
-        }
-    }
-
-    fn draw_control(&self, field: &Field, rect: Rect, on: &mut Sketch<'_>) {
-        let wear = *on.wear;
-        let radius = on.of(8.0);
-        let aside = on.of(10.0);
-        let inner = Rect::new(
-            rect.x + aside,
-            rect.y,
-            (rect.width - 2.0 * aside).max(0.0),
-            rect.height,
-        );
-
-        match &field.control {
-            Control::Switch(is_on) => {
-                let track = if *is_on { wear.accent } else { wear.lifted };
-                let knob = if *is_on { wear.on_accent } else { wear.text };
-                let gap = on.of(4.0);
-                let side = rect.height - 2.0 * gap;
-                let left = if *is_on {
-                    rect.right() - gap - side
-                } else {
-                    rect.x + gap
-                };
-
-                on.fill(rect, track, rect.height / 2.0);
-                on.fill(Rect::new(left, rect.y + gap, side, side), knob, side / 2.0);
-            }
-
-            Control::Choice(options, chosen) => {
-                on.fill(rect, wear.raised, radius);
-
-                for (place, (part, (name, _))) in choices(rect, options, on.measure)
-                    .into_iter()
-                    .zip(options)
-                    .enumerate()
-                {
-                    let is_chosen = place == *chosen;
-                    let behind = if is_chosen { wear.accent } else { wear.raised };
-                    let colour = if is_chosen {
-                        wear.on_accent
-                    } else {
-                        wear.faint
-                    };
-
-                    if is_chosen {
-                        on.fill(part.inset(on.of(2.0)), behind, on.of(6.0));
-                    }
-
-                    on.text_centered(part, name, colour, behind);
-                }
-            }
-
-            Control::Number {
-                value,
-                least,
-                most,
-                shown,
-                ..
-            } => {
-                let (less, more) = steps(rect);
-                let icon = on.of(12.0);
-                let share = ((value - least) / (most - least)).clamp(0.0, 1.0) as f32;
-                let line = on.of(2.0).max(1.0);
-                let middle = Rect::new(
-                    less.right(),
-                    rect.bottom() - line - on.of(4.0),
-                    more.x - less.right(),
-                    line,
-                );
-
-                on.fill(rect, wear.raised, radius);
-                on.icon(
-                    less.centered(icon, icon),
-                    Icon::Minus,
-                    wear.text,
-                    wear.raised,
-                );
-                on.icon(
-                    more.centered(icon, icon),
-                    Icon::Plus,
-                    wear.text,
-                    wear.raised,
-                );
-                on.text_centered(
-                    Rect::new(
-                        less.right(),
-                        rect.y,
-                        more.x - less.right(),
-                        rect.height - on.of(4.0),
-                    ),
-                    shown,
-                    wear.text,
-                    wear.raised,
-                );
-                on.fill(middle, wear.line, line / 2.0);
-                on.fill(
-                    Rect {
-                        width: (middle.width * share).round(),
-                        ..middle
-                    },
-                    wear.accent,
-                    line / 2.0,
-                );
-            }
-
-            Control::Pick(_, chosen) => {
-                let icon = on.of(12.0);
-
-                on.fill(rect, wear.raised, radius);
-                on.text_within(
-                    Rect {
-                        width: (inner.width - icon - on.of(6.0)).max(0.0),
-                        ..inner
-                    },
-                    chosen,
-                    wear.text,
-                    wear.raised,
-                );
-                on.icon(
-                    Rect::new(inner.right() - icon, rect.y, icon, rect.height).centered(icon, icon),
-                    Icon::Down,
-                    wear.faint,
-                    wear.raised,
-                );
-            }
-
-            Control::Text(text, unless_said) => {
-                on.fill(rect, wear.raised, radius);
-
-                match &self.doing {
-                    Some(Doing::Text { key, field: typed }) if *key == field.key => {
-                        draw_field(typed, inner, unless_said, true, wear.raised, on);
-                    }
-
-                    _ if text.is_empty() => {
-                        on.text_within(inner, unless_said, wear.faint, wear.raised);
-                    }
-
-                    _ => on.text_within(inner, text, wear.text, wear.raised),
-                }
-            }
-
-            Control::Chords(chords) => {
-                let is_waiting =
-                    matches!(&self.doing, Some(Doing::Chord { key }) if *key == field.key);
-                let (text, colour) = if is_waiting {
-                    ("Press a key…".to_owned(), wear.accent)
-                } else if chords.is_empty() {
-                    ("Not set".to_owned(), wear.faint)
-                } else {
-                    let texts: Vec<String> = chords.iter().map(ToString::to_string).collect();
-
-                    (texts.join("  "), wear.text)
-                };
-
-                on.fill(rect, wear.raised, radius);
-                on.text_centered(inner, &text, colour, wear.raised);
-            }
-
-            Control::Themes(_) => {}
-        }
-    }
-
-    fn place_of(&self, key: &str, fields: &[Field]) -> Option<usize> {
-        fields.iter().position(|field| field.key == key)
-    }
-
-    fn content(&self, within: Rect, measure: &Measure) -> Rect {
-        let padding = measure.of(PADDING);
-        let is_narrow = within.width < measure.of(NARROW);
-        let left = if is_narrow {
-            padding
-        } else {
-            measure.of(SECTIONS_WIDTH) + 2.0 * padding
-        };
-        let top = if is_narrow {
-            measure.of(CONTROL) + 2.0 * padding
-        } else {
-            padding
-        };
-        let width = (within.width - left - padding)
-            .min(measure.of(WIDEST))
-            .max(0.0);
-
-        Rect::new(
-            within.x + left - measure.of(6.0),
-            within.y + top - measure.of(6.0),
-            width + measure.of(12.0),
-            (within.height - top).max(0.0),
-        )
-    }
-
-    fn section_at(&self, x: f32, y: f32, within: Rect, measure: &Measure) -> Option<Section> {
-        sections(within, measure)
-            .into_iter()
-            .find(|(_, rect)| rect.holds(x, y))
-            .map(|(section, _)| section)
-    }
-
-    fn placed(
-        &self,
-        fields: &[Field],
-        within: Rect,
-        told: &Told<'_>,
-        measure: &Measure,
-    ) -> Vec<Placed> {
-        let content = self.content(within, measure).inset(measure.of(6.0));
-        let mut top = content.y - self.scrolled;
-
-        fields
-            .iter()
-            .map(|field| {
-                let height = height_of(field, content.width, told, measure);
-                let row = Rect::new(content.x, top.round(), content.width, height);
-                let width = control_width(&field.control, measure).min(content.width * 0.55);
-                let tall = measure.of(CONTROL).max(measure.letter_height * 1.3);
-                let undo = tall;
-
-                top += height;
-
-                Placed {
-                    control: Rect::new(
-                        (row.right() - width).round(),
-                        (row.y + (height - tall) / 2.0).round(),
-                        width.round(),
-                        tall.round(),
-                    ),
-                    undo: Rect::new(
-                        (row.right() - width - undo - measure.of(4.0)).round(),
-                        (row.y + (height - tall) / 2.0).round(),
-                        undo,
-                        undo,
-                    ),
-                    row,
-                }
-            })
             .collect()
     }
 
-    fn most(&self, within: Rect, told: &Told<'_>, measure: &Measure) -> f32 {
-        let content = self.content(within, measure);
-        let whole: f32 = fields(self.section, told)
-            .iter()
-            .map(|field| height_of(field, content.width - measure.of(12.0), told, measure))
-            .sum();
+    fn hit(
+        &self,
+        x: f32,
+        y: f32,
+        fields: &[Field],
+        page: &Page,
+        around: &Around<'_>,
+    ) -> Option<Hit> {
+        let measure = around.measure;
+        let design = around.design();
+        let is_here = page.areas.iter().any(|area| area.holds(x, y))
+            || page.nav.iter().any(|(_, rect)| rect.holds(x, y));
 
-        (whole + measure.of(PADDING) - content.height).max(0.0)
+        if !is_here {
+            return None;
+        }
+
+        if page.leave.holds(x, y) {
+            return Some(Hit::Leave);
+        }
+
+        if page.seek.holds(x, y) {
+            return Some(Hit::Seek);
+        }
+
+        if let Some((section, _)) = page.nav.iter().find(|(_, rect)| rect.holds(x, y)) {
+            return Some(Hit::Nav(*section));
+        }
+
+        let is_in_the_inspector = page.inspector.holds(x, y);
+
+        if !page.view.holds(x, y) && !is_in_the_inspector {
+            return Some(Hit::Nothing);
+        }
+
+        if let Some(keyboard) = &page.keyboard {
+            let chip = keyboard
+                .chips(&around.told, measure)
+                .into_iter()
+                .find(|chip| chip.rect.holds(x, y));
+
+            if let Some(chip) = chip {
+                return Some(Hit::Held(chip.held));
+            }
+
+            if let Some(modifier) = keyboard.modifier_at(x, y, measure) {
+                return Some(Hit::Modifier(modifier));
+            }
+        }
+
+        let hit = fields
+            .iter()
+            .zip(&page.items)
+            .enumerate()
+            .find_map(|(place, (field, item))| {
+                if field.is_said && item.undo.holds(x, y) {
+                    return Some(Hit::Undo(place));
+                }
+
+                if let Some((card, rect)) = item.cards.all().find(|(_, rect)| rect.holds(x, y)) {
+                    let is_on_copy =
+                        can_copy_at(rect, design, measure).is_some_and(|copy| copy.holds(x, y));
+
+                    return Some(if is_on_copy {
+                        Hit::Copy(place, card)
+                    } else {
+                        Hit::Card(place, card)
+                    });
+                }
+
+                if item.control.holds(x, y) {
+                    return Some(hit_in(place, field, item.control, (x, y), around));
+                }
+
+                (!is_in_the_inspector && item.row.holds(x, y)).then_some(Hit::Row(place))
+            });
+
+        hit.or(Some(Hit::Nothing))
     }
 
-    fn show_the_focused(&mut self, within: Rect, told: &Told<'_>, measure: &Measure) {
-        let fields = fields(self.section, told);
-        let placed = self.placed(&fields, within, told, measure);
-        let content = self.content(within, measure);
+    pub fn holds(&self, x: f32, y: f32, around: &Around<'_>) -> bool {
+        let fields = self.fields(around);
+        let page = self.page(&fields, around);
 
-        let Some(at) = placed.get(self.focused) else {
+        self.list_rect(&fields, &page, around)
+            .is_some_and(|(list, _)| list.holds(x, y))
+            || self.hit(x, y, &fields, &page, around).is_some()
+    }
+
+    pub fn point(&mut self, at: Option<(f32, f32)>, around: &Around<'_>) -> bool {
+        let hover = at.and_then(|(x, y)| {
+            let fields = self.fields(around);
+            let page = self.page(&fields, around);
+
+            if self.list_rect(&fields, &page, around).is_some() {
+                return None;
+            }
+
+            self.hit(x, y, &fields, &page, around)
+        });
+        let has_changed = hover != self.hover;
+
+        self.hover = hover;
+        has_changed
+    }
+
+    pub fn is_over_a_control(&self) -> bool {
+        !matches!(
+            self.hover,
+            None | Some(Hit::Nothing | Hit::Row(_) | Hit::Seek)
+        )
+    }
+
+    pub fn is_over_what_is_typed(&self) -> bool {
+        self.hover == Some(Hit::Seek)
+    }
+
+    pub fn tries<'a>(&self, around: &Around<'a>) -> Option<&'a str> {
+        let design = around.design();
+
+        if matches!(design, Design::Rail | Design::Island) {
+            return None;
+        }
+
+        let is_by_key = chooses_from_the_start(design) && self.is_among_the_cards;
+        let (place, card) = match self.hover {
+            Some(Hit::Card(place, card)) => (place, card),
+            _ if is_by_key => (self.focused?, self.card),
+            _ => return None,
+        };
+        let fields = self.fields(around);
+
+        let Control::Themes(names) = &fields.get(place)?.control else {
+            return None;
+        };
+
+        names
+            .get(card)
+            .and_then(|name| around.told.themes.get(*name))
+            .map(|(name, _)| name.as_str())
+    }
+
+    pub fn pressed(&mut self, x: f32, y: f32, around: &Around<'_>) -> Vec<Asked> {
+        let fields = self.fields(around);
+        let page = self.page(&fields, around);
+
+        if let Some((list, row)) = self.list_rect(&fields, &page, around)
+            && let Some(Doing::List { key, typed, at }) = self.doing.take()
+        {
+            if !list.holds(x, y) {
+                return Vec::new();
+            }
+
+            let line = ((y - list.y) / row) as usize;
+
+            return line
+                .checked_sub(1)
+                .and_then(|line| {
+                    matching(around.told.families_for(&key), &typed.text)
+                        .get(first_listed(at) + line)
+                        .map(|family| changed(&key, Said::Text((*family).clone())))
+                })
+                .into_iter()
+                .collect();
+        }
+
+        let hit = self.hit(x, y, &fields, &page, around);
+
+        let mut asked = match self.doing.take() {
+            Some(Doing::Text { key, field })
+                if hit
+                    .and_then(Hit::place)
+                    .and_then(|place| fields.get(place))
+                    .map(|field| &field.key)
+                    != Some(&key) =>
+            {
+                vec![Asked::Change(text_change(&key, &field.text))]
+            }
+
+            Some(doing @ Doing::Text { .. }) => {
+                self.doing = Some(doing);
+                return Vec::new();
+            }
+
+            _ => Vec::new(),
+        };
+
+        let Some(hit) = hit else {
+            return asked;
+        };
+
+        if let Some(place) = hit.place() {
+            self.focused = Some(place);
+            self.is_among_the_cards = matches!(hit, Hit::Card(..) | Hit::Copy(..));
+        }
+
+        let field = hit.place().and_then(|place| fields.get(place));
+
+        match (hit, field) {
+            (Hit::Leave, _) => asked.push(Asked::Leave),
+            (Hit::Nav(section), _) => self.go_to(section, around),
+
+            (Hit::Seek, _) => {
+                self.focused = None;
+                self.is_among_the_cards = false;
+            }
+
+            (Hit::Held(held), _) => {
+                self.held = held;
+                self.focused = None;
+            }
+
+            (Hit::Modifier(modifier), _) => {
+                self.held = if self.held.has(modifier) {
+                    self.held & !modifier
+                } else {
+                    self.held | modifier
+                };
+                self.focused = None;
+            }
+
+            (Hit::Undo(_), Some(field)) => asked.push(changed(&field.key, Said::AsMade)),
+
+            (Hit::Option(_, option), Some(field)) => {
+                asked.extend(option_chosen(field, option));
+            }
+
+            (Hit::Less(_), Some(field)) => asked.extend(self.turn(field, -1.0)),
+            (Hit::More(_), Some(field)) => asked.extend(self.turn(field, 1.0)),
+
+            (Hit::Slider(place), Some(field)) => {
+                self.sliding = Some(field.key.clone());
+                asked.extend(slid_to(field, page.items[place].control, x, around));
+            }
+
+            (Hit::Card(_, card), Some(field)) => {
+                self.card = card;
+
+                if let Control::Themes(names) = &field.control {
+                    asked.extend(names.get(card).and_then(|name| worn(*name, &around.told)));
+                }
+            }
+
+            (Hit::Copy(_, card), Some(field)) => {
+                self.card = card;
+
+                if let Control::Themes(names) = &field.control {
+                    asked.extend(self.copied(names, &around.told));
+                }
+            }
+
+            (Hit::Family(_, family), Some(field)) => {
+                if let Control::Pick(options, _) = &field.control {
+                    asked.extend(
+                        options
+                            .get(family)
+                            .map(|family| changed(&field.key, Said::Text(family.clone()))),
+                    );
+                }
+            }
+
+            (Hit::Control(_), Some(field)) => asked.extend(self.press(field, around)),
+            _ => {}
+        }
+
+        asked
+    }
+
+    pub fn slid(&mut self, x: f32, around: &Around<'_>) -> Vec<Asked> {
+        let Some(key) = &self.sliding else {
+            return Vec::new();
+        };
+        let fields = self.fields(around);
+        let page = self.page(&fields, around);
+
+        fields
+            .iter()
+            .zip(&page.items)
+            .find(|(field, _)| field.key == *key)
+            .and_then(|(field, item)| slid_to(field, item.control, x, around))
+            .into_iter()
+            .collect()
+    }
+
+    pub fn let_go(&mut self) {
+        self.sliding = None;
+    }
+
+    pub fn draw(&self, around: &Around<'_>, on: &mut Sketch<'_>) {
+        let fields = self.fields(around);
+        let page = self.page(&fields, around);
+        let style = Style::of(around.design(), on.wear, on.measure);
+
+        Face {
+            panel: self,
+            fields: &fields,
+            page: &page,
+            around,
+            style,
+        }
+        .draw(on);
+
+        if let Some((list, row)) = self.list_rect(&fields, &page, around)
+            && let Some(Doing::List { key, typed, at }) = &self.doing
+        {
+            draw_list(
+                list,
+                row,
+                around.told.families_for(key),
+                typed,
+                *at,
+                style.radius,
+                on,
+            );
+        }
+    }
+
+    fn list_rect(&self, fields: &[Field], page: &Page, around: &Around<'_>) -> Option<(Rect, f32)> {
+        let Some(Doing::List { key, .. }) = &self.doing else {
+            return None;
+        };
+        let measure = around.measure;
+        let place = fields.iter().position(|field| field.key == *key)?;
+        let control = page.items[place].control;
+
+        let row = (measure.plain.height * 1.6).round();
+        let height = row * (LISTED + 1) as f32;
+        let width = control.width.max(measure.of(280.0));
+        let body = around.room.body;
+        let below = control.bottom() + measure.of(4.0);
+
+        let top = below
+            .min(body.bottom() - height - measure.of(8.0))
+            .max(body.y);
+        let left = (control.right() - width).max(body.x + measure.of(8.0));
+
+        Some((Rect::new(left, top, width, height), row))
+    }
+
+    fn show_the_focused(&mut self, around: &Around<'_>) {
+        let fields = self.fields(around);
+        let page = self.page(&fields, around);
+        let margin = around.measure.of(40.0).min(page.view.height / 4.0);
+
+        self.scrolled = page.scrolled;
+
+        let Some(item) = page
+            .items
+            .get(self.at())
+            .filter(|_| self.focused.is_some() || chooses_from_the_start(around.design()))
+        else {
             return;
         };
 
-        let shown = match fields[self.focused].control {
-            Control::Themes(_) => cards(at.row, told.themes.len(), measure)
-                .get(self.card)
-                .copied()
-                .unwrap_or(at.row),
-            _ => at.row,
+        let shown = if self.is_among_the_cards && item.cards.count > 0 {
+            item.cards.rect(self.card)
+        } else {
+            item.row
         };
-        let above = content.y - shown.y + measure.of(8.0);
-        let below = shown.bottom() - content.bottom() + measure.of(8.0);
+        let above = page.view.y + margin - shown.y;
+        let below = shown.bottom() + margin - page.view.bottom();
+
         let by = if above > 0.0 { -above } else { below.max(0.0) };
 
-        self.scroll(by, within, told, measure);
+        self.scrolled = (page.scrolled + by).clamp(0.0, page.most);
     }
 }
 
-fn fields(section: Section, told: &Told<'_>) -> Vec<Field> {
-    let config = told.config;
-    let made = Config::default();
-    let field =
-        |key: &str, label: &str, about: &'static str, control: Control, is_said: bool| Field {
-            key: key.to_owned(),
-            label: label.to_owned(),
-            about,
-            control,
-            is_said,
-        };
+fn hit_in(
+    place: usize,
+    field: &Field,
+    control: Rect,
+    (x, y): (f32, f32),
+    around: &Around<'_>,
+) -> Hit {
+    let measure = around.measure;
+    let design = around.design();
 
-    match section {
-        Section::Appearance => {
-            let follows = config.theme.follows_the_desktop();
-            let pair = Said::Themes {
-                dark: said_or(&config.theme, true, told),
-                light: said_or(&config.theme, false, told),
-            };
-            let one = Said::Text(config.theme.named(told.is_dark).to_owned());
-            let mut fields = vec![
-                field(
-                    "theme",
-                    "Follow the desktop",
-                    "A theme for light and one for dark",
-                    Control::Choice(vec![("One", one), ("Both", pair)], usize::from(follows)),
-                    false,
-                ),
-                field(
-                    "window.opacity",
-                    "Opacity",
-                    "How much shows through the window",
-                    Control::Number {
-                        value: f64::from(config.window.opacity.of_one()),
-                        least: 0.1,
-                        most: 1.0,
-                        step: 0.05,
-                        shown: format!("{:.0} %", config.window.opacity.of_one() * 100.0),
-                        is_whole: false,
-                    },
-                    config.window.opacity != made.window.opacity,
-                ),
-            ];
-            let hint = "Enter wears one, C copies it";
+    let parts = options_in(field, control, design, measure);
 
-            if follows {
-                fields.push(field(
-                    "theme",
-                    "Dark",
-                    hint,
-                    Control::Themes(Slot::Dark),
-                    false,
-                ));
-                fields.push(field(
-                    "theme",
-                    "Light",
-                    hint,
-                    Control::Themes(Slot::Light),
-                    false,
-                ));
-            } else {
-                fields.push(field(
-                    "theme",
-                    "Themes",
-                    hint,
-                    Control::Themes(Slot::Only),
-                    false,
-                ));
-            }
-
-            fields
-        }
-
-        Section::Font => vec![
-            field(
-                "font.family",
-                "Family",
-                "The font text is written in",
-                Control::Pick(
-                    told.families.to_vec(),
-                    config
-                        .font
-                        .family
-                        .clone()
-                        .unwrap_or_else(|| "The desktop's".to_owned()),
-                ),
-                config.font.family.is_some(),
-            ),
-            field(
-                "font.size",
-                "Size",
-                "In points",
-                Control::Number {
-                    value: f64::from(config.font.size.points()),
-                    least: 4.0,
-                    most: 72.0,
-                    step: 0.5,
-                    shown: format!("{} pt", config.font.size.points()),
-                    is_whole: false,
-                },
-                config.font.size != made.font.size,
-            ),
-        ],
-
-        Section::Cursor => vec![
-            field(
-                "cursor.shape",
-                "Shape",
-                "Until a program chooses another",
-                Control::Choice(
-                    vec![
-                        ("Block", Said::Text("block".to_owned())),
-                        ("Beam", Said::Text("beam".to_owned())),
-                        ("Underline", Said::Text("underline".to_owned())),
-                    ],
-                    match config.cursor.shape {
-                        CursorShape::Block => 0,
-                        CursorShape::Beam => 1,
-                        CursorShape::Underline => 2,
-                    },
-                ),
-                config.cursor.shape != made.cursor.shape,
-            ),
-            field(
-                "cursor.blink",
-                "Blink",
-                "It stops after a while without a key",
-                Control::Switch(config.cursor.blink),
-                config.cursor.blink != made.cursor.blink,
-            ),
-        ],
-
-        Section::Window => vec![
-            field(
-                "window.padding",
-                "Padding",
-                "The room around the text",
-                Control::Number {
-                    value: f64::from(config.window.padding),
-                    least: 0.0,
-                    most: 64.0,
-                    step: 1.0,
-                    shown: format!("{} px", config.window.padding),
-                    is_whole: true,
-                },
-                config.window.padding != made.window.padding,
-            ),
-            field(
-                "window.gpu",
-                "GPU",
-                "Part of its name; the next window uses it",
-                Control::Text(
-                    config.window.gpu.clone().unwrap_or_default(),
-                    "The compositor's",
-                ),
-                config.window.gpu.is_some(),
-            ),
-        ],
-
-        Section::Terminal => vec![
-            field(
-                "terminal.shell",
-                "Shell",
-                "What a new tab runs",
-                Control::Text(
-                    config
-                        .terminal
-                        .shell
-                        .as_ref()
-                        .map(|shell| shell.display().to_string())
-                        .unwrap_or_default(),
-                    "Yours",
-                ),
-                config.terminal.shell.is_some(),
-            ),
-            field(
-                "terminal.scrollback-lines",
-                "Scrollback",
-                "Lines kept once they leave the screen",
-                Control::Number {
-                    value: config.terminal.scrollback_lines as f64,
-                    least: 0.0,
-                    most: 100_000.0,
-                    step: 1000.0,
-                    shown: config.terminal.scrollback_lines.to_string(),
-                    is_whole: true,
-                },
-                config.terminal.scrollback_lines != made.terminal.scrollback_lines,
-            ),
-            field(
-                "terminal.copy-on-select",
-                "Copy on select",
-                "To the clipboard, not only the selection",
-                Control::Switch(config.terminal.copy_on_select),
-                config.terminal.copy_on_select != made.terminal.copy_on_select,
-            ),
-            field(
-                "terminal.asks-before-closing",
-                "Ask before closing",
-                "Where something still runs",
-                Control::Switch(config.terminal.asks_before_closing),
-                config.terminal.asks_before_closing != made.terminal.asks_before_closing,
-            ),
-        ],
-
-        Section::Keys => Action::ALL
+    if !parts.is_empty() {
+        return parts
             .iter()
-            .map(|action| {
-                field(
-                    &format!("keys.{}", action.name()),
-                    action.about(),
-                    "Enter, then the key; Backspace for none",
-                    Control::Chords(config.keys.of(*action)),
-                    config.keys.is_said(*action),
-                )
-            })
-            .collect(),
-    }
-}
-
-fn fields_count(section: Section, told: &Told<'_>) -> usize {
-    fields(section, told).len()
-}
-
-fn said_or(themes: &Themes, is_dark: bool, told: &Told<'_>) -> String {
-    let name = themes.named(is_dark);
-    let wanted = if is_dark {
-        Appearance::Dark
-    } else {
-        Appearance::Light
-    };
-    let is_suited = |name: &str| {
-        told.themes
-            .iter()
-            .any(|(known, theme)| known == name && theme.appearance == wanted)
-    };
-
-    if is_suited(name) {
-        return name.to_owned();
+            .position(|part| part.holds(x, y))
+            .map_or(Hit::Row(place), |option| Hit::Option(place, option));
     }
 
-    let sibling = if is_dark { "vibe-dark" } else { "vibe-light" };
-
-    told.themes
-        .iter()
-        .map(|(known, _)| known.as_str())
-        .find(|known| *known == sibling && is_suited(known))
-        .or_else(|| {
-            told.themes
-                .iter()
-                .find(|(_, theme)| theme.appearance == wanted)
-                .map(|(known, _)| known.as_str())
-        })
-        .unwrap_or(name)
-        .to_owned()
-}
-
-fn stepped(field: &Field, by: f64) -> Option<Said> {
     match &field.control {
-        Control::Number {
-            value,
-            least,
-            most,
-            step,
-            is_whole,
-            ..
-        } => {
-            let next = (((value + by * step) / step).round() * step).clamp(*least, *most);
+        Control::Number { is_slid: true, .. } => Hit::Slider(place),
 
-            Some(if *is_whole {
-                Said::Number(next as i64)
+        Control::Number { .. } => {
+            let (less, more) = steps(control);
+
+            if less.holds(x, y) {
+                Hit::Less(place)
+            } else if more.holds(x, y) {
+                Hit::More(place)
             } else {
-                Said::Fraction((next * 100.0).round() / 100.0)
-            })
+                Hit::Row(place)
+            }
         }
 
-        Control::Switch(on) => Some(Said::Yes(!on)),
+        Control::Pick(..) => families_in(field, control, design)
+            .into_iter()
+            .find(|(_, rect)| rect.holds(x, y))
+            .map_or(Hit::Control(place), |(family, _)| {
+                Hit::Family(place, family)
+            }),
 
-        Control::Choice(options, chosen) => {
-            let next = if by > 0.0 {
-                (chosen + 1).min(options.len() - 1)
-            } else {
-                chosen.saturating_sub(1)
-            };
-
-            (next != *chosen).then(|| options[next].1.clone())
-        }
-
-        _ => None,
+        _ => Hit::Control(place),
     }
+}
+
+fn option_chosen(field: &Field, option: usize) -> Option<Asked> {
+    let said = match &field.control {
+        Control::Choice(options, chosen) => options
+            .get(option)
+            .filter(|_| option != *chosen)
+            .map(|(_, said)| said.clone())?,
+
+        Control::Designs(design) => {
+            let wanted = *Design::ALL.get(option)?;
+
+            (wanted != *design).then(|| Said::Text(wanted.name().to_owned()))?
+        }
+
+        Control::Switch { is_on, turned } if is_pictured(field, Design::Island) => {
+            (usize::from(*is_on) != option).then(|| turned.clone())?
+        }
+
+        _ => return None,
+    };
+
+    Some(changed(&field.key, said))
+}
+
+fn slid_to(field: &Field, control: Rect, x: f32, around: &Around<'_>) -> Option<Asked> {
+    let track = track_of(control, around.measure);
+    let share = f64::from((x - track.x) / track.width);
+
+    field
+        .control
+        .at_a_share(share)
+        .map(|said| changed(&field.key, said))
+}
+
+fn changed(key: &str, said: Said) -> Asked {
+    Asked::Change(Change::of(key, said))
+}
+
+fn by_day_and_by_night(field: Field, told: &Told<'_>) -> Vec<Field> {
+    let Control::Themes(names) = &field.control else {
+        return vec![field];
+    };
+    let follows = told.config.theme.follows_the_desktop();
+    let labels = if follows {
+        [("By night", true), ("By day", false)]
+    } else {
+        [("Dark", true), ("Light", false)]
+    };
+
+    labels
+        .into_iter()
+        .map(|(label, is_dark)| {
+            let names: Vec<usize> = names
+                .iter()
+                .copied()
+                .filter(|name| is_of(&told.themes[*name].1, is_dark))
+                .collect();
+
+            Field {
+                label,
+                about: if is_dark { field.about } else { "" },
+                control: Control::Themes(names),
+                ..field.clone()
+            }
+        })
+        .filter(|field| matches!(&field.control, Control::Themes(names) if !names.is_empty()))
+        .collect()
+}
+
+fn worn(place: usize, told: &Told<'_>) -> Option<Asked> {
+    let (name, theme) = told.themes.get(place)?;
+
+    let said = match &told.config.theme {
+        Themes::ByTheDesktop { light, .. } if is_of(theme, true) => Said::Themes {
+            dark: name.clone(),
+            light: light.clone(),
+        },
+        Themes::ByTheDesktop { dark, .. } => Said::Themes {
+            dark: dark.clone(),
+            light: name.clone(),
+        },
+        Themes::One(_) => Said::Text(name.clone()),
+    };
+
+    Some(changed("theme", said))
 }
 
 fn text_change(key: &str, text: &str) -> Change {
@@ -1279,41 +1313,31 @@ fn first_listed(at: usize) -> usize {
     at.saturating_sub(LISTED - 1)
 }
 
-fn list_rect(control: Rect, within: Rect, measure: &Measure) -> (Rect, f32) {
-    let row = (measure.letter_height * 1.5).round();
-    let height = row * (LISTED + 1) as f32;
-    let width = control.width.max(measure.of(300.0));
-    let below = control.bottom() + measure.of(4.0);
-    let top = below
-        .min(within.bottom() - height - measure.of(8.0))
-        .max(within.y);
-
-    (Rect::new(control.right() - width, top, width, height), row)
-}
-
 fn draw_list(
-    control: Rect,
-    within: Rect,
+    list: Rect,
+    row: f32,
     families: &[String],
     typed: &TextField,
     at: usize,
+    radius: f32,
     on: &mut Sketch<'_>,
 ) {
     let wear = *on.wear;
-    let (list, row) = list_rect(control, within, on.measure);
     let aside = on.of(12.0);
+
     let line = |place: usize| Rect::new(list.x, list.y + row * place as f32, list.width, row);
-    let inner = |rect: Rect| {
-        Rect::new(
-            rect.x + aside,
-            rect.y,
-            rect.width - 2.0 * aside,
-            rect.height,
-        )
+    let inner = |rect: Rect| Rect {
+        x: rect.x + aside,
+        width: rect.width - 2.0 * aside,
+        ..rect
     };
     let first = first_listed(at);
 
-    on.card(list, wear.raised, on.of(10.0));
+    on.card(
+        list,
+        wear.raised,
+        if radius > 0.0 { on.of(9.0) } else { 0.0 },
+    );
     draw_field(
         typed,
         inner(line(0)),
@@ -1330,453 +1354,21 @@ fn draw_list(
         .take(LISTED)
     {
         let rect = line(place - first + 1);
-        let is_chosen = place == at;
-        let behind = if is_chosen { wear.accent } else { wear.raised };
-        let colour = if is_chosen { wear.on_accent } else { wear.text };
 
-        if is_chosen {
-            on.fill(rect.inset(on.of(2.0)), behind, on.of(6.0));
-        }
-
-        on.text_within(inner(rect), family, colour, behind);
-    }
-}
-
-fn draw_scrollbar(content: Rect, scrolled: f32, most: f32, on: &mut Sketch<'_>) {
-    let width = on.of(4.0);
-    let height = (content.height * content.height / (content.height + most)).max(on.of(24.0));
-    let top = content.y + (content.height - height) * scrolled / most;
-
-    on.faded(
-        Rect::new(
-            content.right() + on.of(4.0),
-            top.round(),
-            width,
-            height.round(),
-        ),
-        on.wear.faint,
-        0.5,
-        width / 2.0,
-    );
-}
-
-fn sections(within: Rect, measure: &Measure) -> Vec<(Section, Rect)> {
-    let padding = measure.of(PADDING);
-    let row = measure.of(CONTROL + 4.0).max(measure.letter_height * 1.5);
-
-    if within.width < measure.of(NARROW) {
-        let each = ((within.width - 2.0 * padding) / Section::ALL.len() as f32).floor();
-
-        return (0..)
-            .zip(Section::ALL)
-            .map(|(place, section)| {
-                let left = within.x + padding + each * place as f32;
-
-                (section, Rect::new(left, within.y + padding, each, row))
-            })
-            .collect();
-    }
-
-    (0..)
-        .zip(Section::ALL)
-        .map(|(place, section)| {
-            let top = within.y + padding + (row + measure.of(4.0)) * place as f32;
-
-            (
-                section,
-                Rect::new(within.x + padding, top, measure.of(SECTIONS_WIDTH), row),
-            )
-        })
-        .collect()
-}
-
-fn height_of(field: &Field, width: f32, told: &Told<'_>, measure: &Measure) -> f32 {
-    match field.control {
-        Control::Themes(_) => {
-            let across = cards_across(width, measure);
-            let down = told.themes.len().div_ceil(across) as f32;
-            let gap = measure.of(14.0);
-
-            measure.letter_height * 1.8 + down * (card_height(measure) + gap) + gap
-        }
-
-        _ => measure.of(ROW).max(measure.letter_height * 2.8),
-    }
-}
-
-fn control_width(control: &Control, measure: &Measure) -> f32 {
-    match control {
-        Control::Switch(_) => measure.of(52.0),
-
-        Control::Choice(options, _) => options
-            .iter()
-            .map(|(name, _)| measure.width_of(name) + measure.of(24.0))
-            .sum(),
-
-        Control::Number { .. } => measure.of(168.0).max(measure.letter_width * 14.0),
-        Control::Pick(..) | Control::Text(..) => measure.of(260.0),
-        Control::Chords(_) => measure.of(260.0).max(measure.letter_width * 24.0),
-        Control::Themes(_) => 0.0,
-    }
-}
-
-fn choices(rect: Rect, options: &[(&'static str, Said)], measure: &Measure) -> Vec<Rect> {
-    let wanted: Vec<f32> = options
-        .iter()
-        .map(|(name, _)| measure.width_of(name) + measure.of(24.0))
-        .collect();
-    let share = rect.width / wanted.iter().sum::<f32>().max(1.0);
-    let mut left = rect.x;
-
-    wanted
-        .into_iter()
-        .map(|width| {
-            let part = Rect::new(left, rect.y, width * share, rect.height);
-
-            left += part.width;
-            part
-        })
-        .collect()
-}
-
-fn steps(rect: Rect) -> (Rect, Rect) {
-    let side = rect.height;
-
-    (
-        Rect::new(rect.x, rect.y, side, side),
-        Rect::new(rect.right() - side, rect.y, side, side),
-    )
-}
-
-fn card_height(measure: &Measure) -> f32 {
-    measure.of(CARD_HEIGHT).max(measure.letter_height * 6.6)
-}
-
-fn cards_across(width: f32, measure: &Measure) -> usize {
-    let gap = measure.of(14.0);
-
-    (((width + gap) / (measure.of(CARD_WIDTH) + gap)) as usize).max(1)
-}
-
-fn cards(row: Rect, count: usize, measure: &Measure) -> Vec<Rect> {
-    let across = cards_across(row.width, measure);
-    let gap = measure.of(14.0);
-    let width = ((row.width + gap) / across as f32 - gap).floor();
-    let height = card_height(measure);
-    let top = row.y + measure.letter_height * 1.8;
-
-    (0..count)
-        .map(|place| {
-            Rect::new(
-                row.x + (width + gap) * (place % across) as f32,
-                (top + (height + gap) * (place / across) as f32).round(),
-                width,
-                height,
-            )
-        })
-        .collect()
-}
-
-fn copy_button(card: Rect, measure: &Measure) -> Rect {
-    let side = measure.of(26.0);
-    let aside = measure.of(6.0);
-
-    Rect::new(card.right() - side - aside, card.y + aside, side, side)
-}
-
-fn draw_card(
-    card: Rect,
-    name: &str,
-    theme: &Theme,
-    is_worn: bool,
-    is_focused: bool,
-    on: &mut Sketch<'_>,
-) {
-    let wear = Wear::of(theme);
-    let ours = *on.wear;
-    let radius = on.of(10.0);
-    let aside = on.of(12.0);
-    let letter = on.measure.letter_height;
-    let width = on.measure.letter_width;
-    let ground = theme.background;
-    let left = card.x + aside;
-    let line = |place: f32| card.y + aside + letter * 1.2 * place;
-    let rows: [&[(f32, &str, vibeterm_core::Rgb)]; 3] = [
-        &[
-            (0.0, "~", theme.normal[4]),
-            (2.0, "ls", theme.foreground),
-            (5.0, "-a", theme.normal[6]),
-        ],
-        &[
-            (0.0, "src", theme.normal[4]),
-            (5.0, "run.sh", theme.normal[2]),
-        ],
-        &[
-            (0.0, "error", theme.normal[1]),
-            (6.0, "in", theme.foreground),
-            (9.0, "it", theme.normal[3]),
-        ],
-    ];
-
-    on.fill(card, ground, radius);
-
-    for (place, row) in rows.iter().enumerate() {
-        for (column, text, colour) in *row {
-            on.text(
-                left + column * width,
-                line(place as f32),
-                text,
-                *colour,
-                ground,
+        let ink = if place == at {
+            on.fill(
+                rect.inset(on.of(2.0)),
+                wear.accent,
+                (radius - on.of(1.0)).max(0.0),
             );
-        }
-    }
+            Ink::of(wear.on_accent, wear.accent)
+        } else {
+            Ink::of(wear.text, wear.raised)
+        };
 
-    let dot = on.of(10.0);
-    let named = theme.normal.iter().skip(1).take(6);
-
-    for (place, colour) in named.enumerate() {
-        let left = left + (dot + on.of(5.0)) * place as f32;
-        let top = card.bottom() - aside - dot;
-
-        on.fill(Rect::new(left, top, dot, dot), *colour, dot / 2.0);
-    }
-
-    let copy = copy_button(card, on.measure);
-    let icon = on.of(13.0);
-
-    on.icon(copy.centered(icon, icon), Icon::Copy, wear.faint, ground);
-
-    let name_width = card.right() - aside - (left + (dot + on.of(5.0)) * 6.0 + on.of(4.0));
-    let fitted = on.measure.fitted(name, name_width);
-    let told = on.measure.width_of(&fitted);
-
-    on.text(
-        card.right() - aside - told,
-        card.bottom() - aside - (letter + dot) / 2.0,
-        &fitted,
-        wear.faint,
-        ground,
-    );
-
-    let edge = if is_worn { ours.accent } else { ours.line };
-    let thick = if is_worn { on.of(2.0) } else { on.of(1.0) }.max(1.0);
-
-    on.border(card, edge, radius, thick);
-
-    if is_focused {
-        on.border(
-            card.inset(-on.of(4.0)),
-            ours.accent,
-            radius + on.of(4.0),
-            on.of(2.0).max(1.0),
-        );
+        on.left(inner(rect), family, ink);
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use vibeterm_config::{Change, Config, Said, Settings};
-    use vibeterm_core::{Key, KeyEvent, Modifiers};
-    use vibeterm_theme::{Catalog, Theme};
-
-    use super::{Asked, Panel, Section, Told, fields};
-    use crate::{Measure, Rect, Sketch, Wear};
-
-    const MEASURE: Measure = Measure {
-        scale: 1.0,
-        letter_width: 8.0,
-        letter_height: 18.0,
-    };
-    const WINDOW: Rect = Rect::new(0.0, 40.0, 900.0, 600.0);
-
-    fn themes() -> Vec<(String, Theme)> {
-        let catalog = Catalog::shipped();
-
-        catalog
-            .names()
-            .map(|name| (name.to_owned(), catalog.theme(name).unwrap().clone()))
-            .collect()
-    }
-
-    fn with<R>(config: &Config, done: impl FnOnce(&Told<'_>) -> R) -> R {
-        let themes = themes();
-        let families = ["Iosevka", "Mono One", "Mono Two"].map(str::to_owned);
-
-        done(&Told {
-            config,
-            themes: &themes,
-            families: &families,
-            is_dark: true,
-        })
-    }
-
-    fn press(panel: &mut Panel, told: &Told<'_>, key: Key) -> Vec<Asked> {
-        let text = match key {
-            Key::Letter(letter) => letter.to_string(),
-            _ => String::new(),
-        };
-        let event = KeyEvent {
-            text,
-            ..KeyEvent::pressed(key, Modifiers::NONE)
-        };
-
-        panel.typed(&event, WINDOW, told, &MEASURE)
-    }
-
-    fn taken(config: &Config, asked: &[Asked]) -> Config {
-        let mut text = toml::to_string(config).unwrap();
-
-        for asked in asked {
-            let Asked::Change(change) = asked else {
-                continue;
-            };
-
-            text = change.made_to(&text).unwrap();
-        }
-
-        let settings = Settings::parsed(&text).unwrap();
-
-        assert_eq!(settings.strangers, []);
-        settings.config
-    }
-
-    #[test]
-    fn every_control_says_what_the_settings_file_can_hold() {
-        let config = Config::default();
-
-        with(&config, |told| {
-            for section in Section::ALL {
-                for place in 0..fields(section, told).len() {
-                    for key in [Key::Left, Key::Right, Key::Enter] {
-                        let mut panel = Panel {
-                            section,
-                            focused: place,
-                            ..Panel::default()
-                        };
-                        let asked = press(&mut panel, told, key);
-
-                        taken(&config, &asked);
-                    }
-                }
-            }
-        });
-    }
-
-    #[test]
-    fn a_setting_changed_can_be_put_back_as_it_is_made() {
-        let config = taken(
-            &Config::default(),
-            &[Asked::Change(Change::of("font.size", Said::Fraction(20.0)))],
-        );
-
-        with(&config, |told| {
-            let mut panel = Panel {
-                section: Section::Font,
-                focused: 1,
-                ..Panel::default()
-            };
-            let asked = press(&mut panel, told, Key::Backspace);
-
-            assert_eq!(
-                taken(&config, &asked).font.size,
-                Config::default().font.size
-            );
-        });
-    }
-
-    #[test]
-    fn a_family_is_found_by_typing_and_a_key_is_bound_by_pressing_it() {
-        let config = Config::default();
-
-        with(&config, |told| {
-            let mut panel = Panel::default();
-
-            panel.go_to(Section::Font);
-            press(&mut panel, told, Key::Enter);
-
-            for letter in "two".chars() {
-                press(&mut panel, told, Key::Letter(letter));
-            }
-
-            let asked = press(&mut panel, told, Key::Enter);
-
-            assert_eq!(
-                taken(&config, &asked).font.family.as_deref(),
-                Some("Mono Two")
-            );
-
-            panel.go_to(Section::Keys);
-            press(&mut panel, told, Key::Enter);
-
-            assert!(panel.is_typing());
-
-            let asked = press(&mut panel, told, Key::Function(9));
-
-            assert_eq!(
-                taken(&config, &asked)
-                    .keys
-                    .of(vibeterm_config::Action::Copy)
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<String>>(),
-                ["f9"]
-            );
-        });
-    }
-
-    #[test]
-    fn the_focused_field_is_always_in_sight_and_everything_is_drawn_within_the_window() {
-        let config = Config::default();
-        let themes = themes();
-        let wear = Wear::of(&themes[0].1);
-
-        with(&config, |told| {
-            let mut panel = Panel::default();
-
-            panel.go_to(Section::Keys);
-
-            for _ in 0..40 {
-                press(&mut panel, told, Key::Tab);
-
-                let fields = fields(Section::Keys, told);
-                let content = panel.content(WINDOW, &MEASURE);
-                let row = panel.placed(&fields, WINDOW, told, &MEASURE)[panel.focused].row;
-
-                assert!(row.y >= content.y && row.bottom() <= content.bottom());
-            }
-
-            let mut sketch = Sketch::new(&wear, &MEASURE);
-
-            for section in Section::ALL {
-                panel.go_to(section);
-                panel.draw(WINDOW, told, &mut sketch);
-            }
-
-            assert!(sketch.shapes.len() > 100);
-        });
-    }
-
-    #[test]
-    fn a_click_does_what_it_is_on() {
-        let config = Config::default();
-
-        with(&config, |told| {
-            let mut panel = Panel::default();
-
-            panel.go_to(Section::Cursor);
-
-            let fields = fields(Section::Cursor, told);
-            let blink = panel.placed(&fields, WINDOW, told, &MEASURE)[1].control;
-            let asked = panel.pressed(blink.x + 5.0, blink.y + 5.0, WINDOW, told, &MEASURE);
-
-            assert!(taken(&config, &asked).cursor.blink);
-
-            let (_, font) = super::sections(WINDOW, &MEASURE)[1];
-
-            panel.pressed(font.x + 5.0, font.y + 5.0, WINDOW, told, &MEASURE);
-
-            assert_eq!(panel.section(), Section::Font);
-        });
-    }
-}
+mod tests;

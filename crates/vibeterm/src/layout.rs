@@ -1,11 +1,10 @@
 use vibeterm_core::{CellSize, GridSize, PixelSize};
-use vibeterm_ui::{Bar, BarLook, Measure, Rect, Tabs};
+use vibeterm_ui::{Chrome, ChromeLook, Design, Measure, Panel, Rect, Room, Tabs};
 use vibeterm_wayland::{Can, Margins, SCALE_ONE, Sides, States};
 
 const SHADOW: u32 = 24;
 const GRIP: u32 = 8;
 const CORNER: f64 = 18.0;
-const RADIUS: f32 = 12.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Extent {
@@ -75,9 +74,15 @@ impl Extent {
         )
     }
 
-    pub fn radius(&self) -> f32 {
+    pub fn radius(&self, design: Design) -> f32 {
+        let radius = match design {
+            Design::Ledger => 5.0,
+            Design::Island => 16.0,
+            _ => 12.0,
+        };
+
         if self.is_floating() && self.is_see_through {
-            (RADIUS * self.factor()).round()
+            (radius * self.factor()).round()
         } else {
             0.0
         }
@@ -112,6 +117,7 @@ impl Extent {
         let y = y - f64::from(margins.top);
         let width = f64::from(self.width);
         let height = f64::from(self.height);
+
         let is_past = Sides {
             left: margins.left > 0 && x < 0.0,
             right: margins.right > 0 && x >= width,
@@ -131,21 +137,51 @@ impl Extent {
         })
     }
 
-    pub fn bar_look(&self) -> BarLook {
-        BarLook {
+    pub fn chrome_look(&self) -> ChromeLook {
+        ChromeLook {
             can_minimize: self.can.minimize,
             can_maximize: self.can.maximize,
             is_maximized: self.states.is_maximized,
             is_active: self.states.is_active,
+            ..ChromeLook::default()
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Arranged {
+    pub design: Design,
+    pub padding: u16,
+    pub has_marks: bool,
+    pub has_the_panel: bool,
+}
+
+impl Arranged {
+    fn margin(&self, cell: CellSize, measure: &Measure) -> f32 {
+        let padding = measure.of(f32::from(self.padding));
+
+        if !self.has_marks {
+            return padding;
+        }
+
+        padding.max(match self.design {
+            Design::Hairline => measure.of(12.0),
+            Design::Beside => measure.of(14.0),
+            Design::Rail => measure.of(16.0),
+            Design::Island => measure.of(18.0),
+            Design::Ledger => cell.width.get() as f32 + measure.of(10.0),
+        })
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
-    pub bar: Option<Bar>,
+    pub chrome: Option<Chrome>,
+    pub room: Room,
+    pub window: Rect,
     pub body: Rect,
     pub cells: Rect,
+    pub margin: f32,
     pub grid: GridSize,
     pub cell: CellSize,
 }
@@ -156,52 +192,91 @@ impl Layout {
         tabs: &Tabs,
         measure: &Measure,
         cell: CellSize,
-        padding: u16,
+        arranged: &Arranged,
+        look: ChromeLook,
     ) -> Self {
-        let window = extent.window();
-        let has_a_bar = !extent.states.is_full_screen || tabs.open().len() > 1;
-        let bar = has_a_bar.then(|| Bar::laid_out(tabs, window.width, measure, extent.bar_look()));
-        let top = bar.as_ref().map_or(0.0, |bar| bar.whole.height);
-        let body = Rect::new(0.0, top, window.width, (window.height - top).max(1.0));
-        let padded = body.inset(measure.of(f32::from(padding)));
+        let Rect { width, height, .. } = extent.window();
+
+        let window = Rect::new(0.0, 0.0, width, height);
+        let design = arranged.design;
+        let has_tabs_shown = !extent.states.is_full_screen || tabs.open().len() > 1;
+        let has_chrome = has_tabs_shown || arranged.has_the_panel;
+
+        let chrome = has_chrome.then(|| Chrome::laid_out(design, tabs, window, measure, look));
+        let around = chrome.as_ref().map_or(window, |chrome| chrome.body);
+
+        let beside = if arranged.has_the_panel {
+            Panel::beside_the_terminal(design, around, measure)
+        } else {
+            0.0
+        };
+        let body = if has_tabs_shown || beside > 0.0 {
+            Rect {
+                width: (around.width - beside).max(1.0),
+                ..around
+            }
+        } else {
+            window
+        };
+
+        let padding = measure.of(f32::from(arranged.padding));
+        let margin = arranged.margin(cell, measure);
+
         let grid = GridSize::fitting(
             PixelSize {
-                width: padded.width as u32,
-                height: padded.height as u32,
+                width: (body.width - margin - padding).max(0.0) as u32,
+                height: (body.height - 2.0 * padding).max(0.0) as u32,
             },
             cell,
         );
         let PixelSize { width, height } = grid.in_pixels(cell);
 
         Self {
-            bar,
+            room: Room::within(chrome.as_ref(), design, window, around),
+            chrome,
+            window,
             body,
-            cells: Rect::new(padded.x, padded.y, width as f32, height as f32),
+            cells: Rect::new(
+                body.x + margin,
+                body.y + padding,
+                width as f32,
+                height as f32,
+            ),
+            margin,
             grid,
             cell,
         }
     }
 
-    pub fn size_for(grid: GridSize, cell: CellSize, padding: u16, measure: &Measure) -> (u32, u32) {
+    pub fn size_for(
+        grid: GridSize,
+        cell: CellSize,
+        arranged: &Arranged,
+        measure: &Measure,
+    ) -> (u32, u32) {
         let PixelSize { width, height } = grid.in_pixels(cell);
-        let around = 2.0 * measure.of(f32::from(padding));
+        let padding = measure.of(f32::from(arranged.padding));
+
+        let across = width as f32 + arranged.margin(cell, measure) + padding;
+        let (beside, above) = Chrome::room_taken(arranged.design, across, measure);
+        let down = height as f32 + 2.0 * padding + above;
 
         (
-            ((width as f32 + around) / measure.scale).ceil() as u32,
-            ((height as f32 + around + Bar::height(measure)) / measure.scale).ceil() as u32,
+            ((across + beside) / measure.scale).ceil() as u32,
+            (down / measure.scale).ceil() as u32,
         )
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroU32;
+    use std::num::{NonZeroU16, NonZeroU32};
 
     use vibeterm_core::{CellSize, GridSize};
-    use vibeterm_ui::{Measure, Tabs};
+    use vibeterm_ui::{Design, Measure, Tabs};
     use vibeterm_wayland::{Can, Sides, States};
 
-    use super::{Extent, Layout, SHADOW};
+    use super::{Arranged, Extent, Layout, SHADOW};
 
     const CELL: CellSize = CellSize {
         width: NonZeroU32::new(9).unwrap(),
@@ -220,26 +295,123 @@ mod tests {
     }
 
     fn measure(scale: f32) -> Measure {
-        Measure {
-            scale,
-            letter_width: 8.0 * scale,
-            letter_height: 17.0 * scale,
-        }
+        Measure::like(scale, (8.0 * scale).round(), (17.0 * scale).round())
     }
 
     #[test]
     fn a_window_asked_to_hold_a_grid_holds_it_at_every_scale() {
         for scale in [120, 150, 180, 210, 240] {
             let measure = measure(scale as f32 / 120.0);
-            let (width, height) = Layout::size_for(GridSize::CLASSIC, CELL, 8, &measure);
-            let extent = Extent {
-                width,
-                height,
-                ..floating(scale)
+            let tabs = Tabs::with_one(String::new());
+            let wide = GridSize {
+                columns: NonZeroU16::new(130).unwrap(),
+                rows: NonZeroU16::new(40).unwrap(),
             };
-            let layout = Layout::of(&extent, &Tabs::with_one(String::new()), &measure, CELL, 8);
 
-            assert_eq!(layout.grid, GridSize::CLASSIC, "{scale}");
+            for design in Design::ALL {
+                let arranged = Arranged {
+                    design,
+                    padding: 8,
+                    has_marks: true,
+                    has_the_panel: false,
+                };
+                let (width, height) = Layout::size_for(wide, CELL, &arranged, &measure);
+
+                let extent = Extent {
+                    width,
+                    height,
+                    ..floating(scale)
+                };
+                let layout = Layout::of(
+                    &extent,
+                    &tabs,
+                    &measure,
+                    CELL,
+                    &arranged,
+                    extent.chrome_look(),
+                );
+
+                assert_eq!(layout.grid, wide, "{design:?} at {scale}");
+            }
+        }
+    }
+
+    #[test]
+    fn settings_over_a_full_screen_leave_the_terminal_its_size() {
+        let tabs = Tabs::with_one(String::new());
+        let measure = measure(1.0);
+        let extent = Extent {
+            states: States {
+                is_full_screen: true,
+                ..States::default()
+            },
+            ..floating(120)
+        };
+
+        for design in Design::ALL
+            .into_iter()
+            .filter(|design| *design != Design::Beside)
+        {
+            let [without, with] = [false, true].map(|has_the_panel| {
+                let arranged = Arranged {
+                    design,
+                    padding: 8,
+                    has_marks: true,
+                    has_the_panel,
+                };
+
+                Layout::of(
+                    &extent,
+                    &tabs,
+                    &measure,
+                    CELL,
+                    &arranged,
+                    extent.chrome_look(),
+                )
+            });
+
+            assert_eq!(with.grid, without.grid, "{design:?}");
+            assert!(with.chrome.is_some() && without.chrome.is_none());
+        }
+    }
+
+    #[test]
+    fn settings_beside_the_terminal_leave_it_room_and_the_others_leave_it_as_it_is() {
+        let tabs = Tabs::with_one(String::new());
+        let measure = measure(1.0);
+        let extent = Extent {
+            width: 1140,
+            height: 680,
+            ..floating(120)
+        };
+
+        for design in Design::ALL {
+            let columns = |has_the_panel: bool| {
+                let arranged = Arranged {
+                    design,
+                    padding: 8,
+                    has_marks: true,
+                    has_the_panel,
+                };
+
+                Layout::of(
+                    &extent,
+                    &tabs,
+                    &measure,
+                    CELL,
+                    &arranged,
+                    extent.chrome_look(),
+                )
+                .grid
+                .columns
+                .get()
+            };
+
+            if design == Design::Beside {
+                assert!((60..columns(false)).contains(&columns(true)));
+            } else {
+                assert_eq!(columns(true), columns(false), "{design:?}");
+            }
         }
     }
 
@@ -254,7 +426,7 @@ mod tests {
         };
 
         assert_eq!(maximized.whole(), (800, 500));
-        assert_eq!(maximized.radius(), 0.0);
+        assert_eq!(maximized.radius(Design::Beside), 0.0);
         assert_eq!(maximized.edges_at(0.0, 0.0), None);
     }
 

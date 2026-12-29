@@ -6,7 +6,7 @@ fn a_program_that_asks_what_this_is_is_told() {
     let version = env!("CARGO_PKG_VERSION");
 
     for (asked, told) in [
-        ("\x1b[c", "\x1b[?62;22;52c".to_owned()),
+        ("\x1b[c", "\x1b[?62;4;22;52c".to_owned()),
         ("\x1b[>c", "\x1b[>1;10;0c".to_owned()),
         ("\x1b[>0q", format!("\x1bP>|vibeterm {version}\x1b\\")),
         ("\x1b[5n", "\x1b[0n".to_owned()),

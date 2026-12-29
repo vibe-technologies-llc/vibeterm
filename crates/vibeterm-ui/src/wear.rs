@@ -4,9 +4,10 @@ use vibeterm_theme::Theme;
 const WHITE: Rgb = Rgb::new(255, 255, 255);
 const BLACK: Rgb = Rgb::new(0, 0, 0);
 const TEXT: f32 = 7.0;
-const FAINT: f32 = 3.5;
+const LETTER: f32 = 4.6;
 const ACCENT: f32 = 3.0;
-const ON_ACCENT: f32 = 4.0;
+const ON_ACCENT: f32 = 4.5;
+const OFF: f32 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Wear {
@@ -15,12 +16,17 @@ pub struct Wear {
     pub raised: Rgb,
     pub lifted: Rgb,
     pub line: Rgb,
+    pub off: Rgb,
     pub text: Rgb,
     pub faint: Rgb,
+    pub dim: Rgb,
     pub accent: Rgb,
+    pub accent_ink: Rgb,
     pub on_accent: Rgb,
     pub danger: Rgb,
     pub warning: Rgb,
+    pub success: Rgb,
+    pub info: Rgb,
 }
 
 impl Wear {
@@ -28,8 +34,11 @@ impl Wear {
         let toward_text = |share: f32| mixed(theme.background, theme.foreground, share);
         let bar = toward_text(0.035);
         let raised = toward_text(0.08);
-        let text = legible(theme.foreground, raised, TEXT);
+        let lifted = toward_text(0.14);
+        let text = legible(theme.foreground, lifted, TEXT);
+        let ink = |colour: Rgb| legible(colour, lifted, LETTER);
         let accent = legible(theme.accent, bar, ACCENT);
+
         let on_accent = [theme.background, text, BLACK, WHITE]
             .into_iter()
             .find(|colour| contrast(*colour, accent) >= ON_ACCENT)
@@ -39,14 +48,19 @@ impl Wear {
             ground: theme.background,
             bar,
             raised,
-            lifted: toward_text(0.14),
+            lifted,
             line: toward_text(0.16),
+            off: legible(toward_text(0.3), raised, OFF),
             text,
-            faint: legible(toward_text(0.62), bar, FAINT),
+            faint: ink(toward_text(0.62)),
+            dim: legible(theme.bright[0], theme.background, LETTER),
             accent,
+            accent_ink: ink(theme.accent),
             on_accent,
-            danger: legible(theme.normal[1], bar, ACCENT),
-            warning: legible(theme.normal[3], bar, ACCENT),
+            danger: ink(theme.normal[1]),
+            warning: ink(theme.normal[3]),
+            success: ink(theme.normal[2]),
+            info: ink(theme.normal[4]),
         }
     }
 }
@@ -103,7 +117,7 @@ fn luminance(colour: Rgb) -> f32 {
 mod tests {
     use vibeterm_theme::Catalog;
 
-    use super::{ACCENT, FAINT, ON_ACCENT, TEXT, Wear, contrast, mixed};
+    use super::{ACCENT, LETTER, ON_ACCENT, TEXT, Wear, contrast, mixed};
 
     #[test]
     fn every_theme_shipped_leaves_the_interface_legible() {
@@ -113,8 +127,10 @@ mod tests {
             let wear = Wear::of(catalog.theme(name).unwrap());
 
             for (what, letter, behind, least) in [
-                ("text", wear.text, wear.raised, TEXT),
-                ("faint text", wear.faint, wear.bar, FAINT),
+                ("text", wear.text, wear.lifted, TEXT),
+                ("faint text", wear.faint, wear.lifted, LETTER),
+                ("text in the accent", wear.accent_ink, wear.lifted, LETTER),
+                ("text on a warning", wear.ground, wear.warning, LETTER),
                 ("text on the accent", wear.on_accent, wear.accent, ON_ACCENT),
                 ("the accent", wear.accent, wear.bar, ACCENT),
             ] {

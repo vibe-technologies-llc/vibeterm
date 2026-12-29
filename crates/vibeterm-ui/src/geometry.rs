@@ -1,3 +1,5 @@
+use std::{fmt, sync::Arc};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
     pub x: f32,
@@ -67,75 +69,182 @@ impl Rect {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+pub enum Size {
+    Small,
+    #[default]
+    Plain,
+    Large,
+    Huge,
+    Terminal,
+    Code,
+    Sample,
+}
+
+impl Size {
+    pub const fn is_of_the_terminal(self) -> bool {
+        matches!(self, Self::Terminal | Self::Code | Self::Sample)
+    }
+}
+
+pub trait Ruler: fmt::Debug + Send + Sync {
+    fn width_of(&self, text: &str, size: Size, is_bold: bool) -> f32;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Letters {
+    pub width: f32,
+    pub height: f32,
+    pub baseline: f32,
+    pub capital: f32,
+}
+
+#[derive(Clone, Debug)]
 pub struct Measure {
     pub scale: f32,
-    pub letter_width: f32,
-    pub letter_height: f32,
+    pub small: Letters,
+    pub plain: Letters,
+    pub large: Letters,
+    pub huge: Letters,
+    pub terminal: Letters,
+    pub code: Letters,
+    pub sample: Letters,
+    pub ruler: Option<Arc<dyn Ruler>>,
+}
+
+impl Letters {
+    pub fn like(width: f32, height: f32) -> Self {
+        Self {
+            width,
+            height,
+            baseline: (height * 0.78).round(),
+            capital: (height * 0.56).round(),
+        }
+    }
+
+    pub fn top_within(&self, y: f32, height: f32) -> f32 {
+        y.round() + ((height - self.capital) / 2.0).floor() - (self.baseline - self.capital)
+    }
 }
 
 impl Measure {
+    pub fn like(scale: f32, width: f32, height: f32) -> Self {
+        let letters = |share: f32| Letters::like((width * share).round(), (height * share).round());
+
+        Self {
+            scale,
+            small: letters(0.9),
+            plain: letters(1.0),
+            large: letters(1.6),
+            huge: letters(3.0),
+            terminal: letters(1.2),
+            code: letters(0.9),
+            sample: letters(1.6),
+            ruler: None,
+        }
+    }
+
     pub fn of(&self, length: f32) -> f32 {
         (length * self.scale).round()
     }
 
+    pub fn letters(&self, size: Size) -> Letters {
+        match size {
+            Size::Small => self.small,
+            Size::Plain => self.plain,
+            Size::Large => self.large,
+            Size::Huge => self.huge,
+            Size::Terminal => self.terminal,
+            Size::Code => self.code,
+            Size::Sample => self.sample,
+        }
+    }
+
     pub fn width_of(&self, text: &str) -> f32 {
-        text.chars().map(columns).sum::<usize>() as f32 * self.letter_width
+        self.width_in(Size::Plain, text)
+    }
+
+    pub fn width_in(&self, size: Size, text: &str) -> f32 {
+        self.width_as(size, false, text)
+    }
+
+    pub fn width_as(&self, size: Size, is_bold: bool, text: &str) -> f32 {
+        match &self.ruler {
+            Some(ruler) if !size.is_of_the_terminal() => ruler.width_of(text, size, is_bold).ceil(),
+            _ => text.chars().map(columns).sum::<usize>() as f32 * self.letters(size).width,
+        }
     }
 
     pub fn fitted(&self, text: &str, width: f32) -> String {
+        self.fitted_in(Size::Plain, text, width)
+    }
+
+    pub fn fitted_in(&self, size: Size, text: &str, width: f32) -> String {
+        self.fitted_as(size, false, text, width)
+    }
+
+    pub fn fitted_as(&self, size: Size, is_bold: bool, text: &str, width: f32) -> String {
         const CUT: char = '…';
 
-        if self.width_of(text) <= width {
+        if self.width_as(size, is_bold, text) <= width {
             return text.to_owned();
         }
 
-        let mut room = (width / self.letter_width) as usize;
-        let mut fitted = String::new();
+        let cut_at = |end: usize| format!("{}{CUT}", &text[..end]);
+        let end = longest(text, |end| {
+            self.width_as(size, is_bold, &cut_at(end)) <= width
+        });
 
-        if room == 0 {
-            return fitted;
+        match end {
+            Some(end) => cut_at(end),
+            None => String::new(),
         }
-
-        room -= 1;
-
-        for letter in text.chars() {
-            let taken = columns(letter);
-
-            if taken > room {
-                break;
-            }
-
-            room -= taken;
-            fitted.push(letter);
-        }
-
-        fitted.push(CUT);
-        fitted
     }
 
-    pub fn fitted_at_both_ends(&self, text: &str, width: f32) -> String {
-        if self.width_of(text) <= width {
+    pub fn start_that_fits<'a>(
+        &self,
+        size: Size,
+        is_bold: bool,
+        text: &'a str,
+        width: f32,
+    ) -> &'a str {
+        let end = longest(text, |end| {
+            self.width_as(size, is_bold, &text[..end]) <= width
+        });
+
+        &text[..end.unwrap_or(0)]
+    }
+
+    pub fn fitted_at_both_ends(&self, text: &str, width: f32, is_bold: bool) -> String {
+        let width_of = |text: &str| self.width_as(Size::Plain, is_bold, text);
+
+        if width_of(text) <= width {
             return text.to_owned();
         }
 
-        let start = self.fitted(text, width * 0.4);
-        let left = width - self.width_of(&start);
-        let mut room = (left / self.letter_width) as usize;
-        let end: Vec<char> = text
-            .chars()
-            .rev()
-            .take_while(|letter| {
-                let taken = columns(*letter);
-                let fits = taken <= room;
+        let start = self.fitted_as(Size::Plain, is_bold, text, width * 0.4);
+        let mut places: Vec<usize> = text.char_indices().map(|(place, _)| place).collect();
 
-                room = room.saturating_sub(taken);
-                fits
-            })
-            .collect();
+        places.push(text.len());
 
-        start.chars().chain(end.into_iter().rev()).collect()
+        let first = places
+            .partition_point(|place| width_of(&format!("{start}{}", &text[*place..])) > width);
+
+        format!(
+            "{start}{}",
+            places.get(first).map_or("", |place| &text[*place..])
+        )
     }
+}
+
+pub fn longest(text: &str, fits: impl Fn(usize) -> bool) -> Option<usize> {
+    let mut places: Vec<usize> = text.char_indices().map(|(place, _)| place).collect();
+
+    places.push(text.len());
+
+    let count = places.partition_point(|place| fits(*place));
+
+    count.checked_sub(1).map(|last| places[last])
 }
 
 pub fn columns(letter: char) -> usize {
@@ -143,14 +252,61 @@ pub fn columns(letter: char) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Measure, Rect};
+pub mod tests {
+    use std::sync::Arc;
 
-    const MEASURE: Measure = Measure {
-        scale: 1.0,
-        letter_width: 10.0,
-        letter_height: 20.0,
-    };
+    use super::{Letters, Measure, Rect, Ruler, Size};
+
+    #[derive(Debug)]
+    struct Uneven;
+
+    impl Ruler for Uneven {
+        fn width_of(&self, text: &str, size: Size, is_bold: bool) -> f32 {
+            let share = |letter: char| match letter {
+                'i' | 'l' | 'j' | '.' | ' ' | '1' => 0.32,
+                'm' | 'w' | '%' | '…' | '?' => 0.93,
+                _ => 0.61,
+            };
+            let pixels = match size {
+                Size::Small => 12.0,
+                Size::Large => 20.0,
+                Size::Huge => 40.0,
+                _ => 13.0,
+            };
+
+            let weight = if is_bold { 1.08 } else { 1.0 };
+
+            text.chars().map(share).sum::<f32>() * pixels * weight
+        }
+    }
+
+    pub fn uneven() -> Measure {
+        Measure {
+            ruler: Some(Arc::new(Uneven)),
+            ..Measure::like(1.0, 8.0, 16.0)
+        }
+    }
+
+    fn measure() -> Measure {
+        Measure::like(1.0, 10.0, 20.0)
+    }
+
+    #[test]
+    fn capitals_have_as_much_room_above_as_below_to_the_pixel() {
+        for (height, capital) in [(26.0, 9.0), (28.0, 10.0), (57.0, 9.0), (18.0, 9.0)] {
+            let letters = Letters {
+                width: 8.0,
+                height: 17.0,
+                baseline: 13.0,
+                capital,
+            };
+
+            let above = letters.top_within(0.0, height) + letters.baseline - letters.capital;
+            let below = height - above - capital;
+
+            assert!((0.0..=1.0).contains(&(below - above)), "{height} {capital}");
+        }
+    }
 
     #[test]
     fn text_too_wide_is_cut_with_a_mark_and_still_fits() {
@@ -161,20 +317,22 @@ mod tests {
             ("漢字漢字", 40.0, "漢…"),
             ("any", 5.0, ""),
         ] {
-            let fitted = MEASURE.fitted(text, width);
+            let fitted = measure().fitted(text, width);
 
             assert_eq!(fitted, expected);
-            assert!(MEASURE.width_of(&fitted) <= width);
+            assert!(measure().width_of(&fitted) <= width);
         }
     }
 
     #[test]
     fn a_title_too_wide_keeps_its_start_and_more_of_its_end() {
-        let fitted = MEASURE.fitted_at_both_ends("me@here:/a/long/way/down", 100.0);
+        let fitted = measure().fitted_at_both_ends("me@here:/a/long/way/down", 100.0, false);
 
         assert_eq!(fitted, "me@…y/down");
-        assert_eq!(MEASURE.fitted_at_both_ends("short", 50.0), "short");
-        assert!(MEASURE.width_of(&MEASURE.fitted_at_both_ends("漢字漢字漢字", 70.0)) <= 70.0);
+        assert_eq!(measure().fitted_at_both_ends("short", 50.0, false), "short");
+        assert!(
+            measure().width_of(&measure().fitted_at_both_ends("漢字漢字漢字", 70.0, false)) <= 70.0
+        );
     }
 
     #[test]

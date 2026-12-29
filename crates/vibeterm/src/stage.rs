@@ -5,12 +5,12 @@ use std::{
 
 use parking_lot::{Condvar, Mutex};
 use vibeterm_core::Rgb;
-use vibeterm_font::Typeface;
-use vibeterm_ui::{Measure, Rect, Shape, TabId, Wear};
+use vibeterm_render::{Hand, Marks};
+use vibeterm_ui::{Measure, Rect, Scrollbar, Shape, TabId, Track, Wear, Working};
 use vibeterm_vt::LinkSeen;
 use vibeterm_wayland::Shown;
 
-use crate::shell::Shell;
+use crate::{motion::Motions, shell::Shell};
 
 const BLINK: Duration = Duration::from_millis(530);
 const BLINKS_FOR: Duration = Duration::from_secs(10);
@@ -18,16 +18,16 @@ const BLINKS_FOR: Duration = Duration::from_secs(10);
 #[derive(Clone, Debug)]
 pub struct Writing {
     pub serial: u64,
-    pub typeface: Typeface,
-    pub pixels: f32,
-    pub scale: f32,
+    pub hand: Hand,
 }
 
 #[derive(Clone)]
 pub struct OnScreen {
     pub shell: Arc<Shell>,
     pub on: Rect,
-    pub within: Rect,
+    pub track: Option<Track>,
+    pub scrollbar: Scrollbar,
+    pub marks: Option<Marks>,
     pub composing: String,
     pub pointed: Option<LinkSeen>,
 }
@@ -46,6 +46,8 @@ pub struct Frame {
     pub writing: Writing,
     pub screen: Option<OnScreen>,
     pub is_focused: bool,
+    pub working: Working,
+    pub motions: Motions,
     pub shapes: Vec<Shape>,
 }
 
@@ -53,12 +55,14 @@ pub struct Frame {
 pub struct Turn {
     pub frame: Arc<Frame>,
     pub struck: Instant,
+    pub is_an_answer: bool,
 }
 
 struct Staged {
     frame: Option<Arc<Frame>>,
     has_changed: bool,
     is_owed: bool,
+    is_answered: bool,
     is_seen: bool,
     is_over: bool,
     struck: Instant,
@@ -69,17 +73,38 @@ pub struct Stage {
     called: Condvar,
 }
 
+impl Staged {
+    fn new() -> Self {
+        Self {
+            frame: None,
+            has_changed: false,
+            is_owed: false,
+            is_answered: false,
+            is_seen: true,
+            is_over: false,
+            struck: Instant::now(),
+        }
+    }
+
+    fn takes_its_turn(&mut self, is_due: bool) -> bool {
+        let has_changed = self.has_changed;
+        let may_change = has_changed && (self.is_seen || self.is_owed);
+
+        if !may_change && !(is_due && self.is_seen) {
+            return false;
+        }
+
+        self.has_changed = false;
+        self.is_owed &= !has_changed;
+        self.is_seen = false;
+        true
+    }
+}
+
 impl Default for Stage {
     fn default() -> Self {
         Self {
-            staged: Mutex::new(Staged {
-                frame: None,
-                has_changed: false,
-                is_owed: false,
-                is_seen: true,
-                is_over: false,
-                struck: Instant::now(),
-            }),
+            staged: Mutex::new(Staged::new()),
             called: Condvar::new(),
         }
     }
@@ -97,6 +122,7 @@ impl Stage {
 
     pub fn touched(&self, tab: TabId) {
         let mut staged = self.staged.lock();
+
         let is_shown = staged
             .frame
             .as_ref()
@@ -105,21 +131,28 @@ impl Stage {
 
         if is_shown {
             staged.has_changed = true;
+            staged.is_answered = true;
             self.called.notify_one();
         }
     }
 
     pub fn struck(&self) {
         let mut staged = self.staged.lock();
+
         let was_still = staged.struck.elapsed() > BLINK;
 
         staged.struck = Instant::now();
         staged.is_owed = true;
+        staged.is_answered = false;
 
         if was_still {
             staged.has_changed = true;
             self.called.notify_one();
         }
+    }
+
+    pub fn answer_was_timed(&self) {
+        self.staged.lock().is_answered = false;
     }
 
     pub fn seen(&self) {
@@ -140,7 +173,7 @@ impl Stage {
         self.called.notify_one();
     }
 
-    pub fn next(&self, blinks_at: Option<Instant>) -> Option<Turn> {
+    pub fn next(&self, wakes_at: Option<Instant>) -> Option<Turn> {
         let mut staged = self.staged.lock();
 
         loop {
@@ -148,24 +181,18 @@ impl Stage {
                 return None;
             }
 
-            let is_due = blinks_at.is_some_and(|due| due <= Instant::now());
-            let may_draw = staged.is_seen || staged.is_owed;
+            let is_due = wakes_at.is_some_and(|due| due <= Instant::now());
+            let is_its_turn = staged.frame.is_some() && staged.takes_its_turn(is_due);
 
-            if (staged.has_changed || is_due)
-                && may_draw
-                && let Some(frame) = staged.frame.clone()
-            {
-                staged.has_changed = false;
-                staged.is_owed = false;
-                staged.is_seen = false;
-
+            if is_its_turn && let Some(frame) = staged.frame.clone() {
                 return Some(Turn {
                     frame,
                     struck: staged.struck,
+                    is_an_answer: staged.is_answered,
                 });
             }
 
-            match blinks_at.filter(|_| staged.is_seen) {
+            match wakes_at.filter(|_| staged.is_seen) {
                 Some(due) => {
                     self.called.wait_until(&mut staged, due);
                 }
@@ -192,7 +219,25 @@ pub fn blink(struck: Instant, now: Instant) -> (bool, Option<Instant>) {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{BLINK, BLINKS_FOR, blink};
+    use super::{BLINK, BLINKS_FOR, Staged, blink};
+
+    #[test]
+    fn a_frame_of_a_motion_never_takes_the_one_a_key_is_owed() {
+        let mut staged = Staged::new();
+
+        staged.is_owed = true;
+
+        assert!(staged.takes_its_turn(true));
+        assert!(!staged.takes_its_turn(true));
+
+        staged.has_changed = true;
+
+        assert!(staged.takes_its_turn(false));
+
+        staged.has_changed = true;
+
+        assert!(!staged.takes_its_turn(true));
+    }
 
     #[test]
     fn a_cursor_blinks_after_a_key_and_rests_shown_after_a_while() {

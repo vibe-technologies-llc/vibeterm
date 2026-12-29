@@ -161,6 +161,7 @@ impl Instance {
             .message_type(vk::DebugUtilsMessageTypeFlagsEXT::VALIDATION)
             .pfn_user_callback(Some(complained))
             .user_data((&raw const *complaints).cast_mut().cast());
+
         let messenger = unsafe { calls.create_debug_utils_messenger(&asked, None) }
             .map_err(Op::CreatingTheInstance.failed())?;
 
@@ -243,6 +244,7 @@ impl Instance {
         }
 
         let mut nodes = vk::PhysicalDeviceDrmPropertiesEXT::default();
+
         let mut said = vk::PhysicalDeviceProperties2::default().push_next(&mut nodes);
 
         unsafe { self.raw.get_physical_device_properties2(device, &mut said) };

@@ -25,6 +25,13 @@ pub enum Error {
         #[source]
         source: Box<png::DecodingError>,
     },
+    #[error("a picture is not the JPEG it begins as")]
+    NotJpeg {
+        #[source]
+        source: Box<zune_jpeg::errors::DecodeErrors>,
+    },
+    #[error("a picture is of a format that is not read")]
+    OfAnotherFormat,
     #[error("the file of a picture is not named by a path")]
     NotAPath,
     #[error("the file of a picture could not be read")]

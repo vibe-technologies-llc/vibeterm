@@ -113,7 +113,9 @@ impl Atlas {
         painter: &mut Painter,
     ) -> Option<Slot> {
         let (width, height) = size;
+
         let (page, (x, y)) = self.room_for(sheet, width, height)?;
+
         let slot = Slot {
             sheet,
             page,
@@ -190,12 +192,14 @@ mod tests {
 
         while !atlas.has_dropped() {
             let (width, height) = (61 + count % 60, 90 + count % 37);
+
             let Some((page, (x, y))) = atlas.room_for(Sheet::Coloured, width, height) else {
                 panic!("no room for a glyph");
             };
 
             if atlas.has_dropped() {
                 assert_eq!(page, 1);
+
                 break;
             }
 

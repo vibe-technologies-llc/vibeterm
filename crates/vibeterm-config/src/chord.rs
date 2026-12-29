@@ -112,6 +112,7 @@ impl FromStr for Chord {
         }
 
         let mut letters = rest.chars();
+
         let key = match (letters.next(), letters.next()) {
             (None, _) => return Err(refused()),
             (Some(letter), None) if !letter.is_whitespace() => Key::Letter(letter),

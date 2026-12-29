@@ -42,6 +42,11 @@ reached. `cat` of 60 MB of text took 0.45 s.
 - **Once a refresh** by the compositor's frame callback, which a hidden window never gets.
 - **At once after a key**: `Stage::struck` owes the next change a frame that waits for no callback. So does
   a change of size.
+- **Motion comes after keys.** What glides in the interface (`Mover`), a gliding scroll, a cursor on its way
+  and the sweeping progress bar ask for the next frame only while they move, and only by the callback.
+  `takes_its_turn` never spends on them the frame a key is owed. A frame of motion already handed over can
+  still cost a key one refresh, so a cursor that moves by a letter or two moves at once (`CursorGlide`), and
+  only a jump glides.
 - **A synchronized update (mode 2026) is never seen half done.** `Shell::look` waits for its end, at most
   150 ms from its start. `Terminal::read` pauses at the end of one so that a program sending them back to
   back cannot keep every frame from being taken.
@@ -53,6 +58,8 @@ is shown; else FIFO. One frame is in flight either way.
 
 ## Measuring
 
+- Only a frame drawn after the answer arrived is timed (`is_an_answer`), or a leftover frame of motion would pass
+  for it.
 - `vibeterm latency`, a hidden command: a window that types into `cat` and times each key to the
   presentation the compositor reports. A change to the path of a key says what it did to them.
 - `cargo bench -p vibeterm-vt`: the parser and the screen over a recorded session, source code and

@@ -12,6 +12,7 @@ pub enum News {
     Ended(TabId),
     Saved(Box<Loaded>),
     IsDark(bool),
+    IsStill(bool),
     Pressed(Pressed),
     IsOpaque,
     CannotDraw(Error),

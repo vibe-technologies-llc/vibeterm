@@ -14,7 +14,7 @@ Rules live in `.claude/rules/` and load where their `paths:` match:
 | `images.md` | `vibeterm-image`, `vibeterm-vt`, `vibeterm-render` | the image protocols, placeholders, decoding, budgets |
 | `render.md` | `vibeterm-render`, `vibeterm-vk`, `vibeterm-font` | the Vulkan baseline, the passes, glyphs, colours |
 | `wayland.md` | `vibeterm-wayland` | the protocols spoken, decorations, scale, input, the clipboard |
-| `ui.md` | `vibeterm-ui` | tabs, the title bar, the settings panel, how the interface is drawn |
+| `ui.md` | `vibeterm-ui` | the five designs, tabs, the settings, what is asked, how the interface is drawn |
 | `config.md` | `vibeterm-config`, `vibeterm-theme`, the binary | the settings file, its versions, theme files, where they are kept |
 
 ## Project
@@ -46,7 +46,7 @@ vibeterm              bin: the command line, the loop, wiring
   ├── vibeterm-render     what is seen, turned into what the GPU draws
   │     ├── vibeterm-vk       Vulkan behind a safe API; the one crate with `unsafe`
   │     ├── vibeterm-font     finding fonts, cell metrics, shaping and rasterizing
-  │     ├── vibeterm-ui       tabs, title bar, settings panel: state and layout, no drawing
+  │     ├── vibeterm-ui       tabs, chrome, settings in five designs: state and layout, no drawing
   │     └── vibeterm-vt       parser, grid, scrollback, modes, damage
   │           └── vibeterm-image    image protocols and decoding
   ├── vibeterm-wayland    connection, window, input, clipboard

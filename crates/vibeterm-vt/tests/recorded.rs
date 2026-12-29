@@ -81,7 +81,7 @@ fn claude_code_is_answered_all_it_asks_and_finds_the_modes_it_set() {
         "\x1b[?0u",
         "\x1b_Gi=31;OK\x1b\\",
         "\x1b[6;20;10t",
-        "\x1b[?62;22;52c",
+        "\x1b[?62;4;22;52c",
     ] {
         assert!(replies.contains(answer), "{answer:?} not in {replies:?}");
     }

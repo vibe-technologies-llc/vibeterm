@@ -102,6 +102,7 @@ pub struct Place {
 impl Place {
     pub fn named_by(picture: u32, placement: u32, marks: &str, before: Option<Self>) -> Self {
         let mut numbers = marks.chars().map_while(number_of);
+
         let row = numbers.next();
         let column = numbers.next();
         let highest = numbers.next();

@@ -1,14 +1,15 @@
-use vibeterm_config::Action;
+use vibeterm_config::{Action, Design};
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
 use vibeterm_ui::{Answer, Search, Searched};
 use vibeterm_vt::{Scroll, pasted, typed};
 use vibeterm_wayland::Clipboard;
 
-use super::{App, Asking, Content};
+use super::{App, Asking};
 
 const ZOOM_STEP: f32 = 1.1;
 const LEAST_ZOOM: f32 = 0.3;
 const MOST_ZOOM: f32 = 6.0;
+const NO_OUTPUT_KNOWN: &str = "The shell has not said where a command's output is (OSC 133)";
 
 impl App {
     pub(super) fn take_key(&mut self, event: &KeyEvent) {
@@ -28,8 +29,24 @@ impl App {
             return;
         }
 
-        if self.is_the_panel_typing() {
-            self.type_in_the_panel(event);
+        if self.has_the_panel_the_keys() {
+            let is_leaving =
+                self.action_of(event) == Some(Action::OpenSettings) && !self.is_the_panel_typing();
+
+            self.swallow(event);
+
+            if is_leaving {
+                self.close_the_settings();
+            } else {
+                self.type_in_the_panel(event);
+            }
+
+            return;
+        }
+
+        if let Some(text) = self.sent_by(event) {
+            self.swallow(event);
+            self.take_text(&text);
             return;
         }
 
@@ -47,15 +64,15 @@ impl App {
             return;
         }
 
-        if matches!(
-            self.contents.get(&self.tabs.focused().id),
-            Some(Content::Settings(_))
-        ) {
-            self.type_in_the_panel(event);
-            return;
+        self.type_in_the_shell(event);
+    }
+
+    fn sent_by(&self, event: &KeyEvent) -> Option<String> {
+        if self.search.is_some() || self.shell().is_none() {
+            return None;
         }
 
-        self.type_in_the_shell(event);
+        self.dress.config.send.by(event).map(str::to_owned)
     }
 
     fn swallow(&mut self, event: &KeyEvent) {
@@ -65,23 +82,7 @@ impl App {
     }
 
     fn is_the_panel_typing(&self) -> bool {
-        match self.contents.get(&self.tabs.focused().id) {
-            Some(Content::Settings(panel)) => panel.is_typing(),
-            _ => false,
-        }
-    }
-
-    fn type_in_the_panel(&mut self, event: &KeyEvent) {
-        let tab = self.tabs.focused().id;
-
-        self.swallow(event);
-
-        if let Some(Content::Settings(mut panel)) = self.contents.remove(&tab) {
-            let asked = panel.typed(event, self.layout.body, &self.told(), &self.measure);
-
-            self.contents.insert(tab, Content::Settings(panel));
-            self.do_what_is_asked(asked);
-        }
+        self.panel.as_ref().is_some_and(|panel| panel.is_typing())
     }
 
     fn action_of(&self, event: &KeyEvent) -> Option<Action> {
@@ -115,7 +116,7 @@ impl App {
         };
 
         if event.stroke != Stroke::Release && !matches!(event.key, Key::Held(_)) {
-            terminal.scroll(Scroll::ToTheBottom);
+            terminal.show_the_end();
             terminal.select_nothing();
             self.pointer.is_hidden = true;
         }
@@ -128,7 +129,11 @@ impl App {
     }
 
     pub(super) fn take_held(&mut self, held: Modifiers) {
+        let changes_the_tabs = self.design() == Design::Island
+            && held.has(Modifiers::ALT) != self.held.has(Modifiers::ALT);
+
         self.held = held;
+        self.is_stale |= changes_the_tabs;
         self.look_for_a_link();
     }
 
@@ -152,6 +157,7 @@ impl App {
         let scale = self.extent.factor();
         let width = cell.width.get() as f32;
         let height = cell.height.get() as f32;
+
         let x = window.x + self.layout.cells.x + f32::from(at.column) * width;
         let y = window.y + self.layout.cells.y + f32::from(at.row) * height;
 
@@ -173,7 +179,7 @@ impl App {
         }
 
         if let Some(shell) = self.shell() {
-            shell.terminal().scroll(Scroll::ToTheBottom);
+            shell.terminal().show_the_end();
             self.stage.struck();
             shell.write(text.as_bytes());
         }
@@ -188,7 +194,7 @@ impl App {
             let bytes = {
                 let mut terminal = shell.terminal();
 
-                terminal.scroll(Scroll::ToTheBottom);
+                terminal.show_the_end();
                 pasted(text, terminal.modes())
             };
 
@@ -198,15 +204,17 @@ impl App {
     }
 
     fn take_text_in_the_interface(&mut self, text: &str) -> bool {
-        if let Some(search) = &mut self.search {
-            search.field.insert(text);
-            self.search_on(Searched::Changed);
+        if let Some(panel) = &mut self.panel
+            && panel.has_the_keys()
+        {
+            panel.take_text(text);
+            self.is_stale = true;
             return true;
         }
 
-        if let Some(Content::Settings(panel)) = self.contents.get_mut(&self.tabs.focused().id) {
-            panel.take_text(text);
-            self.is_stale = true;
+        if let Some(search) = &mut self.search {
+            search.field.insert(text);
+            self.search_on(Searched::Changed);
             return true;
         }
 
@@ -272,6 +280,8 @@ impl App {
             Action::SmallerText => return self.zoom(self.dress.zoom / ZOOM_STEP),
             Action::NextTab => return self.focus_beside(true),
             Action::PreviousTab => return self.focus_beside(false),
+            Action::PreviousPrompt => return self.go_to_a_prompt(true),
+            Action::NextPrompt => return self.go_to_a_prompt(false),
             _ if is_repeated => return,
             _ => {}
         }
@@ -281,6 +291,9 @@ impl App {
             Action::Paste => self.paste_from(Clipboard::Clipboard),
             Action::PasteSelection => self.paste_from(Clipboard::Primary),
             Action::SelectAll => self.select_all(),
+            Action::CopyOutput => self.copy_the_output(),
+            Action::SelectOutput => self.select_the_output(),
+            Action::ClearScrollback => self.clear_the_scrollback(),
             Action::Search => self.open_search(),
             Action::OpenTab => self.open_tab(),
             Action::CloseTab => self.ask_to_close(self.tabs.focused().id),
@@ -295,6 +308,7 @@ impl App {
             Action::TabSeven => self.focus_at(6),
             Action::TabEight => self.focus_at(7),
             Action::LastTab => self.focus_at(self.tabs.open().len() - 1),
+            Action::WaitingTab => self.focus_the_one_that_waits(),
             Action::OpenWindow => self.open_window(),
             Action::OpenSettings => self.open_settings(),
             Action::TextAsSet => self.zoom(1.0),
@@ -328,12 +342,57 @@ impl App {
             .filter(|text| !text.contains('\n'));
         let mut search = Search::default();
 
+        self.give_the_terminal_the_keys();
+
         if let Some(text) = selected {
             search.field.insert(&text);
         }
 
         self.search = Some(search);
         self.search_on(Searched::Changed);
+    }
+
+    fn go_to_a_prompt(&mut self, is_older: bool) {
+        if let Some(shell) = self.shell() {
+            shell.terminal().go_to_a_prompt(is_older);
+            self.stage.touched(shell.tab);
+        }
+    }
+
+    fn select_the_output(&mut self) {
+        if let Some(shell) = self.shell() {
+            let is_found = shell.terminal().select_the_last_output();
+
+            if is_found {
+                self.stage.touched(shell.tab);
+                self.copy(Clipboard::Primary);
+            } else {
+                self.say(NO_OUTPUT_KNOWN);
+            }
+        }
+    }
+
+    fn copy_the_output(&mut self) {
+        let Some(shell) = self.shell() else {
+            return;
+        };
+        let text = shell.terminal().text_of_the_last_output();
+
+        match text {
+            Some(text) => {
+                self.window.copy(Clipboard::Clipboard, &text);
+                self.say_briefly(&format!("Copied {} lines", text.lines().count()));
+            }
+
+            None => self.say(NO_OUTPUT_KNOWN),
+        }
+    }
+
+    fn clear_the_scrollback(&mut self) {
+        if let Some(shell) = self.shell() {
+            shell.terminal().forget_the_scrollback();
+            self.stage.touched(shell.tab);
+        }
     }
 
     fn select_all(&mut self) {

@@ -53,7 +53,9 @@ pub fn read(text: &str) -> Option<Rgb> {
     }
 
     let mut parts = text.strip_prefix("rgb:")?.split('/');
+
     let mut part = || scaled(parts.next()?, false);
+
     let colour = Rgb::new(part()?, part()?, part()?);
 
     parts.next().is_none().then_some(colour)
@@ -72,6 +74,7 @@ fn scaled(digits: &str, by_shifting: bool) -> Option<u8> {
 
     let value = u32::from_str_radix(digits, 16).ok()?;
     let bits = 4 * digits.len() as u32;
+
     let scaled = if by_shifting {
         (value << 16 >> bits) >> 8
     } else {
