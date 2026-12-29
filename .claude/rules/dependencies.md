@@ -55,6 +55,7 @@ Choices, each with what was passed over:
 - **`png`**, **`zune-jpeg`**, **`flate2`** and **`base64`** for pictures.
 - **`parking_lot`** for locks, and for the fair one a reader hands over.
 - **`signal-hook`** puts a handler over a signal inherited as ignored (`terminal.md`), behind a safe API.
+- **`regex`** searches the scrollback in pure Rust and linear time; backtracking rivals (`fancy-regex`, `pcre2`) were passed over since what is searched comes from programs.
 - **`clap_mangen`** and **`clap_complete`** write the manual and the completions in the binary's build script.
 
 **`slangc`** is a tool of the build and not a crate: Arch has it as `shader-slang`, and

@@ -21,7 +21,7 @@ pub use hidden::Hidden;
 pub use marking::Step;
 pub use pictures::{Placement, Shown, Spot};
 pub use prompts::Reach;
-pub use searching::Searching;
+pub use searching::{SearchOptions, Searching};
 use vibeterm_core::{CellSize, GridSize, Position, Rgb};
 use vibeterm_image::{Job, Store};
 pub use viewing::{LinkSeen, Scroll};

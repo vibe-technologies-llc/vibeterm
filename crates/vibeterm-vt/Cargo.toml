@@ -18,6 +18,7 @@ name = "parsing"
 harness = false
 
 [dependencies]
+regex.workspace = true
 simdutf8.workspace = true
 unicode-segmentation.workspace = true
 unicode-width.workspace = true

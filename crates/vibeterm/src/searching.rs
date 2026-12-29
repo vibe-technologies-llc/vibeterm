@@ -6,7 +6,7 @@ use std::sync::{
 
 use parking_lot::MutexGuard;
 use vibeterm_ui::PaneId;
-use vibeterm_vt::{Searching, Terminal};
+use vibeterm_vt::{SearchOptions, Searching, Terminal};
 
 use crate::{
     crew,
@@ -18,6 +18,7 @@ struct Ask<T> {
     pane: PaneId,
     serial: u64,
     text: String,
+    options: SearchOptions,
     target: T,
 }
 
@@ -51,12 +52,13 @@ impl Searcher {
         Self { asks, latest }
     }
 
-    pub fn ask(&self, shell: Arc<Shell>, text: String) -> u64 {
+    pub fn ask(&self, shell: Arc<Shell>, text: String, options: SearchOptions) -> u64 {
         let serial = self.latest.fetch_add(1, Ordering::SeqCst) + 1;
         let _ = self.asks.send(Ask {
             pane: shell.pane,
             serial,
             text,
+            options,
             target: shell,
         });
 
@@ -79,7 +81,7 @@ fn search_loop<T>(
     latest: &AtomicU64,
     lock: impl Fn(&T) -> MutexGuard<'_, Terminal>,
     step: impl Fn(&Terminal, &mut Searching) -> bool,
-    tell: impl Fn(PaneId, u64, usize),
+    tell: impl Fn(PaneId, u64, Option<usize>),
 ) {
     while let Ok(first) = wants.recv() {
         let ask = wants.try_iter().last().unwrap_or(first);
@@ -88,7 +90,24 @@ fn search_loop<T>(
             continue;
         }
 
-        let mut searching = Searching::new(&ask.text);
+        let mut searching = Searching::with(&ask.text, ask.options);
+
+        if !searching.is_valid() {
+            let mut terminal = lock(&ask.target);
+            let is_current = latest.load(Ordering::SeqCst) == ask.serial;
+
+            if is_current {
+                terminal.stop_searching();
+            }
+
+            MutexGuard::unlock_fair(terminal);
+
+            if is_current {
+                tell(ask.pane, ask.serial, None);
+            }
+
+            continue;
+        }
 
         loop {
             if latest.load(Ordering::SeqCst) != ask.serial {
@@ -109,7 +128,7 @@ fn search_loop<T>(
                 MutexGuard::unlock_fair(terminal);
 
                 if let Some(found) = done {
-                    tell(ask.pane, ask.serial, found);
+                    tell(ask.pane, ask.serial, Some(found));
                 }
 
                 break;
@@ -135,7 +154,7 @@ mod tests {
     use parking_lot::Mutex;
     use vibeterm_core::{CellSize, GridSize};
     use vibeterm_ui::PaneId;
-    use vibeterm_vt::{Colours, CursorShape, Settings, Terminal};
+    use vibeterm_vt::{Colours, CursorShape, SearchOptions, Settings, Terminal};
 
     use super::{Ask, search_loop};
 
@@ -197,6 +216,7 @@ mod tests {
             pane,
             serial: first,
             text: "alpha".to_owned(),
+            options: SearchOptions::default(),
             target: Arc::clone(&terminal),
         })
         .unwrap();
@@ -207,6 +227,7 @@ mod tests {
             pane,
             serial: second,
             text: "beta".to_owned(),
+            options: SearchOptions::default(),
             target: Arc::clone(&terminal),
         })
         .unwrap();
@@ -217,7 +238,7 @@ mod tests {
 
         let got: Vec<_> = results.iter().collect();
 
-        assert_eq!(got, [(pane, second, 2)]);
+        assert_eq!(got, [(pane, second, Some(2))]);
         assert_eq!(terminal.lock().matches().len(), 2);
     }
 
@@ -237,6 +258,7 @@ mod tests {
             pane,
             serial: first,
             text: "alpha".to_owned(),
+            options: SearchOptions::default(),
             target: Arc::clone(&terminal),
         })
         .unwrap();
@@ -264,6 +286,7 @@ mod tests {
                             pane,
                             serial: next,
                             text: "beta".to_owned(),
+                            options: SearchOptions::default(),
                             target: Arc::clone(&second_terminal),
                         });
                     }
@@ -281,7 +304,7 @@ mod tests {
 
         let got: Vec<_> = results.iter().collect();
 
-        assert_eq!(got, [(pane, first + 1, 2)]);
+        assert_eq!(got, [(pane, first + 1, Some(2))]);
         assert_eq!(terminal.lock().matches().len(), 2);
         assert!(pieces.load(Ordering::SeqCst) < 25);
     }
@@ -314,6 +337,7 @@ mod tests {
             pane,
             serial,
             text: "needle".to_owned(),
+            options: SearchOptions::default(),
             target: Arc::clone(&terminal),
         })
         .unwrap();
@@ -325,6 +349,54 @@ mod tests {
         worker.join().unwrap();
 
         assert!(results.try_iter().next().is_none());
+        assert!(terminal.lock().matches().is_empty());
+    }
+
+    #[test]
+    fn an_invalid_pattern_clears_matches_and_reports_none() {
+        let pane = PaneId::another();
+        let terminal = terminal_with("alpha\r\nbeta");
+        let latest = Arc::new(AtomicU64::new(0));
+        let (asks, wants) = channel::<Ask<Arc<Mutex<Terminal>>>>();
+        let (done, results) = channel();
+        let seen = Arc::clone(&latest);
+
+        terminal.lock().search("alpha");
+
+        assert_eq!(terminal.lock().matches().len(), 1);
+
+        let worker = thread::spawn(move || {
+            search_loop(
+                &wants,
+                &seen,
+                |terminal: &Arc<Mutex<Terminal>>| terminal.lock(),
+                |terminal, searching| terminal.search_up_to(searching, 8),
+                move |pane, serial, found| {
+                    let _ = done.send((pane, serial, found));
+                },
+            );
+        });
+
+        let serial = latest.fetch_add(1, Ordering::SeqCst) + 1;
+
+        asks.send(Ask {
+            pane,
+            serial,
+            text: "[unclosed".to_owned(),
+            options: SearchOptions {
+                is_regex: true,
+                ..SearchOptions::default()
+            },
+            target: Arc::clone(&terminal),
+        })
+        .unwrap();
+
+        drop(asks);
+        worker.join().unwrap();
+
+        let got: Vec<_> = results.iter().collect();
+
+        assert_eq!(got, [(pane, serial, None)]);
         assert!(terminal.lock().matches().is_empty());
     }
 }

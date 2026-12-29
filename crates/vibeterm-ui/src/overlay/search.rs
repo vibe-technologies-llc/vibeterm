@@ -3,9 +3,16 @@ use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
 use super::{Room, draw_field};
 use crate::{Entrance, Icon, Ink, Measure, Rect, Size, Sketch, TextField};
 
-const BESIDE: f32 = 360.0;
+const BESIDE: f32 = 440.0;
 const BUTTON: f32 = 26.0;
+const SWITCH_GAP: f32 = 3.0;
+const GROUP_GAP: f32 = 6.0;
 const UNLESS_TYPED: &str = "Search the scrollback";
+const SWITCHES: [(&str, Searched); 3] = [
+    ("Aa", Searched::ToggleCase),
+    ("W", Searched::ToggleWords),
+    (".*", Searched::ToggleRegex),
+];
 const STEPS: [(Icon, Searched); 3] = [
     (Icon::Up, Searched::Older),
     (Icon::Down, Searched::Newer),
@@ -17,6 +24,10 @@ pub struct Search {
     pub field: TextField,
     pub found: usize,
     pub shown: usize,
+    pub minds_case: bool,
+    pub whole_words: bool,
+    pub is_regex: bool,
+    pub is_invalid: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +36,9 @@ pub enum Searched {
     Older,
     Newer,
     Left,
+    ToggleCase,
+    ToggleWords,
+    ToggleRegex,
     Nothing,
 }
 
@@ -34,7 +48,7 @@ struct Laid {
     icon: Rect,
     field: Rect,
     told: Rect,
-    parts: [(Searched, Rect); 3],
+    parts: [(Searched, Rect); 6],
 }
 
 impl Search {
@@ -44,12 +58,30 @@ impl Search {
         }
 
         let shift = event.modifiers.has(Modifiers::SHIFT);
+        let alt_only = event.modifiers.has(Modifiers::ALT)
+            && !event.modifiers.has(Modifiers::CONTROL)
+            && !event.modifiers.has(Modifiers::SUPER);
 
         match event.key {
             Key::Escape => Searched::Left,
             Key::Enter | Key::Function(3) if shift => Searched::Newer,
             Key::Enter | Key::Function(3) | Key::Up => Searched::Older,
             Key::Down => Searched::Newer,
+
+            Key::Letter('c' | 'C') if alt_only => {
+                self.minds_case = !self.minds_case;
+                Searched::Changed
+            }
+
+            Key::Letter('w' | 'W') if alt_only => {
+                self.whole_words = !self.whole_words;
+                Searched::Changed
+            }
+
+            Key::Letter('r' | 'R') if alt_only => {
+                self.is_regex = !self.is_regex;
+                Searched::Changed
+            }
 
             _ => {
                 let before = self.field.text.clone();
@@ -82,32 +114,74 @@ impl Search {
     pub fn draw(&self, room: &Room, on: &mut Sketch<'_>) {
         let wear = *on.wear;
         let laid = self.laid_out(room, on.measure);
-        let faint = Ink::of(wear.faint, wear.raised);
+        let told_ink = if self.is_invalid {
+            Ink::of(wear.danger, wear.raised).small()
+        } else {
+            Ink::of(wear.faint, wear.raised).small()
+        };
+        let states = [self.minds_case, self.whole_words, self.is_regex];
+        let radius = on.of(6.0);
+        let pad = on.of(6.0);
 
         on.enter(Entrance::Search, (0.0, -6.0));
         on.card(laid.card, wear.raised, on.of(9.0));
         on.icon_within(laid.icon, 14.0, Icon::Search, wear.accent_ink, wear.raised);
         draw_field(&self.field, laid.field, UNLESS_TYPED, true, wear.raised, on);
-        on.right(laid.told, &self.told(), faint.small());
 
-        for ((_, rect), (icon, _)) in laid.parts.into_iter().zip(STEPS) {
-            on.icon_within(rect, 13.0, icon, wear.text, wear.raised);
+        if laid.told.width > 0.0 {
+            on.right(laid.told, &self.told(), told_ink);
+        }
+
+        for (((_, rect), (label, _)), is_on) in laid.parts[..3].iter().zip(SWITCHES).zip(states) {
+            let pill = Rect::new(
+                rect.x,
+                rect.y + pad,
+                rect.width,
+                (rect.height - 2.0 * pad).max(0.0),
+            );
+
+            if is_on {
+                on.fill(pill, wear.accent, radius);
+                on.middle(
+                    pill,
+                    label,
+                    Ink::of(wear.on_accent, wear.accent).small().bold(),
+                );
+            } else {
+                on.border(pill, wear.line, radius, on.thin());
+                on.middle(pill, label, Ink::of(wear.faint, wear.raised).small());
+            }
+        }
+
+        for ((_, rect), (icon, _)) in laid.parts[3..].iter().zip(STEPS) {
+            on.icon_within(*rect, 13.0, icon, wear.text, wear.raised);
         }
 
         on.entered();
     }
 
     fn told(&self) -> String {
-        match (self.field.text.is_empty(), self.found) {
-            (true, _) => String::new(),
-            (false, 0) => "none".to_owned(),
-            (false, found) => format!("{} of {found}", self.shown + 1),
+        if self.field.text.is_empty() {
+            String::new()
+        } else if self.is_invalid {
+            "not a pattern".to_owned()
+        } else if self.found == 0 {
+            "none".to_owned()
+        } else {
+            format!("{} of {}", self.shown + 1, self.found)
         }
     }
 
     fn laid_out(&self, room: &Room, measure: &Measure) -> Laid {
         let button = measure.of(BUTTON);
-        let told = measure.width_in(Size::Small, &self.told()) + measure.of(8.0);
+        let switch_gap = measure.of(SWITCH_GAP);
+        let group_gap = measure.of(GROUP_GAP);
+        let told_text = self.told();
+        let told_raw = if told_text.is_empty() {
+            0.0
+        } else {
+            measure.width_in(Size::Small, &told_text) + measure.of(8.0)
+        };
         let aside = measure.of(16.0);
         let width = measure
             .of(BESIDE)
@@ -127,17 +201,36 @@ impl Search {
             card.height,
         );
         let left = icon.right() + measure.of(8.0);
-        let first = card.right() - measure.of(5.0) - 3.0 * button;
+        let steps_first = card.right() - measure.of(5.0) - 3.0 * button;
+        let switches_width = 3.0 * button + 2.0 * switch_gap;
+
+        let switches_first = steps_first - group_gap - switches_width;
+        let available = (switches_first - left).max(0.0);
+        let told_width = told_raw.min(available);
+
+        let field_width = (available - told_width).max(0.0);
 
         Laid {
             card,
             icon,
-            field: Rect::new(left, card.y, (first - told - left).max(0.0), card.height),
-            told: Rect::new(first - told, card.y, told - measure.of(4.0), card.height),
+            field: Rect::new(left, card.y, field_width, card.height),
+            told: Rect::new(
+                left + field_width,
+                card.y,
+                (told_width - measure.of(4.0)).max(0.0),
+                card.height,
+            ),
             parts: std::array::from_fn(|place| {
-                let left = first + button * place as f32;
+                if place < 3 {
+                    let x = switches_first + (button + switch_gap) * place as f32;
 
-                (STEPS[place].1, Rect::new(left, card.y, button, card.height))
+                    (SWITCHES[place].1, Rect::new(x, card.y, button, card.height))
+                } else {
+                    let step = place - 3;
+                    let x = steps_first + button * step as f32;
+
+                    (STEPS[step].1, Rect::new(x, card.y, button, card.height))
+                }
             }),
         }
     }
@@ -227,5 +320,55 @@ mod tests {
                 .holds(composing.typed_at.unwrap().x, composing.typed_at.unwrap().y)
         );
         assert_eq!(composing.typed_at, resting.typed_at);
+    }
+
+    #[test]
+    fn each_switch_toggles_by_its_key_and_button_and_reports_an_invalid_pattern() {
+        let catalog = Catalog::shipped();
+        let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
+        let tabs = Tabs::with_one("one".to_owned());
+        let measure = measure();
+        let room = room(&tabs, None);
+        let mut search = Search::default();
+
+        for (letter, check) in [
+            ('c', (true, false, false)),
+            ('w', (true, true, false)),
+            ('r', (true, true, true)),
+        ] {
+            let key = KeyEvent::pressed(Key::Letter(letter), Modifiers::ALT);
+
+            assert_eq!(search.typed(&key), Searched::Changed);
+            assert_eq!(
+                (search.minds_case, search.whole_words, search.is_regex),
+                check
+            );
+            assert!(search.field.text.is_empty());
+        }
+
+        let laid = search.laid_out(&room, &measure);
+        let switch_hits: Vec<Option<Searched>> = laid
+            .parts
+            .into_iter()
+            .map(|(_, rect)| search.part_at(rect.x + 2.0, rect.y + 2.0, &room, &measure))
+            .collect();
+
+        assert!(switch_hits.contains(&Some(Searched::ToggleCase)));
+        assert!(switch_hits.contains(&Some(Searched::ToggleWords)));
+        assert!(switch_hits.contains(&Some(Searched::ToggleRegex)));
+
+        search.field.insert("[");
+        search.is_invalid = true;
+
+        let mut sketch = Sketch::new(&wear, &measure);
+
+        search.draw(&room, &mut sketch);
+
+        assert!(
+            sketch
+                .shapes
+                .iter()
+                .any(|shape| matches!(shape, Shape::Text { text, .. } if text == "not a pattern"))
+        );
     }
 }

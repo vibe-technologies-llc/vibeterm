@@ -49,6 +49,11 @@ kbvm = { version = "0.2.0", default-features = false, features = ["compose"] }
 parking_lot = { version = "0.13.0", default-features = false }
 png = { version = "0.18.1", default-features = false }
 pty-process = { version = "0.5.4", default-features = false }
+regex = {
+    version = "1.13.2",
+    default-features = false,
+    features = ["perf", "std", "unicode-case", "unicode-perl"]
+}
 rustix = {
     version = "1.1.7",
     default-features = false,

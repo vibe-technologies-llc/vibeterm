@@ -75,7 +75,7 @@ windows share one process, and a second launch opens a window in the first; `--a
 | `Ctrl+Shift+Space` | select with the keyboard: arrows or `hjkl`, `Shift` or `v` to select, `Enter` to copy |
 | `Ctrl+Shift+G`, `Ctrl+Shift+Y` | open, copy a link, a path or a commit by the letters shown on it |
 | `Ctrl+Shift+S` | open a tab on the host the `ssh` of this one is on |
-| `Ctrl+Shift+F` | search the scrollback |
+| `Ctrl+Shift+F` | search the scrollback (`Alt+C` case, `Alt+W` whole words, `Alt+R` regex) |
 | `Shift+PageUp`, `Shift+Home` | scroll back |
 | `Ctrl+Shift+Left`, `Ctrl+Shift+Right` | go to the prompt before, after |
 | `Ctrl+Shift+O` | copy the last command's output |

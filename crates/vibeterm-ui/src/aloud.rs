@@ -78,15 +78,34 @@ impl<T> Question<T> {
 
 impl Search {
     pub fn aloud(&self) -> Aloud {
-        let about = match self.found {
-            0 if self.field.text.is_empty() => String::new(),
-            0 => "nothing found".to_owned(),
-            found => format!("{} of {found}", self.shown + 1),
+        let status = if self.field.text.is_empty() {
+            String::new()
+        } else if self.is_invalid {
+            "not a pattern".to_owned()
+        } else if self.found == 0 {
+            "nothing found".to_owned()
+        } else {
+            format!("{} of {}", self.shown + 1, self.found)
         };
+        let mut parts = Vec::new();
+
+        if !status.is_empty() {
+            parts.push(status);
+        }
+
+        for (is_on, name) in [
+            (self.minds_case, "match case"),
+            (self.whole_words, "whole words"),
+            (self.is_regex, "regular expression"),
+        ] {
+            if is_on {
+                parts.push(format!("{name} on"));
+            }
+        }
 
         Aloud::of(Kind::Entry, "Search", "Search the scrollback")
             .holding(self.field.text.as_str())
-            .about(about)
+            .about(parts.join(", "))
     }
 }
 
@@ -148,5 +167,25 @@ mod tests {
         palette.insert("nothing of the kind");
 
         assert_eq!(palette.aloud().name, "Nothing found");
+    }
+
+    #[test]
+    fn search_aloud_tells_of_switches_and_an_invalid_pattern() {
+        let mut search = crate::Search {
+            minds_case: true,
+            whole_words: true,
+            is_regex: true,
+            is_invalid: true,
+            ..crate::Search::default()
+        };
+
+        search.field.insert("[");
+
+        let about = search.aloud().about;
+
+        assert!(about.contains("not a pattern"), "{about:?}");
+        assert!(about.contains("match case"), "{about:?}");
+        assert!(about.contains("whole words"), "{about:?}");
+        assert!(about.contains("regular expression"), "{about:?}");
     }
 }

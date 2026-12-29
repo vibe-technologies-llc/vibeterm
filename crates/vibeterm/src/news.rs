@@ -23,7 +23,7 @@ pub enum News {
     Found {
         pane: PaneId,
         serial: u64,
-        found: usize,
+        found: Option<usize>,
     },
     Sought(Box<Sought>),
     Saved(Box<Loaded>),

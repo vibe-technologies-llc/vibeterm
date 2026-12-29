@@ -1,6 +1,8 @@
 use std::time::{Duration, Instant};
 
-use vibeterm_vt::{By, Match, Point, Reason, Scroll, Searching, Terminal, View};
+use vibeterm_vt::{
+    By, Edge, Match, Point, Reason, Scroll, SearchOptions, Searching, Terminal, View,
+};
 
 use crate::{CELL, fed, feed, sized};
 
@@ -326,6 +328,195 @@ fn a_resize_or_clear_between_pieces_starts_the_search_again() {
     terminal.search("needle");
 
     assert_eq!(cleared, terminal.matches());
+}
+
+fn search_with_by_pieces(
+    terminal: &mut Terminal,
+    wanted: &str,
+    options: SearchOptions,
+    piece: usize,
+) -> Option<Vec<Match>> {
+    let mut searching = Searching::with(wanted, options);
+
+    if !searching.is_valid() {
+        terminal.stop_searching();
+        return None;
+    }
+
+    while terminal.search_up_to(&mut searching, piece) {}
+
+    let count = terminal.take_matches(searching);
+
+    assert_eq!(count, terminal.matches().len());
+    Some(terminal.matches().to_vec())
+}
+
+#[test]
+fn case_and_whole_words_hold_across_wraps_and_edges_of_a_line() {
+    let mut terminal = fed(6, 5, "cat\r\ncat_1 cat2\r\nmycat cat\r\nxxCat");
+
+    let case = SearchOptions {
+        minds_case: true,
+        ..SearchOptions::default()
+    };
+
+    assert_eq!(terminal.search_with("cat", case), Some(5));
+    assert_eq!(terminal.search_with("Cat", case), Some(1));
+
+    let words = SearchOptions {
+        whole_words: true,
+        ..SearchOptions::default()
+    };
+
+    assert_eq!(terminal.search_with("cat", words), Some(2));
+
+    let expected = terminal.matches().to_vec();
+
+    for piece in [1, 2, 3, 5, 6, 12] {
+        assert_eq!(
+            search_with_by_pieces(&mut terminal, "cat", words, piece),
+            Some(expected.clone()),
+            "piece {piece}"
+        );
+    }
+
+    let mut wrapped = fed(4, 4, "xxcat\r\ncatyy\r\n  cat");
+
+    assert_eq!(wrapped.search_with("cat", words), Some(1));
+    assert_eq!(wrapped.matches()[0].from, Edge { line: 4, column: 2 });
+    assert_eq!(wrapped.matches()[0].to, Edge { line: 5, column: 1 });
+
+    for piece in [1, 2, 3, 4, 8] {
+        assert_eq!(
+            search_with_by_pieces(&mut wrapped, "cat", words, piece),
+            Some(wrapped.matches().to_vec()),
+            "wrapped piece {piece}"
+        );
+    }
+}
+
+#[test]
+fn a_regex_matches_over_wraps_wide_and_combined_letters_and_respects_case_escapes() {
+    let mut terminal = fed(6, 4, "ab\u{0301}漢xy\r\nFoo bar\r\nfoo BAR");
+    let regex = SearchOptions {
+        is_regex: true,
+        ..SearchOptions::default()
+    };
+
+    assert_eq!(terminal.search_with("b\u{0301}漢x", regex), Some(1));
+    assert_eq!(
+        terminal.matches(),
+        &[Match {
+            from: Edge { line: 0, column: 1 },
+            to: Edge { line: 0, column: 5 },
+        }]
+    );
+
+    assert_eq!(terminal.search_with(r"\S+", regex), Some(5));
+    assert_eq!(terminal.search_with("foo", regex), Some(2));
+    assert_eq!(terminal.search_with("Foo", regex), Some(1));
+
+    let regex_case = SearchOptions {
+        minds_case: true,
+        is_regex: true,
+        ..SearchOptions::default()
+    };
+
+    assert_eq!(terminal.search_with("foo", regex_case), Some(1));
+
+    let regex_words = SearchOptions {
+        whole_words: true,
+        is_regex: true,
+        ..SearchOptions::default()
+    };
+    let mut words = fed(5, 4, "foobar foo\r\n_foo foo_ foo");
+
+    assert_eq!(words.search_with("foo", regex_words), Some(2));
+
+    let expected = words.matches().to_vec();
+
+    for piece in [1, 2, 3, 5, 10] {
+        assert_eq!(
+            search_with_by_pieces(&mut words, "foo", regex_words, piece),
+            Some(expected.clone()),
+            "regex words piece {piece}"
+        );
+    }
+}
+
+#[test]
+fn a_regex_in_pieces_of_any_size_finds_what_one_piece_finds_and_skips_empty_matches() {
+    let mut terminal = fed(5, 4, "aa123bb\r\ncc45dd\r\n漢e6f");
+    let regex = SearchOptions {
+        is_regex: true,
+        ..SearchOptions::default()
+    };
+
+    for pattern in [r"[a-z]+\d+", r"a*", r"^", r"$", r"a?", r"漢.6"] {
+        let expected_count = terminal.search_with(pattern, regex).unwrap();
+        let expected = terminal.matches().to_vec();
+
+        assert_eq!(expected_count, expected.len());
+        assert!(expected.iter().all(|found| found.from < found.to));
+
+        for piece in [1, 2, 3, 5, 7, 13] {
+            assert_eq!(
+                search_with_by_pieces(&mut terminal, pattern, regex, piece),
+                Some(expected.clone()),
+                "pattern {pattern:?} piece {piece}"
+            );
+        }
+    }
+
+    assert_eq!(terminal.search_with("^", regex), Some(0));
+    assert_eq!(terminal.search_with("a*", regex), Some(1));
+}
+
+#[test]
+fn an_invalid_or_oversized_regex_clears_matches_and_reports_invalid() {
+    let mut terminal = fed(20, 3, "alpha beta");
+    let regex = SearchOptions {
+        is_regex: true,
+        ..SearchOptions::default()
+    };
+
+    assert_eq!(terminal.search_with("alpha", regex), Some(1));
+    assert_eq!(terminal.search_with("[unclosed", regex), None);
+    assert!(terminal.matches().is_empty());
+
+    assert_eq!(terminal.search_with("beta", regex), Some(1));
+    assert_eq!(terminal.search_with("a{100000}", regex), None);
+    assert!(terminal.matches().is_empty());
+}
+
+#[test]
+fn a_regex_cuts_an_endless_wrapped_line_while_plain_text_does_not() {
+    let columns: u16 = 64;
+    let rows_needed = 1100;
+
+    let mut terminal = Terminal::new(
+        vibeterm_vt::Settings {
+            size: sized(columns, 4),
+            cell: CELL,
+            scrollback_lines: rows_needed + 20,
+            cursor: vibeterm_vt::CursorShape::Block,
+            cursor_blinks: false,
+        },
+        vibeterm_vt::Colours::default(),
+    );
+
+    let line = format!("{}needle\r\nafter", "x".repeat(66_000));
+
+    feed(&mut terminal, &line);
+
+    let regex = SearchOptions {
+        is_regex: true,
+        ..SearchOptions::default()
+    };
+
+    assert_eq!(terminal.search_with("needle", regex), Some(0));
+    assert_eq!(terminal.search_with("after", regex), Some(1));
+    assert_eq!(terminal.search("needle"), 1);
 }
 
 #[test]

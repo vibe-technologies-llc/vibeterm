@@ -1,10 +1,21 @@
 use std::mem;
 
+use regex::{Regex, RegexBuilder};
+
 use super::{Scroll, Terminal};
-use crate::{Edge, Match, Span};
+use crate::{Edge, Match, Row, Span};
 
 const CELLS_IN_A_PIECE: usize = 64 * 1024;
 const MOST_MATCHES: usize = 10_000;
+const MOST_REGEX_LINE_CELLS: usize = 64 * 1024;
+const PATTERN_SIZE_LIMIT: usize = 1 << 20;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SearchOptions {
+    pub minds_case: bool,
+    pub whole_words: bool,
+    pub is_regex: bool,
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Letter {
@@ -13,84 +24,335 @@ struct Letter {
     past: Edge,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct CellSpan {
+    byte_start: usize,
+    byte_end: usize,
+    at: Edge,
+    past: Edge,
+}
+
+#[derive(Clone, Debug, Default)]
+struct RegexLine {
+    text: String,
+    spans: Vec<CellSpan>,
+    is_cut: bool,
+}
+
+impl RegexLine {
+    fn clear(&mut self) {
+        self.text.clear();
+        self.spans.clear();
+        self.is_cut = false;
+    }
+
+    fn retain_from(&mut self, first: u64) {
+        let Some(keep) = self.spans.iter().position(|span| span.at.line >= first) else {
+            self.clear();
+            return;
+        };
+
+        if keep == 0 {
+            return;
+        }
+
+        let cut = self.spans[keep].byte_start;
+
+        self.text.drain(..cut);
+        self.spans.drain(..keep);
+
+        for span in &mut self.spans {
+            span.byte_start -= cut;
+            span.byte_end -= cut;
+        }
+    }
+
+    fn push_row(&mut self, line: u64, row: &Row) {
+        if self.is_cut {
+            return;
+        }
+
+        let used = if row.goes_on {
+            row.cells().len()
+        } else {
+            row.used()
+        };
+
+        for (column, cell) in (0..).zip(&row.cells()[..used]) {
+            if !matches!(cell.span, Span::One | Span::Two) {
+                continue;
+            }
+
+            if self.spans.len() >= MOST_REGEX_LINE_CELLS {
+                self.is_cut = true;
+                break;
+            }
+
+            let byte_start = self.text.len();
+
+            self.text.push(cell.letter);
+
+            if let Some(more) = row.more(column) {
+                self.text.push_str(&more.joined);
+            }
+
+            let byte_end = self.text.len();
+
+            self.spans.push(CellSpan {
+                byte_start,
+                byte_end,
+                at: Edge { line, column },
+                past: Edge {
+                    line,
+                    column: column + 1 + u16::from(cell.span == Span::Two),
+                },
+            });
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Matcher {
+    Empty,
+    Invalid,
+    Plain {
+        wanted: Vec<char>,
+        minds_case: bool,
+        carry: Vec<Letter>,
+        prev_was_word: bool,
+    },
+    Regex {
+        pattern: Regex,
+        line: RegexLine,
+    },
+}
+
 #[derive(Clone, Debug)]
 pub struct Searching {
-    wanted: Vec<char>,
-    minds_case: bool,
+    matcher: Matcher,
+    whole_words: bool,
     era: Option<u64>,
     next_line: u64,
     end: u64,
-    carry: Vec<Letter>,
     matches: Vec<Match>,
 }
 
 impl Searching {
     pub fn new(wanted: &str) -> Self {
-        let minds_case = wanted.chars().any(char::is_uppercase);
-        let wanted = wanted
-            .chars()
-            .map(|letter| fold(letter, minds_case))
-            .collect();
+        Self::with(wanted, SearchOptions::default())
+    }
+
+    pub fn with(wanted: &str, options: SearchOptions) -> Self {
+        let matcher = if wanted.is_empty() {
+            Matcher::Empty
+        } else if options.is_regex {
+            let minds_case = options.minds_case || has_typed_capital(wanted);
+
+            RegexBuilder::new(wanted)
+                .case_insensitive(!minds_case)
+                .size_limit(PATTERN_SIZE_LIMIT)
+                .dfa_size_limit(PATTERN_SIZE_LIMIT)
+                .build()
+                .map_or(Matcher::Invalid, |pattern| Matcher::Regex {
+                    pattern,
+                    line: RegexLine::default(),
+                })
+        } else {
+            let minds_case = options.minds_case || wanted.chars().any(char::is_uppercase);
+            let wanted = wanted
+                .chars()
+                .map(|letter| fold(letter, minds_case))
+                .collect();
+
+            Matcher::Plain {
+                wanted,
+                minds_case,
+                carry: Vec::new(),
+                prev_was_word: false,
+            }
+        };
 
         Self {
-            wanted,
-            minds_case,
+            matcher,
+            whole_words: options.whole_words,
             era: None,
             next_line: 0,
             end: 0,
-            carry: Vec::new(),
             matches: Vec::new(),
         }
     }
 
-    fn folded(&self, letter: char) -> char {
-        fold(letter, self.minds_case)
+    pub fn is_valid(&self) -> bool {
+        !matches!(self.matcher, Matcher::Invalid)
     }
 
-    fn find_in(&mut self, letters: &[Letter]) -> usize {
-        let length = self.wanted.len();
-        let mut place = 0;
-
-        while place + length <= letters.len() {
-            let is_here = letters[place..]
-                .iter()
-                .zip(&self.wanted)
-                .all(|(seen, wanted)| seen.letter == *wanted);
-
-            if !is_here {
-                place += 1;
-                continue;
+    fn reset_carry(&mut self) {
+        match &mut self.matcher {
+            Matcher::Plain {
+                carry,
+                prev_was_word,
+                ..
+            } => {
+                carry.clear();
+                *prev_was_word = false;
             }
 
-            self.matches.push(Match {
-                from: letters[place].at,
-                to: letters[place + length - 1].past,
-            });
-            place += length;
+            Matcher::Regex { line, .. } => line.clear(),
+            Matcher::Empty | Matcher::Invalid => {}
         }
+    }
 
-        if self.matches.len() > MOST_MATCHES * 2 {
-            let over = self.matches.len() - MOST_MATCHES;
+    fn retain_from(&mut self, first: u64) {
+        match &mut self.matcher {
+            Matcher::Plain {
+                carry,
+                prev_was_word,
+                ..
+            } => {
+                let before = carry.len();
 
-            self.matches.drain(..over);
+                carry.retain(|letter| letter.at.line >= first);
+
+                if carry.len() < before {
+                    *prev_was_word = false;
+                }
+            }
+
+            Matcher::Regex { line, .. } => line.retain_from(first),
+            Matcher::Empty | Matcher::Invalid => {}
         }
+    }
 
-        place
+    fn finish_line(&mut self) {
+        match &mut self.matcher {
+            Matcher::Plain {
+                wanted,
+                carry,
+                prev_was_word,
+                ..
+            } => {
+                if !carry.is_empty() {
+                    find_plain(
+                        wanted,
+                        self.whole_words,
+                        carry,
+                        prev_was_word,
+                        true,
+                        &mut self.matches,
+                    );
+                    carry.clear();
+                }
+
+                *prev_was_word = false;
+            }
+
+            Matcher::Regex { pattern, line } => {
+                find_regex(pattern, line, self.whole_words, &mut self.matches);
+                line.clear();
+            }
+
+            Matcher::Empty | Matcher::Invalid => {}
+        }
+    }
+
+    fn push_row(&mut self, line_number: u64, row: &Row) {
+        match &mut self.matcher {
+            Matcher::Plain {
+                minds_case, carry, ..
+            } => {
+                let used = if row.goes_on {
+                    row.cells().len()
+                } else {
+                    row.used()
+                };
+
+                for (column, cell) in (0..).zip(&row.cells()[..used]) {
+                    if matches!(cell.span, Span::One | Span::Two) {
+                        let at = Edge {
+                            line: line_number,
+                            column,
+                        };
+                        let past = Edge {
+                            line: line_number,
+                            column: column + 1 + u16::from(cell.span == Span::Two),
+                        };
+
+                        carry.push(Letter {
+                            letter: fold(cell.letter, *minds_case),
+                            at,
+                            past,
+                        });
+                    }
+                }
+            }
+
+            Matcher::Regex { line, .. } => line.push_row(line_number, row),
+            Matcher::Empty | Matcher::Invalid => {}
+        }
+    }
+
+    fn flush_piece(&mut self, at_end: bool) {
+        match &mut self.matcher {
+            Matcher::Plain {
+                wanted,
+                carry,
+                prev_was_word,
+                ..
+            } => {
+                if carry.is_empty() {
+                    return;
+                }
+
+                let mut letters = mem::take(carry);
+
+                let left = find_plain(
+                    wanted,
+                    self.whole_words,
+                    &letters,
+                    prev_was_word,
+                    at_end,
+                    &mut self.matches,
+                );
+
+                if !at_end {
+                    *carry = letters.split_off(left);
+                }
+            }
+
+            Matcher::Regex { pattern, line } => {
+                if at_end {
+                    find_regex(pattern, line, self.whole_words, &mut self.matches);
+                    line.clear();
+                }
+            }
+
+            Matcher::Empty | Matcher::Invalid => {}
+        }
     }
 }
 
 impl Terminal {
     pub fn search(&mut self, wanted: &str) -> usize {
+        self.search_with(wanted, SearchOptions::default())
+            .unwrap_or(0)
+    }
+
+    pub fn search_with(&mut self, wanted: &str, options: SearchOptions) -> Option<usize> {
         if wanted.is_empty() {
             self.stop_searching();
-            return 0;
+            return Some(0);
         }
 
-        let mut searching = Searching::new(wanted);
+        let mut searching = Searching::with(wanted, options);
+
+        if !searching.is_valid() {
+            self.stop_searching();
+            return None;
+        }
 
         while self.search_a_piece(&mut searching) {}
 
-        self.take_matches(searching)
+        Some(self.take_matches(searching))
     }
 
     pub fn search_a_piece(&self, searching: &mut Searching) -> bool {
@@ -98,7 +360,7 @@ impl Terminal {
     }
 
     pub fn search_up_to(&self, searching: &mut Searching, cells: usize) -> bool {
-        if searching.wanted.is_empty() {
+        if matches!(searching.matcher, Matcher::Empty | Matcher::Invalid) {
             searching.matches.clear();
             return false;
         }
@@ -111,12 +373,12 @@ impl Terminal {
             searching.next_line = first;
             searching.end = self.line_past_the_screen();
             searching.matches.clear();
-            searching.carry.clear();
+            searching.reset_carry();
         } else if searching.next_line < first {
             searching.next_line = first;
-            searching.carry.clear();
+            searching.reset_carry();
         } else {
-            searching.carry.retain(|letter| letter.at.line >= first);
+            searching.retain_from(first);
         }
 
         let end = searching.end;
@@ -125,7 +387,6 @@ impl Terminal {
             return false;
         }
 
-        let mut letters = mem::take(&mut searching.carry);
         let mut seen = 0;
 
         while searching.next_line < end && seen < cells {
@@ -134,48 +395,28 @@ impl Terminal {
             searching.next_line += 1;
 
             let Some(row) = self.row_of(line) else {
-                searching.find_in(&letters);
-                letters.clear();
+                searching.finish_line();
                 continue;
             };
 
             seen += row.cells().len();
-
-            for (column, cell) in (0..).zip(row.cells()) {
-                if matches!(cell.span, Span::One | Span::Two) {
-                    let at = Edge { line, column };
-                    let past = Edge {
-                        line,
-                        column: column + 1 + u16::from(cell.span == Span::Two),
-                    };
-
-                    letters.push(Letter {
-                        letter: searching.folded(cell.letter),
-                        at,
-                        past,
-                    });
-                }
-            }
+            searching.push_row(line, &row);
 
             if !row.goes_on {
-                searching.find_in(&letters);
-                letters.clear();
+                searching.finish_line();
             }
         }
 
-        if !letters.is_empty() {
-            let left = searching.find_in(&letters);
+        let at_end = searching.next_line >= end;
 
-            if searching.next_line < end {
-                searching.carry = letters.split_off(left);
-            }
-        }
-
-        searching.next_line < end
+        searching.flush_piece(at_end);
+        !at_end
     }
 
     pub fn take_matches(&mut self, mut searching: Searching) -> usize {
-        if searching.wanted.is_empty() || searching.era != Some(self.lines_era) {
+        if matches!(searching.matcher, Matcher::Empty | Matcher::Invalid)
+            || searching.era != Some(self.lines_era)
+        {
             self.matches.clear();
             self.match_shown = 0;
             return 0;
@@ -249,6 +490,149 @@ impl Terminal {
             self.history.first_line()
         }
     }
+}
+
+fn find_plain(
+    wanted: &[char],
+    whole_words: bool,
+    letters: &[Letter],
+    prev_was_word: &mut bool,
+    is_line_end: bool,
+    matches: &mut Vec<Match>,
+) -> usize {
+    let length = wanted.len();
+    let mut place = 0;
+
+    while place + length <= letters.len() {
+        if whole_words && !is_line_end && place + length == letters.len() {
+            break;
+        }
+
+        let is_here = letters[place..]
+            .iter()
+            .zip(wanted)
+            .all(|(seen, wanted)| seen.letter == *wanted);
+
+        if !is_here {
+            place += 1;
+            continue;
+        }
+
+        if whole_words {
+            let left_is_word = if place > 0 {
+                is_word_letter(letters[place - 1].letter)
+            } else {
+                *prev_was_word
+            };
+            let right_is_word = letters
+                .get(place + length)
+                .is_some_and(|letter| is_word_letter(letter.letter));
+
+            if left_is_word || right_is_word {
+                place += 1;
+                continue;
+            }
+        }
+
+        matches.push(Match {
+            from: letters[place].at,
+            to: letters[place + length - 1].past,
+        });
+        place += length;
+    }
+
+    trim_matches(matches);
+
+    if is_line_end {
+        *prev_was_word = false;
+    } else if place > 0 {
+        *prev_was_word = is_word_letter(letters[place - 1].letter);
+    }
+
+    place
+}
+
+fn find_regex(pattern: &Regex, line: &RegexLine, whole_words: bool, matches: &mut Vec<Match>) {
+    if line.spans.is_empty() {
+        return;
+    }
+
+    for found in pattern.find_iter(&line.text) {
+        if found.is_empty() {
+            continue;
+        }
+
+        if whole_words {
+            let left_is_word = line.text[..found.start()]
+                .chars()
+                .next_back()
+                .is_some_and(is_word_letter);
+            let right_is_word = line.text[found.end()..]
+                .chars()
+                .next()
+                .is_some_and(is_word_letter);
+
+            if left_is_word || right_is_word {
+                continue;
+            }
+        }
+
+        let first = line
+            .spans
+            .partition_point(|span| span.byte_end <= found.start());
+        let last = line
+            .spans
+            .partition_point(|span| span.byte_start < found.end())
+            .saturating_sub(1);
+
+        if first <= last && last < line.spans.len() {
+            matches.push(Match {
+                from: line.spans[first].at,
+                to: line.spans[last].past,
+            });
+        }
+    }
+
+    trim_matches(matches);
+}
+
+fn trim_matches(matches: &mut Vec<Match>) {
+    if matches.len() > MOST_MATCHES * 2 {
+        let over = matches.len() - MOST_MATCHES;
+
+        matches.drain(..over);
+    }
+}
+
+fn is_word_letter(letter: char) -> bool {
+    letter.is_alphanumeric() || letter == '_'
+}
+
+fn has_typed_capital(pattern: &str) -> bool {
+    let mut chars = pattern.chars().peekable();
+
+    while let Some(letter) = chars.next() {
+        if letter == '\\' {
+            if let Some(escaped) = chars.next()
+                && matches!(escaped, 'p' | 'P')
+                && chars.peek() == Some(&'{')
+            {
+                for inside in chars.by_ref() {
+                    if inside == '}' {
+                        break;
+                    }
+                }
+            }
+
+            continue;
+        }
+
+        if letter.is_uppercase() {
+            return true;
+        }
+    }
+
+    false
 }
 
 fn fold(letter: char, minds_case: bool) -> char {

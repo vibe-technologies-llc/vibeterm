@@ -3,7 +3,7 @@ use std::sync::Arc;
 use vibeterm_config::Action;
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
 use vibeterm_ui::{Answer, PaneId, Question, Search, Searched, Side, columns};
-use vibeterm_vt::{Pasting, Scroll, laid_bare, pasted, typed};
+use vibeterm_vt::{Pasting, Scroll, SearchOptions, laid_bare, pasted, typed};
 use vibeterm_wayland::Clipboard;
 
 use super::{App, Asking, PasteWarning, Searching};
@@ -401,17 +401,41 @@ impl App {
         self.is_stale = true;
 
         match searched {
+            Searched::ToggleCase => {
+                search.minds_case = !search.minds_case;
+                self.search_on(Searched::Changed);
+            }
+
+            Searched::ToggleWords => {
+                search.whole_words = !search.whole_words;
+                self.search_on(Searched::Changed);
+            }
+
+            Searched::ToggleRegex => {
+                search.is_regex = !search.is_regex;
+                self.search_on(Searched::Changed);
+            }
+
             Searched::Changed => {
+                let options = SearchOptions {
+                    minds_case: search.minds_case,
+                    whole_words: search.whole_words,
+                    is_regex: search.is_regex,
+                };
+
+                self.search_options = options;
+
                 if search.field.text.is_empty() {
                     self.searcher.stop();
                     self.searching = None;
                     shell.terminal().stop_searching();
                     search.found = 0;
                     search.shown = 0;
+                    search.is_invalid = false;
                     self.stage.touched(shell.pane);
                 } else {
                     let pane = shell.pane;
-                    let serial = self.searcher.ask(shell, search.field.text.clone());
+                    let serial = self.searcher.ask(shell, search.field.text.clone(), options);
 
                     self.searching = Some(Searching {
                         pane,
@@ -437,7 +461,12 @@ impl App {
         }
     }
 
-    pub(super) fn take_what_was_searched(&mut self, pane: PaneId, serial: u64, found: usize) {
+    pub(super) fn take_what_was_searched(
+        &mut self,
+        pane: PaneId,
+        serial: u64,
+        found: Option<usize>,
+    ) {
         let Some(searching) = self
             .searching
             .take_if(|searching| searching.pane == pane && searching.serial == serial)
@@ -456,15 +485,26 @@ impl App {
             return;
         };
 
-        search.found = found;
-        search.shown = 0;
+        match found {
+            Some(found) => {
+                search.is_invalid = false;
+                search.found = found;
+                search.shown = 0;
 
-        if found > 0 && searching.steps != 0 {
-            let is_forward = searching.steps > 0;
-            let mut terminal = shell.terminal();
+                if found > 0 && searching.steps != 0 {
+                    let is_forward = searching.steps > 0;
+                    let mut terminal = shell.terminal();
 
-            for _ in 0..searching.steps.unsigned_abs() {
-                search.shown = terminal.next_match(is_forward);
+                    for _ in 0..searching.steps.unsigned_abs() {
+                        search.shown = terminal.next_match(is_forward);
+                    }
+                }
+            }
+
+            None => {
+                search.is_invalid = true;
+                search.found = 0;
+                search.shown = 0;
             }
         }
 
@@ -567,7 +607,12 @@ impl App {
             .shell()
             .and_then(|shell| shell.terminal().selected_text())
             .filter(|text| !text.contains('\n'));
-        let mut search = Search::default();
+        let mut search = Search {
+            minds_case: self.search_options.minds_case,
+            whole_words: self.search_options.whole_words,
+            is_regex: self.search_options.is_regex,
+            ..Search::default()
+        };
 
         self.leave_the_palette();
         self.leave_the_settings();

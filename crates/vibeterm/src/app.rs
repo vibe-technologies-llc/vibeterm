@@ -43,7 +43,7 @@ use vibeterm_ui::{
     Working, draw_what_is_pulled,
 };
 use vibeterm_vk::Wanted;
-use vibeterm_vt::{Colours, Event as Said};
+use vibeterm_vt::{Colours, Event as Said, SearchOptions};
 use vibeterm_wayland::{
     Arrived, Can, Clipboard, Configured, Event, PointerShape, SCALE_ONE, Shown, Source, States,
     Window,
@@ -190,6 +190,7 @@ struct App {
     question: Option<Question<Asking>>,
     search: Option<Search>,
     searching: Option<Searching>,
+    search_options: SearchOptions,
     palette: Option<Palette<Choice>>,
     panel: Option<Box<Panel>>,
     panel_aside: Option<Box<Panel>>,
@@ -536,6 +537,7 @@ impl App {
             question: None,
             search: None,
             searching: None,
+            search_options: SearchOptions::default(),
             palette: None,
             is_hidden: false,
             is_focused: false,
