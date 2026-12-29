@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use vibeterm_config::{CursorMotion, CursorSpeed};
 use vibeterm_render::CursorPath;
@@ -25,11 +25,44 @@ struct Going {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-pub struct CursorGlide(Option<Going>);
+pub struct CursorGlide {
+    going: Option<Going>,
+    waits_since: Option<Instant>,
+}
 
 impl CursorGlide {
     pub fn forget(&mut self) {
-        self.0 = None;
+        *self = Self::default();
+    }
+
+    pub fn wait_for_a_prompt(
+        &mut self,
+        longest: Option<Duration>,
+        to: (f32, f32),
+        now: Instant,
+    ) -> Option<CursorPath> {
+        let Some(longest) = longest else {
+            self.waits_since = None;
+            return None;
+        };
+
+        let since = *self.waits_since.get_or_insert(now);
+        let going = self.going.as_mut()?;
+
+        if going.to == to || now.saturating_duration_since(since) >= longest {
+            return None;
+        }
+
+        going.head = going.to;
+        going.tail = going.to;
+        going.last = None;
+
+        let from_there = (going.to.0 - to.0, going.to.1 - to.1);
+
+        Some(CursorPath {
+            head: from_there,
+            tail: from_there,
+        })
     }
 
     pub fn go_to(
@@ -52,7 +85,7 @@ impl CursorGlide {
             to,
             last: None,
         };
-        let going = self.0.get_or_insert(settled);
+        let going = self.going.get_or_insert(settled);
 
         let is_resting = going.last.is_none();
         let is_a_small_step =
@@ -231,6 +264,50 @@ mod tests {
                 )
                 .is_some()
         );
+    }
+
+    #[test]
+    fn a_cursor_waits_where_it_was_for_the_prompt_that_follows_a_clear() {
+        const HOME: (f32, f32) = (0.0, 0.0);
+        const PROMPT: (f32, f32) = (300.0, 0.0);
+        const LONGEST: Option<Duration> = Some(Duration::from_millis(150));
+
+        let start = Instant::now();
+        let mut glide = CursorGlide::default();
+        let go_to = |glide: &mut CursorGlide, to, frame| {
+            glide.go_to(
+                to,
+                10.0,
+                CursorMotion::Glide,
+                CursorSpeed::Normal,
+                start + frame * FRAME,
+            )
+        };
+
+        go_to(&mut glide, PROMPT, 0);
+
+        for frame in 1..5 {
+            let waiting = glide.wait_for_a_prompt(LONGEST, HOME, start + frame * FRAME);
+
+            assert_eq!(waiting.unwrap().head, PROMPT);
+        }
+
+        assert_eq!(
+            glide.wait_for_a_prompt(None, PROMPT, start + 5 * FRAME),
+            None
+        );
+        assert_eq!(go_to(&mut glide, PROMPT, 5), None);
+
+        assert!(
+            glide
+                .wait_for_a_prompt(LONGEST, HOME, start + 6 * FRAME)
+                .is_some()
+        );
+        assert_eq!(
+            glide.wait_for_a_prompt(LONGEST, HOME, start + 30 * FRAME),
+            None
+        );
+        assert!(go_to(&mut glide, HOME, 30).is_some());
     }
 
     #[test]

@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use vibeterm_config::CursorMotion;
 use vibeterm_core::{CellSize, GridSize};
 use vibeterm_font::Fonts;
 use vibeterm_render::{CursorLook, CursorPath, Renderer, Scene, Screen};
@@ -548,6 +549,16 @@ impl Drawing {
             f32::from(cursor.at.row) * cell.height.get() as f32,
         );
 
+        let longest = if frame.motions.cursor == CursorMotion::None {
+            None
+        } else {
+            longest_wait_for_a_prompt(&seat.view, cursor.at)
+        };
+
+        if let Some(waiting) = seat.glide.wait_for_a_prompt(longest, at, now) {
+            return Some(waiting);
+        }
+
         seat.glide.go_to(
             at,
             cell.width.get() as f32,
@@ -585,6 +596,27 @@ impl Drawing {
             CursorLook::Hidden
         }
     }
+}
+
+fn longest_wait_for_a_prompt(view: &View, at: vibeterm_core::Position) -> Option<Duration> {
+    const ON_A_CLEARED_SCREEN: Duration = Duration::from_millis(150);
+    const ON_A_NEW_LINE: Duration = Duration::from_millis(40);
+
+    let is_blank = |row: u16| {
+        view.rows
+            .get(usize::from(row))
+            .is_none_or(|seen| seen.row.is_blank())
+    };
+
+    if view.is_alternate || at.column != 0 || !is_blank(at.row) {
+        return None;
+    }
+
+    if at.row == 0 && (0..view.size.rows.get()).all(is_blank) {
+        return Some(ON_A_CLEARED_SCREEN);
+    }
+
+    Some(ON_A_NEW_LINE)
 }
 
 const fn moment_of(frame: &Frame, now: Instant) -> Moment {

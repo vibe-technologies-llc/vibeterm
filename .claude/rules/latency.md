@@ -100,7 +100,8 @@ started. Loading the driver is more than half of what is left, and nothing here 
   and the sweeping progress bar ask for the next frame only while they move, and only by the callback.
   `takes_its_turn` never spends on them the frame a key is owed. A frame of motion already handed over can
   still cost a key one refresh, so a cursor that moves by a letter or two moves at once (`CursorGlide`), and
-  only a jump glides. It never glides in a pane that is itself on its way.
+  only a jump glides. It never glides in a pane that is itself on its way. After a clear or a new line the cursor stays
+  where it was seen until the prompt is there (`wait_for_a_prompt`), and then goes straight to its place; the letters wait for nothing.
 - **A synchronized update (mode 2026) is never seen half done.** `Shell::look` waits for its end, at most
   150 ms from its start. `Terminal::read` pauses at the end of one so that a program sending them back to
   back cannot keep every frame from being taken.
