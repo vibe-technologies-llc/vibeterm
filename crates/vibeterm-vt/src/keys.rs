@@ -90,7 +90,7 @@ fn as_kitty(event: &KeyEvent, modes: &Modes, flags: u8) -> Option<Vec<u8>> {
         (_, Some(kind)) => format!("{}:{kind}", u32::from(modifiers.bits()) + 1),
     };
 
-    let sequence = match shape_of(event.key)? {
+    let sequence = match shape_of(event.key, true)? {
         Shape::Letter(last) => {
             let last = char::from(last);
 
@@ -209,7 +209,7 @@ fn as_xterm(event: &KeyEvent, modes: &Modes, other_keys: u8) -> Option<Vec<u8>> 
 
         Key::Keypad(_) if has_text(event) => after_escape(event.text.as_bytes()),
 
-        key => match shape_of(as_on_the_main_block(key))? {
+        key => match shape_of(as_on_the_main_block(key), false)? {
             Shape::Letter(last) => {
                 let last = char::from(last);
                 let is_function = matches!(key, Key::Function(_));
@@ -319,7 +319,7 @@ const fn as_on_the_main_block(key: Key) -> Key {
     }
 }
 
-fn shape_of(key: Key) -> Option<Shape> {
+fn shape_of(key: Key, is_kitty: bool) -> Option<Shape> {
     Some(match key {
         Key::Letter(letter) => Shape::Code(u32::from(letter)),
         Key::Escape => Shape::Code(27),
@@ -338,7 +338,8 @@ fn shape_of(key: Key) -> Option<Shape> {
         Key::End => Shape::Letter(b'F'),
         Key::Function(1) => Shape::Letter(b'P'),
         Key::Function(2) => Shape::Letter(b'Q'),
-        Key::Function(3) => Shape::Tilde(13),
+        Key::Function(3) if is_kitty => Shape::Tilde(13),
+        Key::Function(3) => Shape::Letter(b'R'),
         Key::Function(4) => Shape::Letter(b'S'),
         Key::Function(5) => Shape::Tilde(15),
         Key::Function(number @ 6..=10) => Shape::Tilde(number + 11),
@@ -473,6 +474,8 @@ mod tests {
             (Key::PageUp, CONTROL, "\x1b[5;5~"),
             (Key::Function(1), NONE, "\x1bOP"),
             (Key::Function(1), SHIFT, "\x1b[1;2P"),
+            (Key::Function(3), NONE, "\x1bOR"),
+            (Key::Function(3), SHIFT, "\x1b[1;2R"),
             (Key::Function(5), NONE, "\x1b[15~"),
             (Key::Function(6), NONE, "\x1b[17~"),
             (Key::Function(10), NONE, "\x1b[21~"),
@@ -531,6 +534,9 @@ mod tests {
         assert_eq!(pressed(Key::Escape, NONE, 1), "\x1b[27u");
         assert_eq!(pressed(Key::Tab, SHIFT, 1), "\x1b[9;2u");
         assert_eq!(pressed(Key::Function(3), NONE, 1), "\x1b[13~");
+        assert_eq!(pressed(Key::Function(3), SHIFT, 1), "\x1b[13;2~");
+        assert_eq!(pressed(Key::Function(3), NONE, 0b10), "\x1b[13~");
+        assert_eq!(pressed(Key::Function(3), CONTROL, 0b10), "\x1b[13;5~");
         assert_eq!(pressed(Key::Function(13), NONE, 1), "\x1b[57376u");
         assert_eq!(said(&letter('a', NONE), 1, 0), "a");
         assert_eq!(said(&letter('a', SHIFT), 1, 0), "A");
