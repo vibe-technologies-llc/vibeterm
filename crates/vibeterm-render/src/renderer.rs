@@ -70,6 +70,7 @@ pub struct Screen<'a> {
     pub moved: (f32, f32),
     pub veil: f32,
     pub lit: f32,
+    pub together: f32,
     pub is_over: bool,
     pub cursor: CursorLook,
     pub cursor_path: Option<CursorPath>,
@@ -677,9 +678,13 @@ impl Renderer {
         let start = self.loose.len();
         let radius = screen.rounding(scene.carded * self.scale);
         let shown = scene.carded * (1.0 - screen.veil);
+        let plain = (1.0 - screen.lit).min(1.0 - screen.together).max(0.0);
+        let focused = (screen.lit * (1.0 - screen.together)).max(0.0);
+
         let edges = [
-            (scene.wear.line, 1.0, 1.0 - screen.lit),
-            (scene.wear.accent, LIT, screen.lit),
+            (scene.wear.line, 1.0, plain),
+            (scene.wear.accent, LIT, focused),
+            (scene.wear.together, LIT, screen.together),
         ];
 
         self.loose.extend(

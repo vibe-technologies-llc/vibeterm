@@ -149,6 +149,7 @@ impl Stand {
                 moved: self.moved,
                 veil: self.veil,
                 lit: self.lit,
+                together: 0.0,
                 is_over: false,
                 cursor: CursorLook::Solid,
                 cursor_path: self.cursor_path,
