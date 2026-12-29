@@ -22,6 +22,7 @@ use wayland_client::{
         wl_registry::{self, WlRegistry},
         wl_seat::{self, WlSeat},
         wl_surface::{self, WlSurface},
+        wl_touch::{self, WlTouch},
     },
 };
 use wayland_protocols::{
@@ -73,6 +74,7 @@ use crate::{
     carrying::OfATab,
     clerk::Clerk,
     keyboard::{Keys, SetTo, Weights},
+    touch::Touch,
     window::SCALE_ONE,
 };
 
@@ -110,6 +112,7 @@ pub struct State {
     pub(crate) every: Option<Duration>,
     pub(crate) delay: Duration,
     pub(crate) pointer: Option<WlPointer>,
+    pub(crate) touch: Option<WlTouch>,
     pub(crate) shapes: Option<WpCursorShapeManagerV1>,
     pub(crate) shape: Option<WpCursorShapeDeviceV1>,
     pub(crate) entered: u32,
@@ -123,6 +126,7 @@ pub struct State {
     pub(crate) waker: Waker,
     pending: Configured,
     scrolled: Scrolled,
+    touched: Touch,
     pub(crate) pressed: u32,
     pub(crate) carrier: Option<Carrier>,
     pub(crate) has_dropped: bool,
@@ -143,6 +147,7 @@ impl State {
             every: None,
             delay: Duration::from_millis(600),
             pointer: None,
+            touch: None,
             shapes: None,
             shape: None,
             entered: 0,
@@ -156,6 +161,7 @@ impl State {
             waker,
             pending: Configured::default(),
             scrolled: Scrolled::default(),
+            touched: Touch::default(),
             pressed: 0,
             carrier: None,
             has_dropped: false,
@@ -176,6 +182,10 @@ impl State {
 
         if let Some(pointer) = self.pointer.take() {
             pointer.release();
+        }
+
+        if let Some(touch) = self.touch.take() {
+            touch.release();
         }
 
         if let Some(keyboard) = self.keyboard.take() {
@@ -439,6 +449,18 @@ impl Dispatch<WlSeat, ()> for State {
 
             pointer.release();
         }
+
+        if has.contains(wl_seat::Capability::Touch) {
+            if state.touch.is_none() {
+                state.touch = Some(seat.get_touch(queue, ()));
+            }
+        } else if let Some(touch) = state.touch.take() {
+            if let Some(cancelled) = state.touched.cancel() {
+                state.events.push(Event::Touch(cancelled));
+            }
+
+            touch.release();
+        }
     }
 }
 
@@ -676,6 +698,61 @@ impl Dispatch<WlPointer, ()> for State {
             } => state.scrolled.has_stopped = true,
 
             wl_pointer::Event::Frame => state.scroll(),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlTouch, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &WlTouch,
+        event: wl_touch::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_touch::Event::Down {
+                serial,
+                time,
+                surface,
+                id,
+                x,
+                y,
+            } => {
+                let is_ours = state.is_ours(&surface);
+
+                if is_ours {
+                    state.serial = serial;
+                    state.pressed = serial;
+                }
+
+                state.touched.down(id, x, y, time, is_ours);
+            }
+
+            wl_touch::Event::Up { serial, id, .. } => {
+                if state.touched.up(id) {
+                    state.serial = serial;
+                }
+            }
+
+            wl_touch::Event::Motion { id, x, y, .. } => {
+                state.touched.moved(id, x, y);
+            }
+
+            wl_touch::Event::Frame => {
+                state
+                    .events
+                    .extend(state.touched.frame().into_iter().map(Event::Touch));
+            }
+
+            wl_touch::Event::Cancel => {
+                if let Some(cancelled) = state.touched.cancel() {
+                    state.events.push(Event::Touch(cancelled));
+                }
+            }
+
             _ => {}
         }
     }

@@ -12,6 +12,7 @@ mod reaching;
 mod settings;
 mod speaking;
 mod tabs;
+mod touch;
 mod watched;
 
 use std::{
@@ -31,6 +32,7 @@ use closing::Shut;
 use measuring::Measuring;
 use palette::Choice;
 use pointer::Pointer;
+use touch::Touches;
 use vibeterm_config::{Action, Chord, Config, PasteWarning};
 use vibeterm_core::{CellSize, GridSize, Key, Modifiers};
 use vibeterm_font::{Fonts, Hinting, Lettering, Prose, Styles, Typeface, Weights, pixels_of};
@@ -186,6 +188,7 @@ struct App {
     fading: Option<Fading>,
 
     pointer: Pointer,
+    touches: Touches,
     held: Modifiers,
     swallowed: Vec<Key>,
     composing: String,
@@ -539,6 +542,7 @@ impl App {
             title,
             fixed_title,
             pointer: Pointer::default(),
+            touches: Touches::default(),
             held: Modifiers::NONE,
             swallowed: Vec::new(),
             composing: String::new(),
@@ -623,6 +627,7 @@ impl App {
                 .map(|_| Instant::now() + A_FRAME_OF_A_FADE),
             self.pointer.scrolls_at,
             self.pointer.steps_at,
+            self.touches.next_deadline(),
             self.first_to_go(),
             self.measuring.as_ref().map(Measuring::next_at),
             self.speaks_at,
@@ -653,6 +658,7 @@ impl App {
         self.look_after_the_programs(now);
         self.scroll_while_selecting(now);
         self.step_while_held(now);
+        self.hold_touch(now);
         self.type_to_measure(now);
         self.speak(now);
     }
@@ -674,6 +680,7 @@ impl App {
             Event::Key(event) => self.take_key(&event),
             Event::Held(held) => self.take_held(held),
             Event::Pointer(pointed) => self.take_pointer(pointed),
+            Event::Touch(touched) => self.take_touch(touched),
             Event::Composing { text } => self.take_composing(text),
             Event::Committed { text } => self.take_text(&text),
             Event::Arrived(arrived) => self.take_arrived(arrived),

@@ -36,6 +36,7 @@ paths:
   not ours, whatever we asked for.
 - **A configure is acknowledged once** (`Canvas`): compositors built on wlroots end a client that says it twice.
 - **Fingers that leave a touchpad are told of** (`Pointed::Lifted`), and only fingers: a wheel has no end to tell.
+- **Touchscreen fingers** (`Touched`) are grouped by frame and filtered to our surface; serials from touches serve moves, drags and copies as a pointer's do.
 - **The pointer is hidden while typing**, and is the theme's by the cursor-shape protocol, or loaded from
   the desktop's cursor theme over `wl_shm` where the protocol is absent (`Pointer`, `Themes`). The themes
   belong to the process (one per whole scale, kept on `Wire` with its `wl_shm`), since `wayland-cursor`

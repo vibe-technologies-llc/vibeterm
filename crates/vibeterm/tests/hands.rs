@@ -292,6 +292,38 @@ impl Hands {
         self.settle();
     }
 
+    pub fn tap(&mut self, x: i32, y: i32) {
+        self.input.touch_down(0, f64::from(x), f64::from(y));
+        self.input.touch_frame();
+        self.settle();
+        self.input.touch_up(0);
+        self.input.touch_frame();
+        self.settle();
+    }
+
+    pub fn touch_drag(&mut self, from: (i32, i32), to: (i32, i32)) {
+        const STEPS: i32 = 12;
+
+        self.input
+            .touch_down(0, f64::from(from.0), f64::from(from.1));
+        self.input.touch_frame();
+        self.settle();
+
+        for step in 1..=STEPS {
+            self.input.touch_motion(
+                0,
+                f64::from(from.0 + (to.0 - from.0) * step / STEPS),
+                f64::from(from.1 + (to.1 - from.1) * step / STEPS),
+            );
+            self.input.touch_frame();
+            self.settle();
+        }
+
+        self.input.touch_up(0);
+        self.input.touch_frame();
+        self.settle();
+    }
+
     pub fn drag(&mut self, from: (i32, i32), to: (i32, i32)) {
         const STEPS: i32 = 12;
 

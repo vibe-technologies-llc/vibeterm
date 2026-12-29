@@ -335,6 +335,54 @@ fn the_settings_stay_a_tab_when_another_is_gone_to() {
 }
 
 #[test]
+fn a_finger_tap_on_a_tab_focuses_it() {
+    const FIRST_TAB: (i32, i32) = (40, 22);
+
+    let Some(mut hosted) = Hosted::with_a_shell() else {
+        return;
+    };
+
+    hosted.hands.say("tab=one; echo $tab > $OUT/first\n");
+    hosted.wait_for("first", |text| text == "one\n");
+    hosted.hands.strike("ctrl+shift+t");
+    hosted.hands.say("tab=two; echo $tab > $OUT/second\n");
+    hosted.wait_for("second", |text| text == "two\n");
+
+    let frame = hosted.wait_for_windows(1)[0];
+
+    hosted
+        .hands
+        .tap(frame.x + FIRST_TAB.0, frame.y + FIRST_TAB.1);
+    hosted.hands.say("echo $tab > $OUT/tapped\n");
+    hosted.wait_for("tapped", |text| text == "one\n");
+}
+
+#[test]
+fn a_finger_taps_and_scrolls_a_program_that_takes_the_mouse() {
+    let program = format!("printf '\\033[?1002h\\033[?1006h'; {KEEP_ALL_READ}");
+    let Some(mut hosted) = Hosted::running(&program) else {
+        return;
+    };
+
+    hosted.wait_for("ready", |text| text == "ready");
+
+    let frame = hosted.wait_for_windows(1)[0];
+    let center = (frame.x + frame.width / 2, frame.y + frame.height / 2);
+
+    hosted.hands.tap(center.0, center.1);
+    hosted
+        .hands
+        .touch_drag((center.0, center.1 + 60), (center.0, center.1 - 60));
+
+    hosted.wait_for("read", |text| {
+        let pressed = text.find("\x1b[<0;");
+        let turned = text.find("\x1b[<65;");
+
+        text.contains('m') && pressed.is_some() && pressed < turned
+    });
+}
+
+#[test]
 fn a_tab_dragged_out_is_a_window_and_dragged_back_a_tab_again() {
     const SECOND_TAB: (i32, i32) = (160, 22);
     const FIRST_TAB: (i32, i32) = (40, 22);

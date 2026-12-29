@@ -41,7 +41,7 @@ impl Protocol {
     pub const SPOKEN: [Self; 15] = [
         required("wl_compositor", "a surface to draw on"),
         required("xdg_wm_base", "a window"),
-        required("wl_seat", "keyboard and pointer"),
+        required("wl_seat", "keyboard, pointer and touch"),
         required("wl_data_device_manager", "the clipboard and drops"),
         welcome("wl_shm", "the theme's pointer without cursor-shape"),
         welcome("wp_fractional_scale_manager_v1", "sharp text at 125 %"),

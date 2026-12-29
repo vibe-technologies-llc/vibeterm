@@ -7,6 +7,7 @@ mod event;
 mod keyboard;
 mod pointer;
 mod state;
+mod touch;
 mod transfer;
 mod wake;
 mod window;
@@ -16,7 +17,7 @@ pub use crate::{
     carrying::{Carried, Carrier, Dragged, Hung},
     compositor::{Compositor, Need, Protocol},
     error::{Error, Result},
-    event::{Can, Clipboard, Configured, Event, Pointed, PointerButton, Sides, States},
+    event::{Can, Clipboard, Configured, Event, Pointed, PointerButton, Sides, States, Touched},
     keyboard::Keyboard,
     state::{LINES_A_NOTCH, PIXELS_A_LINE},
     transfer::{Arrived, Source},

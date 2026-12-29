@@ -82,6 +82,14 @@ pub enum Pointed {
     Left,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Touched {
+    Down { id: i32, x: f64, y: f64, at: u32 },
+    Moved { id: i32, x: f64, y: f64 },
+    Up { id: i32 },
+    Cancelled,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Configured(Configured),
@@ -93,6 +101,7 @@ pub enum Event {
     Key(KeyEvent),
     Held(Modifiers),
     Pointer(Pointed),
+    Touch(Touched),
     Composing { text: String },
     Committed { text: String },
     Arrived(Arrived),

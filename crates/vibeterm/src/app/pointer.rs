@@ -10,10 +10,15 @@ use vibeterm_vt::{
     reported, typed,
 };
 use vibeterm_wayland::{
-    Clipboard, LINES_A_NOTCH, PIXELS_A_LINE, Pointed, PointerButton, PointerShape,
+    Clipboard, LINES_A_NOTCH, PIXELS_A_LINE, Pointed, PointerButton, PointerShape, Touched,
 };
 
-use super::{App, carrying::Grip, flick::Flick};
+use super::{
+    App,
+    carrying::Grip,
+    flick::Flick,
+    touch::{Target, TouchAction},
+};
 use crate::{
     layout::Place,
     seeking::{Thing, Wanted},
@@ -137,26 +142,233 @@ impl App {
 
             Pointed::Lifted => self.let_go_of_the_scroll(),
 
-            Pointed::Left => {
-                self.pointer.surface = None;
-                self.pointer.link = None;
-                self.pointer.sought = None;
-                self.pointer.over_the_chrome = None;
-                self.pointer.over_a_pane = None;
-                self.pointer.over_a_divider = None;
-                self.pointer.is_at_the_chrome = false;
-                self.pointer.is_at_the_scrollbar = false;
-                self.is_stale = true;
-                self.point_at_the_panel();
+            Pointed::Left => self.clear_hover(),
+        }
+    }
+
+    pub(super) fn take_touch(&mut self, touched: Touched) {
+        let now = Instant::now();
+        let target = match touched {
+            Touched::Down { x, y, .. } => self.touch_target(x, y),
+            _ => Target::Surface,
+        };
+
+        let actions = self.touches.take(touched, now, |_, _| target);
+
+        for action in actions {
+            self.do_touch(action);
+        }
+    }
+
+    pub(super) fn hold_touch(&mut self, now: Instant) {
+        if let Some(action) = self.touches.tick(now) {
+            self.do_touch(action);
+        }
+    }
+
+    fn touch_target(&self, x: f64, y: f64) -> Target {
+        if self.extent.edges_at(x, y).is_some() {
+            return Target::Grip;
+        }
+
+        if self.question.is_some() || self.palette.is_some() {
+            return Target::Surface;
+        }
+
+        let (px, py) = self.extent.within(x, y);
+
+        if let Some(part) = self
+            .layout
+            .chrome
+            .as_ref()
+            .and_then(|chrome| chrome.part_at(px, py))
+        {
+            return if matches!(part, Part::Tab(_) | Part::Empty) {
+                Target::Grip
+            } else {
+                Target::Surface
+            };
+        }
+
+        if self.panel.is_some() {
+            return Target::Surface;
+        }
+
+        let reach = REACHES * self.measure.scale;
+        let is_divider = self
+            .layout
+            .parted
+            .dividers
+            .iter()
+            .any(|divider| divider.is_at(px, py, reach));
+
+        if is_divider {
+            return Target::Grip;
+        }
+
+        let is_pane_bar = self
+            .layout
+            .bars
+            .iter()
+            .find_map(|bar| bar.part_at(px, py))
+            .is_some_and(|part| matches!(part, PanePart::Bar(_)));
+
+        if is_pane_bar {
+            return Target::Grip;
+        }
+
+        let is_scrollbar = self
+            .layout
+            .pane_at(px, py)
+            .and_then(|pane| self.layout.place_of(pane))
+            .is_some_and(|place| self.scrollbar(place).is_at(px, py));
+
+        if is_scrollbar {
+            return Target::Grip;
+        }
+
+        Target::Surface
+    }
+
+    fn do_touch(&mut self, action: TouchAction) {
+        match action {
+            TouchAction::Halt { x, y } => {
+                self.halt_what_coasts();
+
+                if self.held.has(Modifiers::CONTROL) {
+                    self.place_touch(x, y);
+                    self.look_for_a_link();
+                }
+            }
+
+            TouchAction::Tap { x, y, at, count } => {
+                self.place_touch(x, y);
+                self.press_with(PointerButton::Left, at, Some(count), false);
+                self.release(PointerButton::Left);
+                self.clear_hover();
+            }
+
+            TouchAction::Scroll { x, y, dx, dy } => {
+                self.place_touch(x, y);
+                self.wheel(-dx / PIXELS_A_LINE, -dy / PIXELS_A_LINE, true);
+            }
+
+            TouchAction::ScrollEnd => {
+                self.let_go_of_the_scroll();
+                self.clear_hover();
+            }
+
+            TouchAction::BeginSelect { x, y } => {
+                self.place_touch(x, y);
+
+                if self.question.is_some()
+                    || self.palette.is_some()
+                    || self.panel.is_some()
+                    || self
+                        .layout
+                        .pane_at(self.pointer.x, self.pointer.y)
+                        .is_none()
+                {
+                    return;
+                }
+
+                self.focus_pane(self.aimed());
+
+                if let Some(shell) = self.shell() {
+                    let at = self.point_under();
+
+                    shell.terminal().select(By::Word, at);
+                    self.pointer.holding = Some(Holding::Selecting);
+                    self.pointer.may_move_the_cursor = false;
+                    self.stage.touched(shell.pane);
+                }
+            }
+
+            TouchAction::ExtendSelect { x, y } => {
+                self.place_touch(x, y);
+
+                if self.pointer.holding == Some(Holding::Selecting) {
+                    self.select_to_the_pointer();
+                    self.scroll_later();
+                }
+            }
+
+            TouchAction::EndSelect => {
+                self.release(PointerButton::Left);
+                self.clear_hover();
+            }
+
+            TouchAction::DragStart { x, y, at } => {
+                self.place_touch(x, y);
+                self.press_with(PointerButton::Left, at, Some(1), false);
+            }
+
+            TouchAction::DragMove { x, y } => {
+                self.move_pointer_with(x, y, false);
+            }
+
+            TouchAction::DragEnd => {
+                self.release(PointerButton::Left);
+                self.clear_hover();
+            }
+
+            TouchAction::Cancel => self.clear_hover(),
+
+            TouchAction::CancelSelect => {
+                if self.pointer.holding == Some(Holding::Selecting) {
+                    if let Some(shell) = self.shell() {
+                        shell.terminal().select_nothing();
+                        self.stage.touched(shell.pane);
+                    }
+
+                    self.pointer.holding = None;
+                    self.pointer.scrolls_at = None;
+                }
+
+                self.clear_hover();
+            }
+
+            TouchAction::CancelDrag => {
+                self.pointer.forget();
+                self.clear_hover();
             }
         }
     }
 
-    fn move_pointer(&mut self, x: f64, y: f64) {
+    fn place_touch(&mut self, x: f64, y: f64) {
         let (inner_x, inner_y) = self.extent.within(x, y);
 
         self.pointer.surface = Some((x, y));
-        self.pointer.is_hidden = false;
+        self.pointer.x = inner_x;
+        self.pointer.y = inner_y;
+    }
+
+    fn clear_hover(&mut self) {
+        self.pointer.surface = None;
+        self.pointer.link = None;
+        self.pointer.sought = None;
+        self.pointer.over_the_chrome = None;
+        self.pointer.over_a_pane = None;
+        self.pointer.over_a_divider = None;
+        self.pointer.is_at_the_chrome = false;
+        self.pointer.is_at_the_scrollbar = false;
+        self.is_stale = true;
+        self.point_at_the_panel();
+    }
+
+    fn move_pointer(&mut self, x: f64, y: f64) {
+        self.move_pointer_with(x, y, true);
+    }
+
+    fn move_pointer_with(&mut self, x: f64, y: f64, shows_pointer: bool) {
+        let (inner_x, inner_y) = self.extent.within(x, y);
+
+        self.pointer.surface = Some((x, y));
+
+        if shows_pointer {
+            self.pointer.is_hidden = false;
+        }
+
         self.pointer.x = inner_x;
         self.pointer.y = inner_y;
 
@@ -198,7 +410,10 @@ impl App {
         self.look_at_the_chrome();
         self.point_at_the_panel();
         self.point_at_the_palette();
-        self.point();
+
+        if shows_pointer {
+            self.point();
+        }
     }
 
     fn look_at_the_chrome(&mut self) {
@@ -349,7 +564,11 @@ impl App {
 
     fn pointer_shape(&self) -> PointerShape {
         let Some((x, y)) = self.pointer.surface else {
-            return PointerShape::Arrow;
+            return if self.pointer.is_hidden {
+                PointerShape::Hidden
+            } else {
+                PointerShape::Arrow
+            };
         };
         let Pointer { x: px, y: py, .. } = self.pointer;
 
@@ -449,13 +668,26 @@ impl App {
     }
 
     fn press(&mut self, button: PointerButton, at: u32) {
+        self.press_with(button, at, None, true);
+    }
+
+    fn press_with(
+        &mut self,
+        button: PointerButton,
+        at: u32,
+        count: Option<u32>,
+        shows_pointer: bool,
+    ) {
         let Some((x, y)) = self.pointer.surface else {
             return;
         };
         let (px, py) = (self.pointer.x, self.pointer.y);
-        let count = self.count(button, at);
+        let count = count.unwrap_or_else(|| self.count(button, at));
 
-        self.pointer.is_hidden = false;
+        if shows_pointer {
+            self.pointer.is_hidden = false;
+        }
+
         self.halt_what_coasts();
 
         if button == PointerButton::Left
