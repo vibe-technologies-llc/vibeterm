@@ -19,6 +19,7 @@ use crate::{
     crew,
     desktop::Desktop,
     error::{Error, Result},
+    joining,
     loaded::in_a_line,
     news::{Herald, News},
     places::Places,
@@ -135,7 +136,15 @@ impl House {
         let house = Arc::clone(self);
 
         crew::set_to(move || {
+            let waiting = opening
+                .waited_for_by
+                .as_ref()
+                .and_then(|stream| stream.try_clone().ok());
             let ended = app::run(&house, id, opening);
+
+            if let (Some(mut stream), Err(error)) = (waiting, &ended) {
+                joining::tell_why_it_ended(&mut stream, error);
+            }
 
             house.close(id, ended);
         });

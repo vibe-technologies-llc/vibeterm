@@ -64,7 +64,8 @@ A pseudo-terminal alone carries some 590 MB a second, so plain text cannot come 
   look of another window copies everything and no damage is lost between two.
 - **A launch joins the process already running** (`joining`), of the same build, display and settings, through a
   socket in the runtime folder, handing over its folder, its environment and what to run. Without an answer
-  in two seconds it runs by itself, as it does with `--alone`. With `-e` it waits for its program, and one
+  in two seconds it runs by itself, as it does with `--alone`. With `-e` it waits for its program, says where it was
+  launched why that could not be started (`tell_why_it_ended`), and one
   that found no process to join takes in no others.
 
 ## How a window comes up

@@ -2,7 +2,7 @@ use std::{
     env, fs,
     os::unix::{fs::DirBuilderExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Command, Output, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -114,7 +114,6 @@ impl Hosted {
             &self.kept.folder,
             Command::new(env!("CARGO_BIN_EXE_vibeterm")),
         )
-        .arg("--alone")
         .args(arguments)
         .env("WAYLAND_DISPLAY", SOCKET)
         .env("OUT", &self.kept.folder)
@@ -124,6 +123,19 @@ impl Hosted {
 
         self.kept.terminal = Some(started);
         self.wait_for_windows(1);
+    }
+
+    pub fn launched_beside(&self, arguments: &[&str]) -> Output {
+        within(
+            &self.kept.folder,
+            Command::new(env!("CARGO_BIN_EXE_vibeterm")),
+        )
+        .args(arguments)
+        .env("WAYLAND_DISPLAY", SOCKET)
+        .env("OUT", &self.kept.folder)
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap()
     }
 
     pub fn path(&self, name: &str) -> PathBuf {

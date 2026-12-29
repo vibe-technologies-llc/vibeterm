@@ -18,6 +18,14 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("could not start {}", program.display())]
+    NotStartedThere {
+        program: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("the vibeterm that is running could not run {}, as its log says", program.display())]
+    NotRunThere { program: PathBuf },
     #[error(transparent)]
     Config(#[from] vibeterm_config::Error),
     #[error(transparent)]

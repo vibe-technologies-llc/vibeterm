@@ -321,3 +321,27 @@ fn what_was_copied_outlives_the_window_it_was_copied_in() {
     hosted.hands.say(" > $OUT/pasted\n");
     hosted.wait_for("pasted", |text| text == "abcdefg-wordy\n");
 }
+
+#[test]
+fn a_program_that_is_not_there_is_told_of_where_it_was_launched() {
+    let Some(mut hosted) = Hosted::with_a_shell() else {
+        return;
+    };
+
+    hosted.hands.say("echo up > $OUT/first\n");
+    hosted.wait_for("first", |text| text == "up\n");
+
+    let missing = hosted.launched_beside(&["-e", "/nowhere/at-all"]);
+    let told = String::from_utf8_lossy(&missing.stderr).into_owned();
+
+    assert!(!missing.status.success());
+    assert!(told.contains("/nowhere/at-all"), "{told}");
+    assert!(told.contains("No such file"), "{told}");
+
+    let there = hosted.launched_beside(&["-e", "/bin/sh", "-c", "echo ran > $OUT/ran"]);
+
+    assert!(there.status.success());
+
+    hosted.wait_for("ran", |text| text == "ran\n");
+    hosted.wait_for_windows(1);
+}

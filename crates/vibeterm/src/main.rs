@@ -137,9 +137,8 @@ fn open(arguments: Arguments, places: Places) -> Result<()> {
     let is_a_host = launch.execute.is_empty();
     let door = joining::door(&places).filter(|_| !arguments.alone);
 
-    if door
-        .as_ref()
-        .is_some_and(|door| joining::joined(door, &launch))
+    if let Some(door) = &door
+        && joining::joined(door, &launch)?
     {
         return Ok(());
     }

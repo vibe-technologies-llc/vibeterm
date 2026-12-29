@@ -4,6 +4,7 @@ use std::{
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     io::{self, Read, Write},
+    iter,
     net::Shutdown,
     os::unix::{
         ffi::{OsStrExt, OsStringExt},
@@ -19,6 +20,7 @@ use std::{
 use vibeterm_pty::Program;
 
 use crate::{
+    error::{Error, Result},
     house::{House, Opening},
     places::Places,
 };
@@ -31,6 +33,7 @@ const WELCOME: &[u8] = b"welcome";
 const LONGEST_SILENCE: Duration = Duration::from_secs(2);
 const MOST_BYTES: u64 = 8 << 20;
 const END: u8 = 0;
+const UNTOLD: i32 = 0;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Launch {
@@ -152,9 +155,9 @@ pub fn door(places: &Places) -> Option<PathBuf> {
         .then(|| folder.join(format!("{DOOR}{:016x}{OF_A_DOOR}", hasher.finish())))
 }
 
-pub fn joined(door: &PathBuf, launch: &Launch) -> bool {
+pub fn joined(door: &PathBuf, launch: &Launch) -> Result<bool> {
     let Ok(mut stream) = UnixStream::connect(door) else {
-        return false;
+        return Ok(false);
     };
 
     if let Err(error) = asked(&mut stream, launch) {
@@ -162,15 +165,44 @@ pub fn joined(door: &PathBuf, launch: &Launch) -> bool {
             error = &error as &dyn std::error::Error,
             "the running vibeterm did not answer"
         );
-        return false;
+        return Ok(false);
     }
 
-    if !launch.execute.is_empty() {
+    if let Some(program) = launch.execute.first() {
         let _ = stream.set_read_timeout(None);
-        let _ = stream.read_to_end(&mut Vec::new());
+
+        until_it_ends(&mut stream, program)?;
     }
 
-    true
+    Ok(true)
+}
+
+fn until_it_ends(stream: &mut UnixStream, program: &OsStr) -> Result<()> {
+    let mut code = [0; size_of::<i32>()];
+
+    if stream.read_exact(&mut code).is_err() {
+        return Ok(());
+    }
+
+    let program = PathBuf::from(program);
+
+    Err(match i32::from_ne_bytes(code) {
+        UNTOLD => Error::NotRunThere { program },
+        code => Error::NotStartedThere {
+            program,
+            source: io::Error::from_raw_os_error(code),
+        },
+    })
+}
+
+pub fn tell_why_it_ended(stream: &mut UnixStream, error: &Error) {
+    let code = iter::successors(Some(error as &dyn std::error::Error), |error| {
+        error.source()
+    })
+    .find_map(|error| error.downcast_ref::<io::Error>()?.raw_os_error())
+    .unwrap_or(UNTOLD);
+
+    let _ = stream.write_all(&code.to_ne_bytes());
 }
 
 fn asked(stream: &mut UnixStream, launch: &Launch) -> io::Result<()> {
@@ -286,9 +318,16 @@ fn let_in(mut stream: UnixStream, house: &Arc<House>) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, os::unix::net::UnixListener, path::PathBuf, process};
+    use std::{
+        ffi::OsStr,
+        fs, io,
+        os::unix::net::{UnixListener, UnixStream},
+        path::PathBuf,
+        process,
+    };
 
-    use super::{Door, Launch, clear_doors_no_one_answers_at};
+    use super::{Door, Launch, clear_doors_no_one_answers_at, tell_why_it_ended, until_it_ends};
+    use crate::error::Error;
 
     #[test]
     fn only_a_door_no_one_answers_at_is_cleared() {
@@ -347,6 +386,35 @@ mod tests {
         for launch in [whole, Launch::default()] {
             assert_eq!(Launch::read(&launch.written()), Some(launch));
         }
+    }
+
+    #[test]
+    fn a_launch_is_told_why_its_program_did_not_start() {
+        let program = OsStr::new("nowhere");
+        let heard = |error: Option<Error>| {
+            let (mut here, mut there) = UnixStream::pair().unwrap();
+
+            if let Some(error) = error {
+                tell_why_it_ended(&mut there, &error);
+            }
+
+            drop(there);
+            until_it_ends(&mut here, program)
+        };
+        let not_found = Error::WritingATheme {
+            path: PathBuf::new(),
+            source: io::Error::from_raw_os_error(2),
+        };
+
+        assert!(matches!(
+            heard(Some(not_found)),
+            Err(Error::NotStartedThere { source, .. }) if source.kind() == io::ErrorKind::NotFound
+        ));
+        assert!(matches!(
+            heard(Some(Error::NoHome)),
+            Err(Error::NotRunThere { .. })
+        ));
+        assert!(heard(None).is_ok());
     }
 
     #[test]
