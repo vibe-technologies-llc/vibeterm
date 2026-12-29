@@ -26,6 +26,10 @@ use wayland_client::{
     },
 };
 use wayland_protocols::{
+    ext::background_effect::v1::client::{
+        ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1,
+        ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1,
+    },
     wp::{
         alpha_modifier::v1::client::{
             wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1,
@@ -857,8 +861,10 @@ delegate_noop!(State: ZwpTextInputManagerV3);
 delegate_noop!(State: XdgActivationV1);
 delegate_noop!(State: WpAlphaModifierV1);
 delegate_noop!(State: WpAlphaModifierSurfaceV1);
+delegate_noop!(State: ExtBackgroundEffectSurfaceV1);
 delegate_noop!(State: XdgToplevelDragManagerV1);
 delegate_noop!(State: XdgToplevelDragV1);
+delegate_noop!(State: ignore ExtBackgroundEffectManagerV1);
 delegate_noop!(State: ignore WpPresentation);
 delegate_noop!(State: ignore ZwpLinuxDmabufV1);
 delegate_noop!(State: ignore WlBuffer);

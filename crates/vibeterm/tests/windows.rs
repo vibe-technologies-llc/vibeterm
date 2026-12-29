@@ -383,6 +383,48 @@ fn a_finger_taps_and_scrolls_a_program_that_takes_the_mouse() {
 }
 
 #[test]
+fn a_see_through_window_with_blur_toggles_and_resizes_cleanly() {
+    let Some(mut hosted) = Hosted::running(TELL_THE_SIZE) else {
+        return;
+    };
+
+    hosted.wait_for("sizes", |sizes| last_size(sizes) == Some((16, 70)));
+
+    let blurred = "\
+[window]
+columns = 70
+lines = 16
+opacity = 0.8
+blur = true
+
+[terminal]
+shell = \"/bin/sh\"
+
+[cursor]
+blink = false
+";
+
+    std::fs::write(hosted.path("vibeterm/config.toml"), blurred).unwrap();
+    hosted.hands.strike("f11");
+    hosted.wait_for("sizes", |sizes| {
+        last_size(sizes).is_some_and(|(rows, columns)| rows > 30 && columns > 100)
+    });
+
+    hosted.hands.strike("f11");
+    hosted.wait_for("sizes", |sizes| last_size(sizes) == Some((16, 70)));
+
+    std::fs::write(
+        hosted.path("vibeterm/config.toml"),
+        blurred.replace("blur = true", "blur = false"),
+    )
+    .unwrap();
+    hosted.hands.strike("f11");
+    hosted.wait_for("sizes", |sizes| {
+        last_size(sizes).is_some_and(|(rows, columns)| rows > 30 && columns > 100)
+    });
+}
+
+#[test]
 fn a_tab_dragged_out_is_a_window_and_dragged_back_a_tab_again() {
     const SECOND_TAB: (i32, i32) = (160, 22);
     const FIRST_TAB: (i32, i32) = (40, 22);

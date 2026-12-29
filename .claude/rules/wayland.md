@@ -12,6 +12,9 @@ paths:
   drawn by the renderer in the one surface with the cells, so a resize never shows the two apart.
 - **The shadow and the edges one resizes by lie outside the window's geometry**, in the `Margins`. They go
   where the window is maximized, tiled on that side or full screen, as do the rounded corners.
+- **Background blur** uses ext-background-effect-v1 (`Shown::blur_radius`), set with the frame's surface
+  state only when blur is on and the window is see-through, over the body with its rounded corners and
+  without its shadow.
 - **The buttons are the ones the compositor says it can do** (`wm_capabilities`).
 - **Scale is fractional**: the buffer is in whole pixels and a viewport fits it to the surface. Without
   the protocol, the whole number the compositor prefers.

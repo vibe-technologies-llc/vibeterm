@@ -358,6 +358,16 @@ fn appearance(told: &Told<'_>) -> Vec<Field> {
             "How solid the window is",
             (opacity(config), opacity(&made)),
         ),
+        field(
+            section,
+            "window.blur",
+            "Blur",
+            "Soften what is behind a see-through window, where the compositor can",
+            (
+                Control::switch(config.window.blur),
+                Control::switch(made.window.blur),
+            ),
+        ),
         Field {
             unless_said: vibeterm_theme::DEFAULT.to_owned(),
             ..field(

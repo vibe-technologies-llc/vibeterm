@@ -3,6 +3,7 @@ use wayland_client::{
     protocol::{wl_region::WlRegion, wl_surface::WlSurface},
 };
 use wayland_protocols::{
+    ext::background_effect::v1::client::ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1,
     wp::{
         alpha_modifier::v1::client::wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1,
         presentation_time::client::wp_presentation::WpPresentation,
@@ -22,6 +23,16 @@ pub struct Shown {
     pub grip: u32,
     pub scale: u32,
     pub is_opaque: bool,
+    pub blur_radius: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BlurRect {
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+    radius: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -55,9 +66,11 @@ pub struct Canvas {
     pub(crate) viewport: Option<WpViewport>,
     pub(crate) presentation: Option<WpPresentation>,
     pub(crate) veil: Option<WpAlphaModifierSurfaceV1>,
+    pub(crate) background_effect: Option<ExtBackgroundEffectSurfaceV1>,
     pub(crate) compositor: wayland_client::protocol::wl_compositor::WlCompositor,
     pub(crate) queue: QueueHandle<State>,
     pub(crate) acknowledged: Option<u32>,
+    pub(crate) blurred: Option<BlurRect>,
 }
 
 impl Canvas {
@@ -126,6 +139,37 @@ impl Canvas {
             self.surface.set_opaque_region(None);
         }
 
+        if let Some(effect) = &self.background_effect {
+            let wanted = shown.blur_radius.map(|radius| BlurRect {
+                left: left as i32,
+                top: top as i32,
+                width: shown.width as i32,
+                height: shown.height as i32,
+                radius,
+            });
+
+            if wanted != self.blurred {
+                match wanted {
+                    Some(blur) => {
+                        let region = self.region();
+
+                        for (x, y, width, height) in
+                            rounded_rects(blur.left, blur.top, blur.width, blur.height, blur.radius)
+                        {
+                            region.add(x, y, width, height);
+                        }
+
+                        effect.set_blur_region(Some(&region));
+                        region.destroy();
+                    }
+
+                    None => effect.set_blur_region(None),
+                }
+
+                self.blurred = wanted;
+            }
+        }
+
         self.ask_when_seen(wants_the_time);
     }
 
@@ -145,5 +189,84 @@ impl Canvas {
 
     fn region(&self) -> WlRegion {
         self.compositor.create_region(&self.queue, ())
+    }
+}
+
+fn rounded_rects(
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+    radius: u32,
+) -> Vec<(i32, i32, i32, i32)> {
+    if width <= 0 || height <= 0 {
+        return Vec::new();
+    }
+
+    let radius = (radius as i32).min(width / 2).min(height / 2);
+
+    if radius <= 0 {
+        return vec![(left, top, width, height)];
+    }
+
+    let mut rects = Vec::new();
+    let r = f64::from(radius);
+
+    for row in 0..radius {
+        let dy = r - (f64::from(row) + 0.5);
+        let dx = (r * r - dy * dy).max(0.0).sqrt();
+        let inset = (r - dx).ceil() as i32;
+        let span = width - 2 * inset;
+
+        if span > 0 {
+            rects.push((left + inset, top + row, span, 1));
+            rects.push((left + inset, top + height - 1 - row, span, 1));
+        }
+    }
+
+    let middle = height - 2 * radius;
+
+    if middle > 0 {
+        rects.push((left, top + radius, width, middle));
+    }
+
+    rects
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rounded_rects;
+
+    #[test]
+    fn a_square_blur_region_is_one_rectangle_over_the_body() {
+        assert_eq!(rounded_rects(24, 24, 800, 500, 0), [(24, 24, 800, 500)]);
+    }
+
+    #[test]
+    fn a_rounded_blur_region_trims_the_corners_and_stays_within_the_body() {
+        let rects = rounded_rects(24, 24, 200, 100, 12);
+
+        assert!(rects.len() > 1);
+        assert!(rects.iter().all(|&(x, y, w, h)| {
+            x >= 24 && y >= 24 && w > 0 && h > 0 && x + w <= 224 && y + h <= 124
+        }));
+
+        let top = rects.iter().find(|&&(_, y, _, _)| y == 24).unwrap();
+        let middle = rects.iter().find(|&&(_, y, _, _)| y == 36).unwrap();
+        let bottom = rects.iter().find(|&&(_, y, _, h)| y + h == 124).unwrap();
+
+        assert!(top.0 > 24 && top.2 < 200);
+        assert_eq!(*middle, (24, 36, 200, 76));
+        assert_eq!((bottom.0, bottom.2), (top.0, top.2));
+    }
+
+    #[test]
+    fn a_blur_region_clamps_a_radius_larger_than_half_the_body() {
+        let rects = rounded_rects(0, 0, 10, 10, 20);
+
+        assert!(!rects.is_empty());
+        assert!(rects.iter().all(|&(x, y, w, h)| {
+            x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 10 && y + h <= 10
+        }));
     }
 }

@@ -66,6 +66,7 @@ pub struct Window {
     pub lines: Length,
     pub padding: u16,
     pub opacity: Opacity,
+    pub blur: bool,
     pub gpu: Option<String>,
 }
 
@@ -189,6 +190,7 @@ impl Default for Window {
             lines: Length::LINES,
             padding: DEFAULT_PADDING,
             opacity: Opacity::default(),
+            blur: false,
             gpu: None,
         }
     }
@@ -407,5 +409,17 @@ mod tests {
         assert_eq!((one.named(true), one.named(false)), ("mine", "mine"));
         assert_eq!((two.named(true), two.named(false)), ("night", "day"));
         assert!(two.follows_the_desktop());
+    }
+
+    #[test]
+    fn blur_defaults_to_off_and_is_read_from_window() {
+        let default = Config::default();
+        let older = parsed("[window]\nopacity = 0.8\n").unwrap();
+        let settings = Settings::parsed("[window]\nblur = true\n").unwrap();
+
+        assert!(!default.window.blur);
+        assert!(!older.window.blur);
+        assert!(settings.strangers.is_empty(), "{:?}", settings.strangers);
+        assert!(settings.config.window.blur);
     }
 }

@@ -21,6 +21,7 @@ use wayland_client::{
     },
 };
 use wayland_protocols::{
+    ext::background_effect::v1::client::ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1,
     wp::{
         alpha_modifier::v1::client::wp_alpha_modifier_v1::WpAlphaModifierV1,
         cursor_shape::v1::client::{
@@ -261,6 +262,16 @@ impl Window {
                 veil
             });
 
+        let background_effect = globals
+            .bind::<ExtBackgroundEffectManagerV1, _, _>(&handle, 1..=1, ())
+            .ok()
+            .map(|manager| {
+                let effect = manager.get_background_effect(&surface, &handle, ());
+
+                farewell.push(Box::new(move || manager.destroy()));
+                effect
+            });
+
         let primary = globals
             .bind::<ZwpPrimarySelectionDeviceManagerV1, _, _>(&handle, 1..=1, ())
             .ok();
@@ -288,9 +299,11 @@ impl Window {
                 .bind::<WpPresentation, _, _>(&handle, 1..=1, ())
                 .ok(),
             veil,
+            background_effect,
             compositor,
             queue: handle,
             acknowledged: None,
+            blurred: None,
         };
 
         let (mail, mailed) = channel();
@@ -645,6 +658,10 @@ impl Drop for Window {
 
         if let Some(veil) = &self.canvas.veil {
             veil.destroy();
+        }
+
+        if let Some(effect) = &self.canvas.background_effect {
+            effect.destroy();
         }
 
         if let Some(manager) = &self.primary {

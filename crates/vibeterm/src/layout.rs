@@ -78,14 +78,18 @@ impl Extent {
         )
     }
 
-    pub fn radius(&self) -> f32 {
-        const RADIUS: f32 = 12.0;
+    pub fn logical_radius(&self) -> u32 {
+        const RADIUS: u32 = 12;
 
         if self.is_floating() && self.is_see_through {
-            (RADIUS * self.factor()).round()
+            RADIUS
         } else {
-            0.0
+            0
         }
+    }
+
+    pub fn radius(&self) -> f32 {
+        (self.logical_radius() as f32 * self.factor()).round()
     }
 
     pub fn shadow(&self) -> f32 {

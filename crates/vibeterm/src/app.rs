@@ -1017,8 +1017,11 @@ impl App {
         let extent = self.extent;
         let radius = extent.radius();
 
-        let is_opaque = !extent.is_see_through
-            || radius == 0.0 && self.dress.config.window.opacity.of_one() >= 1.0;
+        let is_see_through =
+            extent.is_see_through && self.dress.config.window.opacity.of_one() < 1.0;
+        let is_opaque = !extent.is_see_through || radius == 0.0 && !is_see_through;
+        let blur_radius =
+            (self.dress.config.window.blur && is_see_through).then(|| extent.logical_radius());
 
         let now = Instant::now();
 
@@ -1044,6 +1047,7 @@ impl App {
                 grip: extent.grip(),
                 scale: extent.scale,
                 is_opaque: is_opaque && extent.margins().is_empty(),
+                blur_radius,
             },
             window: extent.window(),
             is_hidden: self.is_hidden,

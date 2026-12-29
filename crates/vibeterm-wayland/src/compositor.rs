@@ -38,7 +38,7 @@ const fn welcome(interface: &'static str, gives: &'static str) -> Protocol {
 }
 
 impl Protocol {
-    pub const SPOKEN: [Self; 15] = [
+    pub const SPOKEN: [Self; 16] = [
         required("wl_compositor", "a surface to draw on"),
         required("xdg_wm_base", "a window"),
         required("wl_seat", "keyboard, pointer and touch"),
@@ -62,6 +62,10 @@ impl Protocol {
         welcome(
             "xdg_toplevel_drag_manager_v1",
             "a tab dragged out that moves as a window",
+        ),
+        welcome(
+            "ext_background_effect_manager_v1",
+            "blurring what is behind a see-through window",
         ),
     ];
 }
