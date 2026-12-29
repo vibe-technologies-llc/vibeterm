@@ -1,0 +1,53 @@
+pkgname=vibeterm-git
+_pkgname=vibeterm
+pkgver=0.1.0.r5.gf720d98
+pkgrel=1
+pkgdesc='A terminal for Wayland, drawn with Vulkan and built for low latency'
+arch=('x86_64' 'aarch64')
+url='https://github.com/vibe-technologies-llc/vibeterm'
+license=('AGPL-3.0-or-later')
+depends=('glibc' 'hicolor-icon-theme' 'libgcc' 'ttf-font' 'vulkan-driver' 'vulkan-icd-loader'
+         'wayland')
+makedepends=('cargo' 'git' 'pkgconf' 'shader-slang')
+checkdepends=('cargo-nextest')
+optdepends=('noto-fonts-emoji: emoji in colour'
+            'xdg-utils: opening links')
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+options=('!lto' '!debug')
+source=("$_pkgname::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$_pkgname"
+  local declared
+  declared="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+  printf '%s.r%s.g%s' "${declared//-/}" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  export RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=native"
+  cargo build --frozen --release --package vibeterm
+}
+
+check() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  export RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=native"
+  cargo nextest run --frozen --release --workspace --exclude xtask
+}
+
+package() {
+  cd "$_pkgname"
+  sh packaging/install.sh target/release "$pkgdir" "usr/share/licenses/$pkgname"
+}

@@ -1,0 +1,142 @@
+.TH VIBETERM\-CONFIG 5 "" "vibeterm" "File Formats"
+.SH NAME
+vibeterm\-config \- the settings of vibeterm
+.SH SYNOPSIS
+.I $XDG_CONFIG_HOME/vibeterm/config.toml
+.br
+.I ~/.config/vibeterm/config.toml
+.SH DESCRIPTION
+The settings are a TOML file.
+Every key may be left out and then keeps its default, and a file never written is the defaults.
+A file saved is taken up at once.
+One that cannot be read changes nothing, and the window says what is wrong with it.
+.PP
+The settings panel, opened with
+.BR ctrl+, ,
+writes the same file and keeps its comments.
+.B vibeterm config
+prints the settings in effect.
+.SH KEYS
+.TP
+.BR version " = 1"
+The version of the file. A file of a newer vibeterm is refused.
+.TP
+.BR theme " = \(dqvibe\-dark\(dq"
+The name of a theme, or
+.B { dark = \(dq...\(dq, light = \(dq...\(dq }
+to follow the desktop.
+.B vibeterm themes
+lists them.
+.SS [font]
+.TP
+.B family
+The family to write with. Left out, it is the monospace font of the desktop.
+.TP
+.BR size " = 12"
+Its size in points, from 4 to 144.
+.SS [window]
+.TP
+.BR padding " = 8"
+The room around the text, in pixels at a scale of one.
+.TP
+.BR opacity " = 1.0"
+How much of the window covers what is behind it, from 0.1 to 1.
+.TP
+.B gpu
+Part of the name of the device to draw with, as
+.B vibeterm doctor
+prints it. Left out, it is the one the compositor uses.
+.SS [cursor]
+.TP
+.BR shape " = \(dqblock\(dq"
+.BR block ,
+.B beam
+or
+.BR underline .
+.TP
+.BR blink " = false"
+Whether it blinks.
+.SS [terminal]
+.TP
+.BR scrollback\-lines " = 10000"
+How many lines are kept above the screen.
+.TP
+.B shell
+The program a tab starts. Left out, it is
+.BR $SHELL .
+.TP
+.BR copy\-on\-select " = false"
+Whether what is selected goes to the clipboard at once.
+.TP
+.BR asks\-before\-closing " = true"
+Whether closing a tab asks first while something runs in it.
+.SS [keys]
+Each key names an action and holds a chord such as
+.BR \(dqctrl+shift+c\(dq ,
+or a list of them. An empty list leaves the action without a key.
+.PP
+.B copy
+.B paste
+.B paste\-selection
+.B select\-all
+.B search
+.B open\-tab
+.B close\-tab
+.B next\-tab
+.B previous\-tab
+.B move\-tab\-right
+.B move\-tab\-left
+.B tab\-1
+.B tab\-2
+.B tab\-3
+.B tab\-4
+.B tab\-5
+.B tab\-6
+.B tab\-7
+.B tab\-8
+.B last\-tab
+.B open\-window
+.B open\-settings
+.B scroll\-up
+.B scroll\-down
+.B scroll\-page\-up
+.B scroll\-page\-down
+.B scroll\-to\-the\-top
+.B scroll\-to\-the\-bottom
+.B larger\-text
+.B smaller\-text
+.B text\-as\-set
+.B full\-screen
+.SH THEMES
+A theme is a TOML file in
+.IR ~/.config/vibeterm/themes/ ,
+named by its file name. It says
+.B appearance
+.RB ( dark
+or
+.BR light ),
+.BR background ,
+.BR foreground ,
+.BR cursor ,
+.BR selection ,
+.B accent
+and the lists of eight
+.B normal
+and
+.B bright
+colours, each written
+.BR \(dq#rrggbb\(dq .
+The settings panel copies a theme there to be changed.
+.SH EXAMPLE
+.nf
+theme = { dark = \(dqvibe\-dark\(dq, light = \(dqvibe\-light\(dq }
+
+[font]
+family = \(dqJetBrains Mono\(dq
+size = 13
+
+[keys]
+open\-tab = [\(dqctrl+shift+t\(dq, \(dqctrl+shift+enter\(dq]
+.fi
+.SH SEE ALSO
+.BR vibeterm (1)

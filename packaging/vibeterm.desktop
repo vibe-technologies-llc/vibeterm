@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=vibeterm
+GenericName=Terminal
+Comment=A terminal drawn with Vulkan and built for low latency
+Exec=vibeterm
+TryExec=vibeterm
+Icon=vibeterm
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=shell;prompt;command;commandline;console;
+StartupNotify=true
+StartupWMClass=vibeterm
+X-TerminalArgExec=-e
+X-TerminalArgDir=--working-directory=
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=vibeterm

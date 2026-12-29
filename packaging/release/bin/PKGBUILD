@@ -1,0 +1,21 @@
+pkgname=vibeterm-bin
+_version=0.1.0
+pkgver=${_version//-/}
+pkgrel=1
+pkgdesc='A terminal for Wayland, drawn with Vulkan and built for low latency (needs an x86-64-v3 CPU)'
+arch=('x86_64')
+url='https://github.com/vibe-technologies-llc/vibeterm'
+license=('AGPL-3.0-or-later')
+depends=('glibc' 'hicolor-icon-theme' 'libgcc' 'ttf-font' 'vulkan-driver' 'vulkan-icd-loader'
+         'wayland')
+optdepends=('noto-fonts-emoji: emoji in colour'
+            'xdg-utils: opening links')
+provides=('vibeterm')
+conflicts=('vibeterm')
+options=('!strip' '!debug')
+source=("$url/releases/download/v$_version/vibeterm-$_version-x86_64_v3.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cp -r "vibeterm-$_version-x86_64_v3/usr" "$pkgdir/usr"
+}

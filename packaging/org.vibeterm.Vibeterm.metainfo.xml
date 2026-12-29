@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.vibeterm.Vibeterm</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+
+  <name>vibeterm</name>
+  <summary>A terminal drawn with Vulkan and built for low latency</summary>
+
+  <description>
+    <p>
+      vibeterm is a terminal emulator for Wayland. A key pressed is on screen at the next refresh the
+      hardware allows, and everything from the first pixel to the last is drawn with Vulkan.
+    </p>
+    <p>
+      It is made for the programs people run in a terminal today, coding harnesses first: pictures
+      through the Kitty protocol, keys of their own such as Shift+Enter, desktop notifications, and
+      redraws that never flicker, with nothing to configure.
+    </p>
+    <p>
+      It has tabs in the title bar, a settings panel beside a plain settings file, search in the
+      scrollback, and themes that are small files.
+    </p>
+  </description>
+
+  <url type="homepage">https://github.com/vibe-technologies-llc/vibeterm</url>
+  <url type="bugtracker">https://github.com/vibe-technologies-llc/vibeterm/issues</url>
+  <url type="vcs-browser">https://github.com/vibe-technologies-llc/vibeterm</url>
+
+  <launchable type="desktop-id">vibeterm.desktop</launchable>
+  <provides>
+    <binary>vibeterm</binary>
+  </provides>
+
+  <categories>
+    <category>System</category>
+    <category>TerminalEmulator</category>
+  </categories>
+
+  <developer id="org.vibeterm">
+    <name>vibeterm</name>
+  </developer>
+
+  <releases>
+    <release version="0.1.0" date="2026-12-29" type="development"/>
+  </releases>
+
+  <content_rating type="oars-1.1"/>
+</component>
