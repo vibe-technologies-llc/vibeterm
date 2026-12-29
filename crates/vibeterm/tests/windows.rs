@@ -9,11 +9,19 @@ use crate::{
 const KEEP_ALL_READ: &str = "stty raw -echo; printf ready > $OUT/ready; exec cat > $OUT/read";
 const TELL_THE_SIZE: &str = "trap 'stty size >> $OUT/sizes' WINCH; stty size > $OUT/sizes; \
                              while :; do sleep 0.05; done";
+const ASK_THE_CURSOR: &str = "p() { stty raw -echo min 1 time 5; printf '\\033[6n'; dd bs=16 count=1 > $OUT/pos 2>/dev/null; stty sane; }";
 
 fn last_size(sizes: &str) -> Option<(u32, u32)> {
     let (rows, columns) = sizes.lines().last()?.split_once(' ')?;
 
     Some((rows.parse().ok()?, columns.parse().ok()?))
+}
+
+fn cursor_row(reply: &str) -> Option<u32> {
+    let body = reply.strip_prefix("\x1b[")?.strip_suffix('R')?;
+    let (row, _) = body.split_once(';')?;
+
+    row.parse().ok()
 }
 
 #[test]
@@ -374,4 +382,137 @@ fn a_program_that_is_not_there_is_told_of_where_it_was_launched() {
 
     hosted.wait_for("ran", |text| text == "ran\n");
     hosted.wait_for_windows(1);
+}
+
+#[test]
+fn a_closed_pane_comes_back_in_its_split_with_what_it_wrote_meanwhile() {
+    let Some(mut hosted) = Hosted::with_a_shell() else {
+        return;
+    };
+
+    hosted.hands.say("pane=left; echo $pane > $OUT/left\n");
+    hosted.wait_for("left", |text| text == "left\n");
+
+    hosted.hands.strike("ctrl+shift+d");
+
+    for _ in 0..3 {
+        hosted.hands.strike("ctrl+alt+shift+left");
+    }
+
+    hosted.hands.say(&format!(
+        "pane=right; {ASK_THE_CURSOR}; stty size > $OUT/before; \
+         (while [ ! -e $OUT/closed ]; do sleep 0.05; done; printf '\\033[10;1H'; echo wrote > $OUT/wrote) &\n"
+    ));
+
+    let before = hosted.wait_for("before", |text| last_size(text).is_some());
+    let (_, before_columns) = last_size(&before).unwrap();
+
+    assert!(before_columns > 36, "{before}");
+
+    hosted.hands.strike("ctrl+shift+w");
+    hosted.hands.say("echo $pane > $OUT/closed\n");
+    hosted.wait_for("closed", |text| text == "left\n");
+    hosted.wait_for("wrote", |text| text == "wrote\n");
+
+    hosted.hands.strike("ctrl+shift+z");
+    hosted.hands.say("p\n");
+
+    let pos = hosted.wait_for("pos", |text| cursor_row(text).is_some());
+
+    assert!(cursor_row(&pos).unwrap() >= 10, "{pos:?}");
+
+    hosted
+        .hands
+        .say("echo $pane > $OUT/same; stty size > $OUT/after\n");
+    hosted.wait_for("same", |text| text == "right\n");
+
+    let after = hosted.wait_for("after", |text| last_size(text).is_some());
+
+    assert_eq!(last_size(&after), last_size(&before));
+
+    hosted.hands.strike("ctrl+alt+left");
+    hosted.hands.say("echo $pane > $OUT/neighbour\n");
+    hosted.wait_for("neighbour", |text| text == "left\n");
+}
+
+#[test]
+fn a_closed_tab_comes_back_with_what_it_wrote_meanwhile() {
+    let Some(mut hosted) = Hosted::with_a_shell() else {
+        return;
+    };
+
+    hosted.hands.say("tab=one; echo $tab > $OUT/first\n");
+    hosted.wait_for("first", |text| text == "one\n");
+
+    hosted.hands.strike("ctrl+shift+t");
+    hosted.hands.say(&format!(
+        "tab=two; {ASK_THE_CURSOR}; echo $tab > $OUT/second; \
+         (while [ ! -e $OUT/closed ]; do sleep 0.05; done; printf '\\033[10;1H'; echo wrote > $OUT/wrote) &\n"
+    ));
+    hosted.wait_for("second", |text| text == "two\n");
+
+    hosted.hands.strike("ctrl+shift+w");
+    hosted.hands.say("echo $tab > $OUT/closed\n");
+    hosted.wait_for("closed", |text| text == "one\n");
+    hosted.wait_for("wrote", |text| text == "wrote\n");
+
+    hosted.hands.strike("ctrl+shift+z");
+    hosted.hands.say("p\n");
+
+    let pos = hosted.wait_for("pos", |text| cursor_row(text).is_some());
+
+    assert!(cursor_row(&pos).unwrap() >= 10, "{pos:?}");
+
+    hosted.hands.say("echo $tab > $OUT/same\n");
+    hosted.wait_for("same", |text| text == "two\n");
+
+    hosted.hands.strike("alt+1");
+    hosted.hands.say("echo $tab > $OUT/first-again\n");
+    hosted.wait_for("first-again", |text| text == "one\n");
+
+    hosted.hands.strike("alt+2");
+    hosted.hands.say("echo $tab > $OUT/second-again\n");
+    hosted.wait_for("second-again", |text| text == "two\n");
+}
+
+#[test]
+fn what_was_closed_gets_a_hang_up_after_ten_seconds_and_cannot_come_back() {
+    let Some(mut hosted) = Hosted::with_a_shell() else {
+        return;
+    };
+
+    hosted
+        .hands
+        .say("kept=home; stty size > $OUT/whole; echo $kept > $OUT/home\n");
+
+    let whole = hosted.wait_for("whole", |text| last_size(text).is_some());
+
+    hosted.wait_for("home", |text| text == "home\n");
+
+    hosted.hands.strike("ctrl+shift+d");
+    hosted.hands.say(
+        "exec /bin/sh -c \"trap 'echo hung > \\$OUT/pane-hung; exit' HUP; echo up > \\$OUT/pane-up; read x\"\n",
+    );
+    hosted.wait_for("pane-up", |text| text == "up\n");
+    hosted.hands.strike("ctrl+shift+w");
+
+    hosted.hands.strike("ctrl+shift+t");
+    hosted.hands.say(
+        "exec /bin/sh -c \"trap 'echo hung > \\$OUT/tab-hung; exit' HUP; echo up > \\$OUT/tab-up; read x\"\n",
+    );
+    hosted.wait_for("tab-up", |text| text == "up\n");
+    hosted.hands.strike("ctrl+shift+w");
+
+    hosted.wait_for("pane-hung", |text| text == "hung\n");
+    hosted.wait_for("tab-hung", |text| text == "hung\n");
+
+    hosted.hands.strike("ctrl+shift+z");
+    hosted
+        .hands
+        .say("echo $kept > $OUT/still-home; stty size > $OUT/after\n");
+    hosted.wait_for("still-home", |text| text == "home\n");
+
+    let after = hosted.wait_for("after", |text| last_size(text).is_some());
+
+    assert_eq!(last_size(&after), last_size(&whole));
 }
