@@ -30,7 +30,8 @@ paths:
   move it, and shows a grip under the pointer.
 - **What is dragged shows where it lands** (`Landing`): beside a pane near one of its edges (`Side::nearest`), and in the
   middle nothing for a window, which is only being moved, or another pane's place for a pane. The panes make way while it
-  is held, and a pane held goes to its place itself, over the others.
+  is held, and a pane held goes to its place itself, over the others. A tab torn out passes the edge under the strip, so
+  the window it leaves offers no landing until it was clear of the edges once or out of the window (`WayOut`).
 - **A title is told by what runs and its folder** (`Name`): a title that is only a path says the shell and the
   path's last part, and one a program gave itself is left alone.
 - **The interface wears the theme.** `Wear` works its colours out from the theme's background, foreground

@@ -288,6 +288,36 @@ fn a_tab_dragged_out_is_a_window_and_dragged_back_a_tab_again() {
 }
 
 #[test]
+fn a_tab_let_go_of_right_under_the_strip_is_a_window_and_splits_nothing() {
+    const SECOND_TAB: (i32, i32) = (160, 22);
+    const RIGHT_UNDER_THE_STRIP: (i32, i32) = (300, 100);
+
+    let Some(mut hosted) = Hosted::with_a_shell() else {
+        return;
+    };
+
+    hosted.hands.say("stty size > $OUT/first\n");
+
+    let whole = hosted.wait_for("first", |text| text.ends_with('\n'));
+
+    hosted.hands.strike("ctrl+shift+t");
+    hosted.hands.say("echo up > $OUT/second\n");
+    hosted.wait_for("second", |text| text == "up\n");
+
+    let first = hosted.wait_for_windows(1)[0];
+    let within = |at: (i32, i32)| (first.x + at.0, first.y + at.1);
+
+    hosted
+        .hands
+        .drag(within(SECOND_TAB), within(RIGHT_UNDER_THE_STRIP));
+    hosted.wait_for_windows(2);
+
+    hosted.hands.say("stty size > $OUT/apart\n");
+
+    assert_eq!(hosted.wait_for("apart", |text| text.ends_with('\n')), whole);
+}
+
+#[test]
 fn what_was_copied_outlives_the_window_it_was_copied_in() {
     let Some(mut hosted) = Hosted::with_a_shell() else {
         return;

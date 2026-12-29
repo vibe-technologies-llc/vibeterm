@@ -25,8 +25,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use carrying::Carrying;
 pub use carrying::Moved;
+use carrying::{Carrying, WayOut};
 use closing::Shut;
 use measuring::Measuring;
 use palette::Choice;
@@ -169,6 +169,7 @@ struct App {
     guest_at: Option<(f32, f32)>,
     landing: Option<Landing>,
     landed: Option<Landing>,
+    way_out: WayOut,
     drops_on: Option<PaneId>,
     fading: Option<Fading>,
 
@@ -478,6 +479,7 @@ impl App {
             guest_at: None,
             landing: None,
             landed: None,
+            way_out: WayOut::default(),
             drops_on: None,
             fading: None,
             shut: Vec::new(),

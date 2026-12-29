@@ -35,6 +35,29 @@ pub(super) struct Carrying {
     opens_when_let_go: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct WayOut {
+    is_on_it: bool,
+}
+
+impl WayOut {
+    fn begin(&mut self) {
+        self.is_on_it = true;
+    }
+
+    fn end(&mut self) {
+        self.is_on_it = false;
+    }
+
+    fn offers(&mut self, landing: Option<Landing>) -> Option<Landing> {
+        if landing.is_none() {
+            self.end();
+        }
+
+        landing.filter(|_| !self.is_on_it)
+    }
+}
+
 impl Carrying {
     fn of(tab: TabId) -> Self {
         Self {
@@ -153,6 +176,7 @@ impl App {
         let at = self.where_it_hangs(grip);
 
         self.pointer.forget();
+        self.way_out.begin();
 
         let carrier = self.window.carry_a_tab(None);
 
@@ -320,6 +344,7 @@ impl App {
                 };
 
                 self.house.drag(None);
+                self.way_out.end();
 
                 if let Some(to) = carrying.asked_for_by {
                     self.hand_over(carrying.tab, to);
@@ -336,7 +361,11 @@ impl App {
     pub(super) fn take_dragged(&mut self, dragged: Dragged) {
         match dragged {
             Dragged::Over { x, y } => self.look_at_what_is_dragged(x, y),
-            Dragged::Left => self.send_the_guest_away(),
+
+            Dragged::Left => {
+                self.way_out.end();
+                self.send_the_guest_away();
+            }
 
             Dragged::Dropped => {
                 self.landed = self.landing.take();
@@ -378,7 +407,8 @@ impl App {
         let landing = if is_at_the_chrome {
             None
         } else {
-            self.landing_at(x, y, None)
+            self.way_out
+                .offers(self.landing_at(x, y, None))
                 .filter(|_| dragging.is_some() && !self.is_dragging_what_is_shown())
         };
 
@@ -570,9 +600,27 @@ fn distance(rect: Rect, x: f32, y: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use vibeterm_ui::Rect;
+    use vibeterm_ui::{Landing, PaneId, Rect, Side};
 
-    use super::distance;
+    use super::{WayOut, distance};
+
+    #[test]
+    fn a_tab_on_its_way_out_splits_nothing_until_it_was_clear_of_the_edges() {
+        let above = Some(Landing::Beside(PaneId::another(), Side::Above));
+        let right = Some(Landing::Beside(PaneId::another(), Side::Right));
+
+        let mut way_out = WayOut::default();
+
+        assert_eq!(way_out.offers(above), above);
+
+        way_out.begin();
+
+        assert_eq!(way_out.offers(above), None);
+        assert_eq!(way_out.offers(right), None);
+        assert_eq!(way_out.offers(None), None);
+        assert_eq!(way_out.offers(right), right);
+        assert_eq!(way_out.offers(above), above);
+    }
 
     #[test]
     fn a_tab_is_as_far_from_the_strip_as_its_nearest_edge() {
