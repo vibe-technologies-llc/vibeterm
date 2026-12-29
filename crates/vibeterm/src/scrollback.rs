@@ -67,14 +67,12 @@ impl TempFile {
         Self(path)
     }
 
-    pub fn remove(&self) {
-        if !self.0.as_os_str().is_empty() {
-            let _ = fs::remove_file(&self.0);
-        }
+    pub fn path(&self) -> &Path {
+        &self.0
     }
 
-    fn take(mut self) -> PathBuf {
-        std::mem::take(&mut self.0)
+    pub fn remove(&self) {
+        let _ = fs::remove_file(&self.0);
     }
 }
 
@@ -86,14 +84,18 @@ impl Drop for TempFile {
 
 #[derive(Debug)]
 pub enum ScrollbackReady {
-    Ready { path: PathBuf, line: Option<u32> },
+    Ready { file: TempFile, line: Option<u32> },
     NoOutput,
     Failed(ScrollbackError),
 }
 
-pub fn remove_leftovers() {
+pub fn remove_what_an_earlier_process_left() {
+    remove_leftovers(|pid| pid != process::id() && is_pid_alive(pid));
+}
+
+fn remove_leftovers(is_running: impl Fn(u32) -> bool) {
     if let Ok(folder) = folder_from(env::var_os("XDG_RUNTIME_DIR"), env::var_os("FLATPAK_ID")) {
-        remove_leftovers_in(&folder, is_pid_alive);
+        remove_leftovers_in(&folder, is_running);
     }
 }
 
@@ -102,7 +104,7 @@ pub fn copy_to_file(shell: Arc<Shell>, what: WhatToCopy, herald: Herald) {
     let started = thread::Builder::new()
         .name("scrollback".to_owned())
         .spawn(move || {
-            remove_leftovers();
+            remove_leftovers(is_pid_alive);
 
             let ready = write_scrollback(&shell, what);
 
@@ -147,7 +149,7 @@ fn write_scrollback(shell: &Shell, what: WhatToCopy) -> ScrollbackReady {
         Ok(created) => created,
         Err(error) => return ScrollbackReady::Failed(error),
     };
-    let guard = TempFile::new(path.clone());
+    let kept = TempFile::new(path.clone());
 
     if let Err(error) = write_piece(&mut file, &path, &first) {
         return ScrollbackReady::Failed(error);
@@ -180,7 +182,7 @@ fn write_scrollback(shell: &Shell, what: WhatToCopy) -> ScrollbackReady {
     }
 
     ScrollbackReady::Ready {
-        path: guard.take(),
+        file: kept,
         line: copying.top_line(),
     }
 }
@@ -357,7 +359,9 @@ mod tests {
         process,
     };
 
-    use super::{ScrollbackError, create_new_in, folder_from, remove_leftovers_in};
+    use super::{
+        ScrollbackError, ScrollbackReady, TempFile, create_new_in, folder_from, remove_leftovers_in,
+    };
 
     fn scratch(name: &str) -> PathBuf {
         let dir = env::temp_dir().join(format!("vibeterm-scrollback-{name}-{}", process::id()));
@@ -405,6 +409,29 @@ mod tests {
             Err(ScrollbackError::CreateFile { .. })
         ));
         assert_eq!(fs::read_to_string(&target).unwrap(), "untouched");
+
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_file_no_window_took_goes_with_its_news() {
+        let base = scratch("untaken");
+        let folder = base.join("vibeterm-scrollback");
+
+        let (file, path) = create_new_in(&folder, "1-abcdef.txt").unwrap();
+
+        drop(file);
+
+        let news = ScrollbackReady::Ready {
+            file: TempFile::new(path.clone()),
+            line: None,
+        };
+
+        assert!(path.exists());
+
+        drop(news);
+
+        assert!(!path.exists());
 
         fs::remove_dir_all(&base).unwrap();
     }

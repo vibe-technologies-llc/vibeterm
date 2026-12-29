@@ -171,7 +171,7 @@ fn live(places: Places, door: Option<PathBuf>, first: Opening) -> Result<()> {
 
     let house = House::built(wire, fonts, places);
 
-    scrollback::remove_leftovers();
+    scrollback::remove_what_an_earlier_process_left();
 
     house.open(Opening {
         making: Some(making),

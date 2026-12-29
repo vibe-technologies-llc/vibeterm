@@ -9,7 +9,7 @@ use vibeterm_wayland::Clipboard;
 use super::{App, Asking, PasteWarning, Searching};
 use crate::{
     opening::{Spot, Way as OpenWay, started_beside},
-    scrollback::{ScrollbackReady, TempFile, copy_to_file},
+    scrollback::{ScrollbackReady, copy_to_file},
     shell::Way,
 };
 
@@ -698,9 +698,9 @@ impl App {
             ScrollbackReady::NoOutput => self.say(NO_OUTPUT_KNOWN),
             ScrollbackReady::Failed(error) => self.say_what_failed(&error),
 
-            ScrollbackReady::Ready { path, line } => {
+            ScrollbackReady::Ready { file, line } => {
                 let spot = Spot {
-                    path: path.clone(),
+                    path: file.path().to_path_buf(),
                     line,
                     column: None,
                 };
@@ -708,25 +708,27 @@ impl App {
                     self.dress.config.terminal.editor.as_deref(),
                     self.environment.as_deref(),
                 );
-                let temp = TempFile::new(path.clone());
 
                 match way {
                     Some(OpenWay::InATab(program)) => {
                         if let Some(pane) = self.open_tab_with(&program, None)
                             && let Some(open) = self.open.get_mut(&pane)
                         {
-                            open.temp_file = Some(temp);
+                            open.temp_file = Some(file);
                         }
                     }
 
                     Some(OpenWay::BesideIt(program)) => {
                         started_beside(&program, None);
-                        self.temp_files.push(temp);
+                        self.temp_files.push(file);
                     }
 
                     Some(OpenWay::ItsFolder(_)) | None => {
-                        self.say(&format!("No editor is set. Saved to {}", path.display()));
-                        self.temp_files.push(temp);
+                        self.say(&format!(
+                            "No editor is set. Saved to {}",
+                            file.path().display()
+                        ));
+                        self.temp_files.push(file);
                     }
                 }
             }
