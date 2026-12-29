@@ -11,7 +11,11 @@ if [[ -o interactive ]]; then
     }
 
     _vibeterm_begins() {
-        print -rn -- $'\e]133;A\a\e]7;file://'${HOST-}${PWD//\%/%25}$'\a'
+        print -rn -- $'\e]133;A\a'
+
+        if [[ $PWD != *[[:cntrl:]]* ]]; then
+            print -rn -- $'\e]7;file://'${HOST-}${PWD//\%/%25}$'\a'
+        fi
     }
 
     _vibeterm_runs() {

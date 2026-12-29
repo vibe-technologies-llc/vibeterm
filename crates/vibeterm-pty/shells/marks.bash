@@ -37,7 +37,12 @@ __vibeterm_line() {
 __vibeterm_ended() {
     local code=$?
 
-    builtin printf '\e]133;D;%s\a\e]7;file://%s%s\a' "$code" "${HOSTNAME-}" "${PWD//%/%25}"
+    builtin printf '\e]133;D;%s\a' "$code"
+
+    if [[ $PWD != *[[:cntrl:]]* ]]; then
+        builtin printf '\e]7;file://%s%s\a' "${HOSTNAME-}" "${PWD//%/%25}"
+    fi
+
     __vibeterm_known=$(__vibeterm_number)
     __vibeterm_known=${__vibeterm_known%\*}
     return "$code"

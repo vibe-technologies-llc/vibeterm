@@ -1,13 +1,18 @@
-use std::{ffi::OsString, fs, os::unix::ffi::OsStringExt, path::PathBuf};
+use std::{
+    ffi::{OsStr, OsString},
+    fs,
+    os::unix::ffi::{OsStrExt, OsStringExt},
+    path::PathBuf,
+};
 
 use rustix::{
     process::{Pid, getpgid},
     termios::{LocalModes, tcgetattr, tcgetpgrp},
 };
 
-use crate::{Session, is_sandboxed};
+use crate::{Program, Session, is_sandboxed};
 
-const MOST_LOOKED_AT: usize = 64;
+const MOST_LOOKED_AT: usize = 256;
 const ASK_FOR_PASSWORDS: [&str; 6] = ["sudo", "sudo-rs", "su", "su-rs", "doas", "passwd"];
 const LEAD_ELSEWHERE: [&str; 12] = [
     "ssh",
@@ -84,26 +89,15 @@ impl InFront {
         })
     }
 
-    fn children(&self) -> Option<Vec<Pid>> {
-        let process = self.process.as_raw_nonzero();
-        let said = fs::read_to_string(process_file(
-            self.process,
-            &format!("task/{process}/children"),
-        ))
-        .ok()?;
+    fn was_started_with(&self, name: &OsStr, value: &OsStr) -> bool {
+        let said = fs::read(process_file(self.process, "environ")).unwrap_or_default();
 
-        Some(
-            said.split_whitespace()
-                .filter_map(|child| child.parse().ok().and_then(Pid::from_raw))
-                .collect(),
-        )
+        said.split(|byte| *byte == 0).any(|pair| {
+            pair.strip_prefix(name.as_bytes())
+                .and_then(|rest| rest.strip_prefix(b"="))
+                == Some(value.as_bytes())
+        })
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ShellInFront {
-    pub name: String,
-    pub is_the_first: bool,
 }
 
 impl Session {
@@ -114,32 +108,22 @@ impl Session {
     }
 
     pub fn all_in_front(&self) -> Vec<InFront> {
-        self.found_in_front(|child, group| getpgid(Some(child)) == Ok(group))
+        self.pids_in_front()
+            .into_iter()
+            .filter_map(InFront::of)
+            .collect()
     }
 
-    fn found_in_front(&self, is_followed: impl Fn(Pid, Pid) -> bool) -> Vec<InFront> {
+    fn pids_in_front(&self) -> Vec<Pid> {
         let group = tcgetpgrp(self.terminal()).ok().filter(|_| !is_sandboxed());
         let Some(group) = group else {
             return Vec::new();
         };
-        let mut found: Vec<InFront> = InFront::of(group).into_iter().collect();
-        let mut next = 0;
+        let others = descended_from(vec![self.leader()])
+            .into_iter()
+            .filter(|process| *process != group && getpgid(Some(*process)) == Ok(group));
 
-        while let Some(process) = found.get(next) {
-            let children = process.children().unwrap_or_default();
-            let left = MOST_LOOKED_AT.saturating_sub(found.len());
-
-            found.extend(
-                children
-                    .into_iter()
-                    .filter(|child| is_followed(*child, group))
-                    .filter_map(InFront::of)
-                    .take(left),
-            );
-            next += 1;
-        }
-
-        found
+        [group].into_iter().chain(others).collect()
     }
 
     pub fn may_lead_elsewhere(&self) -> bool {
@@ -158,7 +142,14 @@ impl Session {
             .first()
             .is_some_and(InFront::is_a_shell_at_its_prompt);
 
-        is_led(&in_front) || !waits_at_a_prompt && is_led(&self.found_in_front(|_, _| true))
+        let below = || {
+            descended_from(self.pids_in_front())
+                .into_iter()
+                .filter_map(InFront::of)
+                .collect::<Vec<InFront>>()
+        };
+
+        is_led(&in_front) || !waits_at_a_prompt && is_led(&below())
     }
 
     pub fn connection(&self) -> Option<Vec<OsString>> {
@@ -168,14 +159,26 @@ impl Session {
             .arguments()
     }
 
-    pub fn shell_in_front(&self) -> Option<ShellInFront> {
-        let group = tcgetpgrp(self.terminal()).ok()?;
-        let InFront { name, .. } = InFront::of(group)?;
+    pub fn has_a_shell_in_front(&self) -> bool {
+        self.in_front()
+            .is_some_and(|process| SHELLS.contains(&process.name.as_str()))
+    }
 
-        SHELLS.contains(&name.as_str()).then(|| ShellInFront {
-            name,
-            is_the_first: group == self.leader(),
+    pub fn is_still(&self, program: &Program) -> bool {
+        self.in_front().is_some_and(|process| {
+            process.process == self.leader()
+                && process
+                    .arguments()
+                    .is_some_and(|said| said.get(1..) == Some(program.args.as_slice()))
+                && program
+                    .environment
+                    .iter()
+                    .all(|(name, value)| process.was_started_with(name, value))
         })
+    }
+
+    fn in_front(&self) -> Option<InFront> {
+        InFront::of(tcgetpgrp(self.terminal()).ok()?)
     }
 
     pub fn takes_whole_lines(&self) -> bool {
@@ -195,12 +198,37 @@ impl Session {
             .find(|process| {
                 ASK_FOR_PASSWORDS.contains(&process.name.as_str())
                     && process.acts_as_root()
-                    && process
-                        .children()
-                        .is_some_and(|children| children.is_empty())
+                    && children_of(process.process).is_some_and(|children| children.is_empty())
             })
             .map(|process| process.name)
     }
+}
+
+fn descended_from(mut found: Vec<Pid>) -> Vec<Pid> {
+    let mut next = 0;
+
+    while let Some(process) = found.get(next) {
+        for child in children_of(*process).unwrap_or_default() {
+            if found.len() < MOST_LOOKED_AT && !found.contains(&child) {
+                found.push(child);
+            }
+        }
+
+        next += 1;
+    }
+
+    found
+}
+
+fn children_of(process: Pid) -> Option<Vec<Pid>> {
+    let task = format!("task/{}/children", process.as_raw_nonzero());
+    let said = fs::read_to_string(process_file(process, &task)).ok()?;
+
+    Some(
+        said.split_whitespace()
+            .filter_map(|child| child.parse().ok().and_then(Pid::from_raw))
+            .collect(),
+    )
 }
 
 pub fn process_file(process: Pid, file: &str) -> PathBuf {

@@ -239,6 +239,16 @@ impl Session {
         Ok(())
     }
 
+    pub fn answer(&self, replies: &[u8]) -> Result<()> {
+        const MOST_UNREAD: usize = 1 << 20;
+
+        if self.unwritten.lock().len() > MOST_UNREAD {
+            return Ok(());
+        }
+
+        self.write(replies)
+    }
+
     fn write_what_is_left(&self) -> Result<()> {
         self.write_from(&mut self.unwritten.lock())
     }
@@ -282,9 +292,10 @@ impl Session {
             return None;
         }
 
-        let name = fs::read_to_string(process_file(foreground, "comm")).ok()?;
-
-        Some(name.trim().to_owned())
+        match fs::read_to_string(process_file(foreground, "comm")) {
+            Ok(name) => Some(name.trim().to_owned()),
+            Err(_) => self.all_in_front().into_iter().next().map(|one| one.name),
+        }
     }
 
     pub fn folder(&self) -> Option<PathBuf> {
@@ -373,14 +384,16 @@ mod tests {
         height: NonZeroU32::new(20).unwrap(),
     };
 
-    fn started(script: &str) -> Session {
-        let program = Program {
+    fn program_of(script: &str) -> Program {
+        Program {
             path: PathBuf::from("/bin/sh"),
             args: vec!["-c".into(), script.into()],
             environment: Vec::new(),
-        };
+        }
+    }
 
-        Session::start(&program, None, None, GridSize::CLASSIC, CELL).unwrap()
+    fn started(script: &str) -> Session {
+        Session::start(&program_of(script), None, None, GridSize::CLASSIC, CELL).unwrap()
     }
 
     fn all_it_wrote(session: &Session) -> String {
@@ -475,9 +488,9 @@ mod tests {
 
         first.read(&mut greeting).unwrap();
 
-        let shell = first.shell_in_front().unwrap();
-
-        assert!(shell.is_the_first && shell.name.ends_with("sh"));
+        assert!(first.has_a_shell_in_front());
+        assert!(first.is_still(&program_of("echo ready; read word")));
+        assert!(!first.is_still(&program_of("echo another")));
         assert!(first.takes_whole_lines());
 
         first.write(b"\n").unwrap();
@@ -486,14 +499,57 @@ mod tests {
         let other = started("set -m; sleep 5");
         let begun = Instant::now();
 
-        while other.shell_in_front().is_some() && begun.elapsed() < Duration::from_secs(4) {
+        while other.has_a_shell_in_front() && begun.elapsed() < Duration::from_secs(4) {
             std::thread::yield_now();
         }
 
-        assert_eq!(other.shell_in_front(), None);
+        assert!(!other.has_a_shell_in_front());
 
         other.hang_up();
         other.bury();
+    }
+
+    #[test]
+    fn every_stage_of_a_pipeline_is_in_front_though_the_first_has_ended() {
+        let session = started("set -m; true | sleep 5");
+        let begun = Instant::now();
+        let is_seen = || {
+            let names = session.all_in_front().into_iter().map(|one| one.name);
+
+            session.running().as_deref() == Some("sleep") && names.eq(["sleep".to_owned()])
+        };
+
+        while !is_seen() && begun.elapsed() < Duration::from_secs(4) {
+            std::thread::yield_now();
+        }
+
+        assert!(is_seen());
+
+        session.hang_up();
+        session.bury();
+    }
+
+    #[test]
+    fn answers_no_one_reads_are_given_up_and_what_is_typed_is_not() {
+        let session = started("stty raw -echo; echo ready; sleep 5");
+        let mut greeting = [0; 5];
+
+        session.read(&mut greeting).unwrap();
+
+        for _ in 0..64 {
+            session.answer(&[b'x'; 1 << 16]).unwrap();
+        }
+
+        let kept = session.unwritten.lock().len();
+
+        assert!((1 << 20..3 << 20).contains(&kept), "{kept}");
+
+        session.write(b"typed").unwrap();
+
+        assert_eq!(session.unwritten.lock().len(), kept + 5);
+
+        session.hang_up();
+        session.bury();
     }
 
     #[test]

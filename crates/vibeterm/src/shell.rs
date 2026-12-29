@@ -59,7 +59,7 @@ pub struct Shell {
     home: Mutex<Address>,
     asked: Mutex<Option<Asked>>,
     front: Mutex<Front>,
-    knows_how_to_delete_words: bool,
+    deletes_words_as: Option<Program>,
 }
 
 #[derive(Default)]
@@ -100,7 +100,9 @@ impl Shell {
             home: Mutex::new(home),
             asked: Mutex::default(),
             front: Mutex::default(),
-            knows_how_to_delete_words: program.knows_how_to_delete_words(),
+            deletes_words_as: Some(program)
+                .filter(|program| program.knows_how_to_delete_words())
+                .cloned(),
         });
 
         let read = Arc::clone(&shell);
@@ -170,11 +172,12 @@ impl Shell {
             return;
         }
 
-        if let Err(error) = self.session.write(bytes) {
-            tracing::debug!(
-                error = &error as &dyn std::error::Error,
-                "nothing was written"
-            );
+        tell_if_unwritten(self.session.write(bytes));
+    }
+
+    fn answer(&self, replies: &[u8]) {
+        if !replies.is_empty() {
+            tell_if_unwritten(self.session.answer(replies));
         }
     }
 
@@ -198,7 +201,7 @@ impl Shell {
             );
         }
 
-        self.write(&replies);
+        self.answer(&replies);
     }
 
     pub fn end_what_was_under_way(&self) {
@@ -235,7 +238,7 @@ impl Shell {
         let replies = terminal.take_replies();
 
         drop(terminal);
-        self.write(&replies);
+        self.answer(&replies);
     }
 
     pub fn tell_focus(&self, is_focused: bool) {
@@ -383,23 +386,29 @@ impl Shell {
             return (way == Way::Back).then_some(b"\x17");
         }
 
-        match self.session.shell_in_front() {
-            Some(shell) if shell.is_the_first && self.knows_how_to_delete_words => {
-                Some(match way {
-                    Way::Back => b"\x1b[127;5u",
-                    Way::On => b"\x1b[3;5u",
-                })
-            }
+        let is_ours = self
+            .deletes_words_as
+            .as_ref()
+            .is_some_and(|program| self.session.is_still(program));
 
-            None if has_keys_of_its_own || self.session.who_may_ask_for_a_password().is_some() => {
-                None
-            }
-
-            _ => Some(match way {
-                Way::Back => b"\x1b\x7f",
-                Way::On => b"\x1bd",
-            }),
+        if is_ours {
+            return Some(match way {
+                Way::Back => b"\x1b[127;5u",
+                Way::On => b"\x1b[3;5u",
+            });
         }
+
+        let takes_keys_itself =
+            has_keys_of_its_own || self.session.who_may_ask_for_a_password().is_some();
+
+        if takes_keys_itself && !self.session.has_a_shell_in_front() {
+            return None;
+        }
+
+        Some(match way {
+            Way::Back => b"\x1b\x7f",
+            Way::On => b"\x1bd",
+        })
     }
 
     pub fn show(&self, text: &str) {
@@ -498,10 +507,19 @@ impl Shell {
             }
 
             MutexGuard::unlock_fair(terminal);
-            self.write(&replies);
+            self.answer(&replies);
             self.home.lock().stage.touched(self.pane);
             self.tell(events);
         }
+    }
+}
+
+fn tell_if_unwritten(written: vibeterm_pty::Result<()>) {
+    if let Err(error) = written {
+        tracing::debug!(
+            error = &error as &dyn std::error::Error,
+            "nothing was written"
+        );
     }
 }
 
