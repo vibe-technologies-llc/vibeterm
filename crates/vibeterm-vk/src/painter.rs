@@ -3,6 +3,8 @@ use std::{collections::BTreeMap, sync::Arc};
 use ash::vk;
 use wayland_client::{Connection, protocol::wl_surface::WlSurface};
 
+#[cfg(feature = "faults")]
+use crate::error::Fault;
 use crate::{
     device::Device,
     error::{Op, Result},
@@ -102,6 +104,8 @@ pub struct Painter {
     pool: vk::CommandPool,
     drawn: vk::Fence,
     taken: vk::Semaphore,
+    #[cfg(feature = "faults")]
+    fault: Option<(Op, Fault)>,
     device: Arc<Device>,
 }
 
@@ -180,6 +184,8 @@ impl Painter {
             pool: vk::CommandPool::null(),
             drawn: vk::Fence::null(),
             taken: vk::Semaphore::null(),
+            #[cfg(feature = "faults")]
+            fault: None,
             device,
         };
 
@@ -221,6 +227,11 @@ impl Painter {
         self.device.instance.is_checked()
     }
 
+    #[cfg(feature = "faults")]
+    pub fn fail_next(&mut self, op: Op, fault: Fault) {
+        self.fault = Some((op, fault));
+    }
+
     pub fn size(&self) -> (u32, u32) {
         match &self.target {
             Target::Window(swapchain) => (swapchain.extent.width, swapchain.extent.height),
@@ -237,6 +248,17 @@ impl Painter {
 
     pub fn resize(&mut self, size: (u32, u32)) -> Result<()> {
         self.wait()?;
+
+        #[cfg(feature = "faults")]
+        {
+            take_fault(&mut self.fault, Op::CreatingTheSwapchain)?;
+
+            if matches!(self.target, Target::Offscreen { .. }) {
+                take_fault(&mut self.fault, Op::CreatingAPicture)?;
+                take_fault(&mut self.fault, Op::CreatingABuffer)?;
+                take_fault(&mut self.fault, Op::Allocating)?;
+            }
+        }
 
         self.target = match &self.target {
             Target::Window(before) => Target::Window(Swapchain::of(
@@ -255,6 +277,9 @@ impl Painter {
             return Ok(());
         }
 
+        #[cfg(feature = "faults")]
+        take_fault(&mut self.fault, Op::Waiting)?;
+
         unsafe {
             self.device
                 .raw
@@ -271,6 +296,12 @@ impl Painter {
         self.wait()?;
 
         if self.quads.length < at_least * size_of::<Quad>() {
+            #[cfg(feature = "faults")]
+            {
+                take_fault(&mut self.fault, Op::CreatingABuffer)?;
+                take_fault(&mut self.fault, Op::Allocating)?;
+            }
+
             let count = at_least.next_power_of_two();
 
             self.quads = Mapped::of(&self.device, count * size_of::<Quad>(), For::Quads)?;
@@ -343,6 +374,12 @@ impl Painter {
 
         self.wait()?;
 
+        #[cfg(feature = "faults")]
+        {
+            take_fault(&mut self.fault, Op::CreatingAPicture)?;
+            take_fault(&mut self.fault, Op::Allocating)?;
+        }
+
         let image = Image::of(
             &self.device,
             Shape {
@@ -401,6 +438,9 @@ impl Painter {
     pub fn paint(&mut self, look: &Look, batches: &[Batch]) -> Result<Painted> {
         self.wait()?;
 
+        #[cfg(feature = "faults")]
+        take_fault(&mut self.fault, Op::TakingAnImage)?;
+
         let taken = match &self.target {
             Target::Window(swapchain) => match swapchain.take(self.taken)? {
                 Some(taken) => Some(taken),
@@ -424,6 +464,9 @@ impl Painter {
             (Target::Window(_), None) => return Ok(Painted::NotShown),
         };
 
+        #[cfg(feature = "faults")]
+        take_fault(&mut self.fault, Op::Recording)?;
+
         self.record(look, batches, image, view, extent)
             .map_err(Op::Recording.failed())?;
 
@@ -444,6 +487,9 @@ impl Painter {
             .wait_semaphore_infos(waited.as_slice())
             .signal_semaphore_infos(signalled.as_slice())];
 
+        #[cfg(feature = "faults")]
+        take_fault(&mut self.fault, Op::Submitting)?;
+
         unsafe {
             self.device
                 .raw
@@ -456,6 +502,9 @@ impl Painter {
         self.staged.clear();
         self.staged.shrink_to(MOST_KEPT_STAGED);
         self.copies.clear();
+
+        #[cfg(feature = "faults")]
+        take_fault(&mut self.fault, Op::Presenting)?;
 
         match (&self.target, taken) {
             (Target::Window(swapchain), Some(taken)) => {
@@ -490,6 +539,12 @@ impl Painter {
         let needed = self.staged.len().next_power_of_two();
 
         if room < self.staged.len() || room > needed * 64 {
+            #[cfg(feature = "faults")]
+            {
+                take_fault(&mut self.fault, Op::CreatingABuffer)?;
+                take_fault(&mut self.fault, Op::Allocating)?;
+            }
+
             self.sending = Some(Mapped::of(&self.device, needed, For::Sending)?);
         }
 
@@ -970,6 +1025,18 @@ fn extent((width, height): (u32, u32)) -> vk::Extent2D {
         width: width.max(1),
         height: height.max(1),
     }
+}
+
+#[cfg(feature = "faults")]
+fn take_fault(fault: &mut Option<(Op, Fault)>, op: Op) -> Result<()> {
+    if let Some((armed, kind)) = *fault
+        && armed == op
+    {
+        *fault = None;
+        return Err(kind.error(op));
+    }
+
+    Ok(())
 }
 
 fn sheet(device: &Arc<Device>, sheet: Sheet) -> Result<Image> {

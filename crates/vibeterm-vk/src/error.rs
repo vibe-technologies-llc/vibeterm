@@ -48,6 +48,39 @@ impl Error {
 
     pub fn is_mended_by_a_new_device(&self) -> bool {
         matches!(self, Self::DeviceLost)
+            || self.is_for_want_of_memory()
+                && matches!(
+                    self,
+                    Self::Vulkan {
+                        op: Op::TakingAnImage
+                            | Op::Recording
+                            | Op::Submitting
+                            | Op::Presenting
+                            | Op::Waiting,
+                        ..
+                    }
+                )
+    }
+
+    pub fn costs_a_frame(&self) -> bool {
+        self.is_for_want_of_memory() && !self.is_mended_by_a_new_device()
+    }
+}
+
+#[cfg(feature = "faults")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    OutOfMemory,
+    DeviceLost,
+}
+
+#[cfg(feature = "faults")]
+impl Fault {
+    pub(crate) fn error(self, op: Op) -> Error {
+        match self {
+            Self::OutOfMemory => op.failed()(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY),
+            Self::DeviceLost => op.failed()(vk::Result::ERROR_DEVICE_LOST),
+        }
     }
 }
 
@@ -107,10 +140,57 @@ impl fmt::Display for Op {
 
 #[cfg(test)]
 mod tests {
-    use super::Error;
+    use ash::vk;
+
+    use super::{Error, Op};
 
     #[test]
     fn error_stays_small_enough_for_result_large_err() {
         assert!(size_of::<Error>() <= 128, "{}", size_of::<Error>());
+    }
+
+    #[test]
+    fn want_of_memory_before_an_image_is_taken_costs_a_frame_and_after_builds_anew() {
+        let before = [
+            Op::CreatingABuffer,
+            Op::CreatingAPicture,
+            Op::Allocating,
+            Op::CreatingTheSwapchain,
+            Op::CreatingSynchronization,
+            Op::AskingTheSurface,
+        ];
+        let after = [
+            Op::TakingAnImage,
+            Op::Recording,
+            Op::Submitting,
+            Op::Presenting,
+            Op::Waiting,
+        ];
+
+        for source in [
+            vk::Result::ERROR_OUT_OF_DEVICE_MEMORY,
+            vk::Result::ERROR_OUT_OF_HOST_MEMORY,
+        ] {
+            for op in before {
+                let error = Error::Vulkan { op, source };
+
+                assert!(error.costs_a_frame(), "{op:?} {source:?}");
+                assert!(!error.is_mended_by_a_new_device(), "{op:?} {source:?}");
+            }
+
+            for op in after {
+                let error = Error::Vulkan { op, source };
+
+                assert!(error.is_mended_by_a_new_device(), "{op:?} {source:?}");
+                assert!(!error.costs_a_frame(), "{op:?} {source:?}");
+            }
+        }
+
+        assert!(Error::NoMemoryType.costs_a_frame());
+        assert!(!Error::NoMemoryType.is_mended_by_a_new_device());
+        assert!(Error::DeviceLost.is_mended_by_a_new_device());
+        assert!(!Error::DeviceLost.costs_a_frame());
+        assert!(!Error::SurfaceGone.costs_a_frame());
+        assert!(!Error::SurfaceGone.is_mended_by_a_new_device());
     }
 }

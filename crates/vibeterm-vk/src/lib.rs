@@ -9,6 +9,8 @@ mod surface;
 mod swapchain;
 mod version;
 
+#[cfg(feature = "faults")]
+pub use crate::error::Fault;
 pub use crate::{
     error::{Error, Op, Result},
     instance::{Adapter, Instance, Kind, Wanted},
