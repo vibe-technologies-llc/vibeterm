@@ -41,12 +41,14 @@ pub enum Step {
 
 #[derive(Debug, Default)]
 pub struct Mending {
+    has_drawn: bool,
     rebuilds: u32,
     waits: u32,
 }
 
 impl Mending {
     pub fn went_well(&mut self) -> Step {
+        self.has_drawn = true;
         self.rebuilds = 0;
         self.waits = 0;
         Step::GoOn
@@ -54,7 +56,7 @@ impl Mending {
 
     pub fn after(&mut self, fault: Fault) -> Step {
         match fault {
-            Fault::ShortOfMemory => {
+            Fault::ShortOfMemory if self.has_drawn => {
                 let factor = 1u32.checked_shl(self.waits).unwrap_or(u32::MAX);
                 let wait = FIRST_WAIT.saturating_mul(factor).min(LONGEST_WAIT);
 
@@ -62,14 +64,14 @@ impl Mending {
                 Step::PassOver(wait)
             }
 
-            Fault::DeviceLost if self.rebuilds < MOST_REBUILDS => {
+            Fault::ShortOfMemory | Fault::DeviceLost if self.rebuilds < MOST_REBUILDS => {
                 let wait = BEFORE_ANOTHER_DEVICE * self.rebuilds;
 
                 self.rebuilds += 1;
                 Step::BuildAnew(wait)
             }
 
-            Fault::DeviceLost | Fault::Other => Step::GiveUp,
+            Fault::ShortOfMemory | Fault::DeviceLost | Fault::Other => Step::GiveUp,
         }
     }
 }
@@ -98,8 +100,24 @@ mod tests {
     }
 
     #[test]
+    fn a_window_that_never_drew_for_want_of_memory_is_given_up_too() {
+        let mut mending = Mending::default();
+
+        for tried in 0..MOST_REBUILDS {
+            assert_eq!(
+                mending.after(Fault::ShortOfMemory),
+                Step::BuildAnew(BEFORE_ANOTHER_DEVICE * tried)
+            );
+        }
+
+        assert_eq!(mending.after(Fault::ShortOfMemory), Step::GiveUp);
+    }
+
+    #[test]
     fn a_frame_that_went_well_forgets_the_count() {
         let mut mending = Mending::default();
+
+        mending.went_well();
 
         for _ in 0..MOST_REBUILDS - 1 {
             assert!(matches!(
@@ -126,6 +144,9 @@ mod tests {
     #[test]
     fn want_of_memory_never_gives_up_and_waits_longer_each_time_to_a_bound() {
         let mut mending = Mending::default();
+
+        mending.went_well();
+
         let expected = [
             Duration::from_millis(50),
             Duration::from_millis(100),

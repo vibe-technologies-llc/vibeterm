@@ -25,8 +25,8 @@ paths:
   should not wake a laptop's large GPU. `gpu` in the settings overrules it.
 - **A lost device or swapchain is built again**, and no session is lost with it. Want of GPU memory before
   an image is taken costs only the frame (`costs_a_frame`): unseen pictures are let go of and the frame is
-  tried again after a wait that grows to a second, without end. Want of memory after an image is taken is
-  mended as a lost device is (`is_mended_by_a_new_device`), up to `MOST_REBUILDS` tries (`Mending`).
+  tried again after a wait that grows to a second, without end. Want of memory after an image is taken, or before
+  the window ever drew, is mended as a lost device is, up to `MOST_REBUILDS` tries (`Mending`).
 
 ## Glyphs
 
