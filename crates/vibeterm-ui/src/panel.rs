@@ -905,6 +905,14 @@ impl Panel {
         matches!(self.hover, Some(Hit::Seek | Hit::Search | Hit::Value(_)))
     }
 
+    pub fn is_a_slider_at(&self, x: f32, y: f32, around: &Around<'_>) -> bool {
+        let fields = self.fields(around);
+        let page = self.page(&fields, around);
+
+        self.listed(&fields, &page, around).is_none()
+            && matches!(self.hit(x, y, &fields, &page, around), Some(Hit::Slider(_)))
+    }
+
     pub fn pressed(&mut self, x: f32, y: f32, around: &Around<'_>) -> Vec<Asked> {
         let fields = self.fields(around);
         let page = self.page(&fields, around);

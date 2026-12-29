@@ -82,6 +82,10 @@ impl<T: Clone> Palette<T> {
         self.rows = rows_in(room, measure);
     }
 
+    pub fn height_of_a_row(&self, measure: &Measure) -> f32 {
+        height_of_a_row(measure)
+    }
+
     pub fn typed(&mut self, event: &KeyEvent) -> Picked<T> {
         if event.stroke == Stroke::Release {
             return Picked::Nothing;
@@ -198,7 +202,7 @@ impl<T: Clone> Palette<T> {
 
     fn laid_out(&self, room: &Room, measure: &Measure) -> Laid {
         let head = measure.of(HEAD);
-        let row = measure.of(ROW).max(measure.plain.height);
+        let row = self.height_of_a_row(measure);
         let foot = measure.of(FOOT);
 
         let rows = self.shown.len().clamp(1, rows_in(room, measure)) as f32;
@@ -292,8 +296,12 @@ impl<T: Clone> Palette<T> {
     }
 }
 
+fn height_of_a_row(measure: &Measure) -> f32 {
+    measure.of(ROW).max(measure.plain.height)
+}
+
 fn rows_in(room: &Room, measure: &Measure) -> usize {
-    let row = measure.of(ROW).max(measure.plain.height);
+    let row = height_of_a_row(measure);
     let left = (room.window.height - measure.of(HEAD)) / row;
 
     (left as usize).saturating_sub(3).clamp(1, MOST_ROWS)

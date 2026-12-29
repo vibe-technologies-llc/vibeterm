@@ -50,6 +50,14 @@ struct Finger {
     mode: Mode,
 }
 
+impl Finger {
+    fn scroll(&self, dx: f64, dy: f64) -> TouchAction {
+        let (x, y) = self.start;
+
+        TouchAction::Scroll { x, y, dx, dy }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct LastTap {
     at: u32,
@@ -119,7 +127,7 @@ impl Touches {
                         match target {
                             Target::Surface => {
                                 finger.mode = Mode::Scrolling;
-                                vec![TouchAction::Scroll { x, y, dx, dy }]
+                                vec![finger.scroll(dx, dy)]
                             }
 
                             Target::Grip => {
@@ -145,7 +153,7 @@ impl Touches {
                         if dx == 0.0 && dy == 0.0 {
                             Vec::new()
                         } else {
-                            vec![TouchAction::Scroll { x, y, dx, dy }]
+                            vec![finger.scroll(dx, dy)]
                         }
                     }
 
@@ -370,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn moving_past_the_threshold_scrolls_and_lifting_coasts() {
+    fn moving_past_the_threshold_scrolls_what_it_began_on_and_lifting_coasts() {
         let mut touches = Touches::default();
         let t0 = Instant::now();
 
@@ -410,8 +418,8 @@ mod tests {
         assert_eq!(
             first,
             [TouchAction::Scroll {
-                x: 52.0,
-                y: 120.0,
+                x: 50.0,
+                y: 100.0,
                 dx: 2.0,
                 dy: 20.0,
             }]
@@ -431,8 +439,8 @@ mod tests {
         assert_eq!(
             next,
             [TouchAction::Scroll {
-                x: 52.0,
-                y: 135.0,
+                x: 50.0,
+                y: 100.0,
                 dx: 0.0,
                 dy: 15.0,
             }]

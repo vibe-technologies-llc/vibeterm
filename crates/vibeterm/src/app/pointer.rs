@@ -166,7 +166,7 @@ impl App {
         }
     }
 
-    fn touch_target(&self, x: f64, y: f64) -> Target {
+    fn touch_target(&mut self, x: f64, y: f64) -> Target {
         if self.extent.edges_at(x, y).is_some() {
             return Target::Grip;
         }
@@ -190,8 +190,14 @@ impl App {
             };
         }
 
-        if self.panel.is_some() {
-            return Target::Surface;
+        if let Some(is_a_slider) =
+            self.with_the_panel(|panel, around| panel.is_a_slider_at(px, py, around))
+        {
+            return if is_a_slider {
+                Target::Grip
+            } else {
+                Target::Surface
+            };
         }
 
         let reach = REACHES * self.measure.scale;
@@ -329,7 +335,9 @@ impl App {
             }
 
             TouchAction::CancelDrag => {
+                self.with_the_panel(Panel::let_go);
                 self.pointer.forget();
+                self.pointer.steps_at = None;
                 self.clear_hover();
             }
         }
@@ -1198,7 +1206,17 @@ impl App {
 
         if let Some(palette) = &mut self.palette {
             palette.fit(&self.layout.room, &self.measure);
-            palette.scroll(down.signum() as i32);
+
+            let rows = if is_smooth {
+                let pixels = down * PIXELS_A_LINE * f64::from(self.extent.factor());
+                let a_row = f64::from(palette.height_of_a_row(&self.measure));
+
+                whole(&mut self.pointer.unscrolled.1, pixels / a_row, 1.0)
+            } else {
+                down.signum() as i32
+            };
+
+            palette.scroll(rows);
             self.is_stale = true;
             return;
         }

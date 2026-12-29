@@ -308,6 +308,9 @@ fn the_opacity_follows_the_pointer_until_it_lets_go() {
     let track = super::track_of(control, &stand.measure);
     let y = control.y + control.height / 2.0;
 
+    assert!(panel.is_a_slider_at(track.x + track.width / 2.0, y, &around));
+    assert!(!panel.is_a_slider_at(page.items[0].row.x + 1.0, page.view.y + 1.0, &around));
+
     let asked = panel.pressed(track.x + track.width / 2.0, y, &around);
 
     assert!(panel.is_sliding());
