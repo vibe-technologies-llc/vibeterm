@@ -11,7 +11,7 @@ use parking_lot::{Condvar, Mutex, MutexGuard};
 use vibeterm_core::{CellSize, GridSize};
 use vibeterm_pty::{Program, Session};
 use vibeterm_ui::PaneId;
-use vibeterm_vt::{Colours, Event, LinkSeen, Read, Settings, Terminal, View};
+use vibeterm_vt::{Colours, Event, Hidden, LinkSeen, Read, Settings, Terminal, View};
 
 use crate::{
     crew,
@@ -116,6 +116,7 @@ impl Shell {
         &self,
         view: &mut View,
         pointed: Option<&LinkSeen>,
+        hidden: Option<&Hidden<'_>>,
         may_wait: bool,
     ) -> Option<Instant> {
         let mut terminal = self.terminal.lock();
@@ -133,6 +134,11 @@ impl Shell {
         }
 
         terminal.look(view, pointed);
+
+        if let Some(hidden) = hidden {
+            terminal.look_at_a_prompt(view, hidden);
+        }
+
         None
     }
 

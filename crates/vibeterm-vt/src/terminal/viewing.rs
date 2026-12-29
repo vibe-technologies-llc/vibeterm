@@ -1,4 +1,4 @@
-use std::{cmp::Ordering, ops::Range, time::Instant};
+use std::{cmp::Ordering, mem, ops::Range, time::Instant};
 
 use vibeterm_core::{Position, Rgb};
 use vibeterm_image::{PLACEHOLDER, Place, id_in};
@@ -130,7 +130,7 @@ impl Terminal {
         let rows_above = on_screen - top;
         let rows = usize::from(size.rows.get()) + usize::from(shift > 0);
 
-        let is_all = std::mem::take(&mut self.is_all_changed)
+        let is_all = mem::take(&mut self.is_all_changed)
             || is_another
             || view.rows_above != rows_above
             || view.rows.len() != rows;
@@ -161,8 +161,10 @@ impl Terminal {
             &mut main.grid
         };
 
-        for (line, seen) in (top..).zip(&mut view.rows) {
-            let mut has_changed = is_all;
+        let stood_in = mem::replace(&mut view.stands_in, 0..0);
+
+        for (place, (line, seen)) in (top..).zip(&mut view.rows).enumerate() {
+            let mut has_changed = is_all || stood_in.contains(&place);
 
             if line < on_screen {
                 if has_changed && let Some(packed) = self.history.row(line) {

@@ -91,7 +91,6 @@ pub enum Entrance {
     Search,
     Palette,
     Message,
-    Secret,
     Tab(TabId),
     OpenTab,
     Pane(PaneId),

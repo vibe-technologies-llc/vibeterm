@@ -74,6 +74,7 @@ pub struct View {
     pub(crate) rows_above: u64,
     pub(crate) is_new: bool,
     pub(crate) id: u64,
+    pub(crate) stands_in: Range<usize>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -140,6 +141,7 @@ impl View {
             rows_above: 0,
             is_new: true,
             id: NEXT.fetch_add(1, Ordering::Relaxed),
+            stands_in: 0..0,
         }
     }
 

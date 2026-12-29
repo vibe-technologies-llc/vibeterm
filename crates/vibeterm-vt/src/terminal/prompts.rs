@@ -157,10 +157,17 @@ impl Terminal {
             return None;
         }
 
-        Some((
-            self.first_line_on_screen() + u64::from(cursor.row),
-            row.text_in(0..cursor.column),
-        ))
+        let first = (0..cursor.row)
+            .rev()
+            .take_while(|row| self.main.grid.whole_row(*row).goes_on)
+            .last()
+            .unwrap_or(cursor.row);
+        let mut said: String = (first..cursor.row)
+            .map(|row| self.main.grid.whole_row(row).text_in(0..u16::MAX))
+            .collect();
+
+        said.push_str(&row.text_in(0..cursor.column));
+        Some((self.first_line_on_screen() + u64::from(first), said))
     }
 
     fn is_a_suggestion(&self, at: Edge) -> bool {

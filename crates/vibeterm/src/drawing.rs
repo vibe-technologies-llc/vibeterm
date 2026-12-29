@@ -11,11 +11,11 @@ use vibeterm_core::{CellSize, GridSize};
 use vibeterm_font::Fonts;
 use vibeterm_render::{CursorLook, CursorPath, Renderer, Scene, Screen};
 use vibeterm_ui::{
-    COMES, Entrance, Meter, Moment, Mover, PaneId, Position, Rect, Shape, Sketch, Spring, Stand,
-    mixed,
+    COMES, Entrance, Meter, Moment, Mover, PaneId, Position, Rect, Secret, Shape, Sketch, Spring,
+    Stand, mixed,
 };
 use vibeterm_vk::{Painted, Painter, Primed, Wanted};
-use vibeterm_vt::{Colours, View};
+use vibeterm_vt::{Colours, Hidden, View};
 use vibeterm_wayland::Canvas;
 
 use crate::{
@@ -403,6 +403,7 @@ impl Drawing {
         let looks_again_at = screen.shell.look(
             &mut seat.view,
             screen.pointed.as_ref(),
+            screen.secret.as_ref().map(hidden_by).as_ref(),
             is_new || screen.has_the_keys,
         );
 
@@ -511,10 +512,6 @@ impl Drawing {
     fn cursor(&mut self, place: usize, turn: &Turn, now: Instant, is_moving: bool) -> CursorLook {
         let screen = &turn.frame.screens[place];
 
-        if screen.secret.is_some() {
-            return CursorLook::Hidden;
-        }
-
         if !turn.frame.is_focused || !screen.has_the_keys {
             return CursorLook::Hollow;
         }
@@ -550,6 +547,15 @@ const fn moment_of(frame: &Frame, now: Instant) -> Moment {
             size: frame.size,
             scale: frame.writing.hand.scale,
         },
+    }
+}
+
+fn hidden_by(secret: &Secret) -> Hidden<'_> {
+    Hidden {
+        line: secret.line,
+        asked: &secret.asked,
+        letters: secret.letters,
+        warning: secret.has_caps_lock.then_some("Caps Lock is on"),
     }
 }
 
@@ -589,10 +595,6 @@ fn draw_over_the_text(screen: &OnScreen, view: &View, sketch: &mut Sketch<'_>) {
         .as_ref()
         .and_then(|secret| Some((secret, row_of(secret.line)?)))
     {
-        let written = view
-            .cursor
-            .map_or(0.0, |cursor| f32::from(cursor.at.column) * width);
-
-        secret.draw(row, written, cells.right(), sketch);
+        secret.draw(row, width, sketch);
     }
 }

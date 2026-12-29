@@ -48,7 +48,10 @@ paths:
   (`unless_sure`). What could be dressed up is told on a line of its own, uncut: the host before the user (`spelled_out`).
 - **`Labels` are typed, never pressed**: no label begins another, those nearest the bottom are the shortest to reach, and any other key
   leaves. They and a `Secret` are drawn by the render thread from the lines they are on, so they stay on their text while it scrolls.
-- **A `Secret` stands in the line of a password's prompt.** It holds how many letters were typed and never which.
+- **A password's prompt is written in the terminal's own cells**, in the place of its line and with its cursor
+  (`look_at_a_prompt`), so it has the font, the size and the row of the text around it. Only the lock is drawn over them.
+  It keeps the words of the program, and one that only says "password" is named by who asks. A `Secret` holds how many
+  letters were typed and never which, and a program that says a star back for each is believed before that count.
 - **What is asked is laid out in a `Room`**: the window, what is under the strip, and the tab a question hangs from.
 - **The settings are a `Page` in place of the terminal**, with a tab of their own beside the others
   (`Part::LeaveSettings`), and going to any other tab leaves them. The sections are at the left and one is shown at

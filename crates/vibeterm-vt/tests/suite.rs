@@ -1,6 +1,7 @@
 mod answers;
 mod commands;
 mod finding;
+mod hiding;
 mod marking;
 mod pictures;
 mod random;

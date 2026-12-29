@@ -34,8 +34,8 @@ pub use crate::{
     selection::{By, Edge, Match, Point, Selection},
     status::{Doing, Need, Status},
     terminal::{
-        Caret, Found, LineAloud, LinkSeen, PathSeen, Placement, Reach, Read, ScreenAloud, Scroll,
-        Settings, Shown, Spot, Step, Terminal,
+        Caret, Found, Hidden, LineAloud, LinkSeen, PathSeen, Placement, Reach, Read, ScreenAloud,
+        Scroll, Settings, Shown, Spot, Step, Terminal,
     },
     view::{CursorSeen, CursorShape, Highlight, Reason, RowSeen, View},
 };
