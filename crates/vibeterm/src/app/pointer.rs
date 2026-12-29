@@ -123,6 +123,7 @@ impl Pointer {
         self.sought = None;
         self.told_at = None;
         self.scrolls_at = None;
+        self.may_move_the_cursor = false;
         self.unscrolled = (0.0, 0.0);
     }
 }
@@ -762,7 +763,10 @@ impl App {
             return;
         }
 
-        self.focus_pane(self.aimed());
+        let aimed = self.aimed();
+
+        self.pointer.may_move_the_cursor = aimed == self.focused_pane();
+        self.focus_pane(aimed);
         self.look_for_a_link();
 
         if button == PointerButton::Left && self.is_at_a_scrollbar() {

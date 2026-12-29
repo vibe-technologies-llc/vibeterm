@@ -127,6 +127,69 @@ fn a_word_taken_by_two_clicks_is_copied_and_pasted() {
 }
 
 #[test]
+fn a_click_in_a_marked_prompt_moves_the_shells_cursor() {
+    let Some(mut hosted) = Hosted::with_the_shell("/bin/bash") else {
+        return;
+    };
+
+    hosted
+        .hands
+        .say("PS1='\\[\\e]133;A\\a\\]> \\[\\e]133;B\\a\\]'; printf '\\033[2J\\033[5;1H'; echo up > $OUT/ready\n");
+    hosted.wait_for("ready", |text| text == "up\n");
+
+    let frame = hosted.wait_for_windows(1)[0];
+    let body = "a".repeat(220);
+
+    hosted.hands.say(&format!("echo {body}"));
+    hosted
+        .hands
+        .point_at(frame.x + frame.width / 4, frame.y + frame.height / 2);
+    hosted.hands.click();
+    hosted.hands.say("X");
+    hosted.hands.strike("ctrl+e");
+    hosted.hands.say(" > $OUT/moved\n");
+
+    let moved = hosted.wait_for("moved", |text| text.ends_with('\n'));
+    let trimmed = moved.trim_end_matches('\n');
+
+    assert!(trimmed.contains('X'), "{trimmed}");
+    assert!(!trimmed.ends_with('X'), "{trimmed}");
+}
+
+#[test]
+fn a_click_that_focuses_another_pane_does_not_move_its_cursor() {
+    let Some(mut hosted) = Hosted::with_the_shell("/bin/bash") else {
+        return;
+    };
+
+    hosted
+        .hands
+        .say("PS1='\\[\\e]133;A\\a\\]> \\[\\e]133;B\\a\\]'; printf '\\033[2J\\033[5;1H'; echo up > $OUT/left\n");
+    hosted.wait_for("left", |text| text == "up\n");
+
+    let body = "a".repeat(140);
+
+    hosted.hands.say(&format!("echo {body}"));
+    hosted.hands.strike("ctrl+shift+d");
+    hosted.hands.say("echo up > $OUT/right\n");
+    hosted.wait_for("right", |text| text == "up\n");
+
+    let frame = hosted.wait_for_windows(1)[0];
+
+    hosted
+        .hands
+        .point_at(frame.x + frame.width / 4, frame.y + frame.height / 2);
+    hosted.hands.click();
+    hosted.hands.say("X");
+    hosted.hands.strike("ctrl+e");
+    hosted.hands.say(" > $OUT/unmoved\n");
+
+    let unmoved = hosted.wait_for("unmoved", |text| text.ends_with('\n'));
+
+    assert_eq!(unmoved.trim_end_matches('\n'), format!("{body}X"));
+}
+
+#[test]
 fn tabs_have_shells_of_their_own_and_the_window_goes_with_the_last() {
     let Some(mut hosted) = Hosted::with_a_shell() else {
         return;
