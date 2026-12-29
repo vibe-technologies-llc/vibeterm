@@ -1,6 +1,8 @@
 use std::{
     collections::{BTreeMap, VecDeque},
-    mem, str,
+    mem,
+    ops::Range,
+    str,
 };
 
 use crate::{
@@ -108,33 +110,40 @@ impl Page {
     fn take(&mut self, row: &Row, used: usize) -> bool {
         let cells = &row.cells()[..used];
 
-        if !row.has_styles() {
-            return self.take_letters(cells, !row.has_other_letters());
+        if row.has_styles() {
+            self.take_styles(cells);
         }
 
-        let mut left = cells;
-        let mut is_plain = true;
+        self.take_letters(cells, !row.has_other_letters())
+    }
 
-        while let Some(first) = left.first() {
-            let style = Style::of(first);
-            let length = left
-                .iter()
-                .position(|cell| Style::of(cell) != style)
-                .unwrap_or(left.len());
-            let (stretch, rest) = left.split_at(length);
+    fn take_styles(&mut self, cells: &[Cell]) {
+        let Some(first) = cells.first() else {
+            return;
+        };
 
-            if length < cells.len() || style != Style::default() {
+        let mut style = Style::of(first);
+        let mut begun = 0;
+
+        for (place, cell) in cells.iter().enumerate() {
+            let next = Style::of(cell);
+
+            if next != style {
                 self.stretches.push(Stretch {
-                    cells: length as u16,
+                    cells: (place - begun) as u16,
                     style,
                 });
+                style = next;
+                begun = place;
             }
-
-            is_plain &= self.take_letters(stretch, false);
-            left = rest;
         }
 
-        is_plain
+        if begun > 0 || style != Style::default() {
+            self.stretches.push(Stretch {
+                cells: (cells.len() - begun) as u16,
+                style,
+            });
+        }
     }
 
     fn take_letters(&mut self, cells: &[Cell], is_known_plain: bool) -> bool {
@@ -165,16 +174,19 @@ impl Page {
             };
 
             end += match cell.span {
-                Span::One if cell.letter.is_ascii() => {
-                    room[0] = cell.letter as u8;
-                    1
+                Span::One => {
+                    let (bytes, length) = in_bytes(cell.letter);
+
+                    room[..4].copy_from_slice(&bytes);
+                    length
                 }
 
-                Span::One => cell.letter.encode_utf8(room).len(),
-
                 Span::Two => {
+                    let (bytes, length) = in_bytes(cell.letter);
+
                     room[0] = WIDE as u8;
-                    1 + cell.letter.encode_utf8(&mut room[1..]).len()
+                    room[1..].copy_from_slice(&bytes);
+                    1 + length
                 }
 
                 Span::SecondHalf => {
@@ -370,6 +382,45 @@ impl History {
         self.drop_what_is_over();
     }
 
+    pub fn push_lines(&mut self, bytes: &[u8], mut lines: &[Range<usize>]) {
+        while let Some(first) = lines.first() {
+            let number = self.page_with_room_for(first.len());
+            let page = &mut self.pages[number.wrapping_sub(self.first_page) as usize];
+            let begun = page.letters.len();
+            let room = PAGE.saturating_sub(begun);
+            let fitting = lines
+                .partition_point(|line| line.end - first.start <= room)
+                .max(1);
+            let (taken, rest) = lines.split_at(fitting);
+
+            page.letters
+                .extend_from_slice(&bytes[first.start..taken[fitting - 1].end]);
+
+            let places = taken.iter().map(|line| {
+                let used = bytes[line.clone()]
+                    .iter()
+                    .rposition(|letter| *letter != b' ')
+                    .map_or(0, |last| last + 1);
+
+                Place {
+                    page: number,
+                    letters: (begun + line.start - first.start) as u32,
+                    length: used as u32,
+                    stretches: page.stretches.len() as u32,
+                    stretch_count: 0,
+                    used: used as u16,
+                    is_plain: true,
+                    goes_on: false,
+                    has_beside: false,
+                }
+            });
+
+            self.rows.extend(places);
+            self.drop_what_is_over();
+            lines = rest;
+        }
+    }
+
     pub fn push_packed(&mut self, row: &Packed<'_>) {
         if let Some(beside) = row.beside {
             self.keep_beside(beside.clone());
@@ -477,6 +528,28 @@ impl History {
     }
 }
 
+fn in_bytes(letter: char) -> ([u8; 4], usize) {
+    const FOLLOWS: u32 = 0x80;
+    const SIX_BITS: u32 = 0x3f;
+
+    let code = letter as u32;
+    let last = FOLLOWS | code & SIX_BITS;
+    let third = FOLLOWS | code >> 6 & SIX_BITS;
+    let second = FOLLOWS | code >> 12 & SIX_BITS;
+
+    let (packed, length) = match code {
+        0..0x80 => (code, 1),
+        0x80..0x800 => (0xc0 | code >> 6 | last << 8, 2),
+        0x800..0x1_0000 => (0xe0 | code >> 12 | third << 8 | last << 16, 3),
+        _ => (
+            0xf0 | code >> 18 | second << 8 | third << 16 | last << 24,
+            4,
+        ),
+    };
+
+    (packed.to_le_bytes(), length)
+}
+
 fn next_cell(letters: &mut str::Chars<'_>, style: Style) -> Cell {
     match letters.next().unwrap_or(BLANK) {
         WIDE => style.cell(letters.next().unwrap_or(BLANK), Span::Two),
@@ -496,9 +569,9 @@ mod tests {
     fn colourful() -> Row {
         let mut row = Row::blank(COLUMNS);
         let red = Pen {
-            foreground: Colour::Indexed(1),
+            foreground: Colour::indexed(1),
             attributes: Attributes::BOLD,
-            underline: Colour::Indexed(2),
+            underline: Colour::indexed(2),
             ..Pen::default()
         };
 

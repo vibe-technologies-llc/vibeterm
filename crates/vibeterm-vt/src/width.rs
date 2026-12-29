@@ -13,16 +13,28 @@ static KINDS: LazyLock<Box<[u8]>> = LazyLock::new(|| {
         .collect()
 });
 
-pub fn width_of(letter: char) -> Option<usize> {
-    match letter {
-        ' '..='~' => Some(1),
+#[derive(Clone, Copy)]
+pub struct Widths(&'static [u8]);
 
-        _ => match KINDS.get(letter as usize) {
+impl Widths {
+    pub fn known() -> Self {
+        Self(&KINDS)
+    }
+
+    pub fn of(self, letter: char) -> Option<usize> {
+        match self.0.get(letter as usize) {
             Some(kind) => Some(kind & WIDTH)
                 .filter(|width| *width != NO_WIDTH)
                 .map(usize::from),
             None => letter.width(),
-        },
+        }
+    }
+}
+
+pub fn width_of(letter: char) -> Option<usize> {
+    match letter {
+        ' '..='~' => Some(1),
+        _ => Widths::known().of(letter),
     }
 }
 

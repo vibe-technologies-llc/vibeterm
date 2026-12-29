@@ -18,6 +18,7 @@ name = "parsing"
 harness = false
 
 [dependencies]
+simdutf8.workspace = true
 unicode-segmentation.workspace = true
 unicode-width.workspace = true
 vibeterm-core.workspace = true

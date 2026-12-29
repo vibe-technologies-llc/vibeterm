@@ -290,3 +290,18 @@ fn a_card_has_round_corners_on_the_floor_and_an_edge_lit_where_the_keys_go() {
     assert_eq!(at(&lit, width / 2, 4), wear.accent);
     assert_eq!(at(&lit, 5, 5), wear.floor);
 }
+
+#[test]
+fn an_inverse_cell_is_seen_on_an_inverse_screen_too() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+
+    stand.write(b"\x1b[?5h\x1b[7m \x1b[m ");
+
+    let pixels = stand.draw(&[]);
+    let colours = &stand.view.colours;
+
+    assert_eq!(stand.middle_of(&pixels, 0, 0), colours.background);
+    assert_eq!(stand.middle_of(&pixels, 0, 1), colours.foreground);
+}

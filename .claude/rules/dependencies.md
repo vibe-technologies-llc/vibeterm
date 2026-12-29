@@ -33,6 +33,8 @@ Choices, each with what was passed over:
 - **Fonts are found by us**: `fontconfig-parser` reads fontconfig's files, and `sfnt.rs` the few tables wanted
   of each font, in parallel. `fontdb` was used first and took 407 ms for 3200 faces where this takes 34, and
   it keeps only the first family fontconfig prefers. `fontique` binds libfontconfig.
+- **`simdutf8`** tells whether long runs are UTF-8, several times faster than the standard library, which is asked again
+  where it says no, to learn how far they are.
 - **`swash`** for metrics, shaping and rasterizing, and **`skrifa`**, which it is built on, for the two hinters
   that `fitted.rs` joins and `swash` does not offer.
 - **`pty-process`** starts a child on a pseudo-terminal behind a safe API, over `rustix`. Doing it here

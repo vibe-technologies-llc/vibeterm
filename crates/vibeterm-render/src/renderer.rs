@@ -15,7 +15,7 @@ use crate::{
     Result,
     atlas::{Atlas, Slot},
     glyphs::{Glyphs, Room, Setting},
-    inked::inked,
+    inked::{inked, screen_ground},
     marks::{Annotation, Marks},
     rows::{MAY_JOIN, Placing, RowQuads, glyph_quad, highlighted, manner_of, packed},
     samples::Samples,
@@ -1331,14 +1331,6 @@ fn run_of(text: &str) -> &str {
 
 pub fn metrics_at(typeface: &Typeface, lettering: Lettering) -> Metrics {
     vibeterm_font::Typesetter::new(typeface.clone(), lettering).metrics()
-}
-
-fn screen_ground(view: &View) -> Rgb {
-    if view.is_inverse {
-        view.colours.foreground
-    } else {
-        view.colours.background
-    }
 }
 
 fn boxed(rect: Rect, tint: Tint, radius: f32) -> Quad {

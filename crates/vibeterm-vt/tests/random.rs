@@ -3,9 +3,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vibeterm_vt::{By, Edge, LinkSeen, Point, Scroll, Step, Terminal, View};
+use vibeterm_vt::{By, Edge, LinkSeen, Point, Row, Scroll, Step, Terminal, View};
 
-use crate::{CELL, sized, terminal};
+use crate::{CELL, feed, sized, terminal};
 
 const SECONDS_VARIABLE: &str = "VIBETERM_RANDOM_SECONDS";
 const LEAST_ROUNDS: u64 = 300;
@@ -220,4 +220,80 @@ fn nothing_a_program_writes_breaks_the_terminal() {
             terminal.take_replies();
         }
     }
+}
+
+#[test]
+fn many_lines_at_once_leave_what_the_same_lines_leave_byte_by_byte() {
+    const BEFORE: [&str; 9] = [
+        "",
+        "",
+        "\x1b[2;5r\x1b[5H",
+        "\x1b[1;4r\x1b[4H",
+        "\x1b[?1049h",
+        "\x1b[41m",
+        "\x1b[?7l",
+        "\x1b[2;9r\x1b[9;3H",
+        "\x1b[4h",
+    ];
+
+    for seed in 1..=LEAST_ROUNDS {
+        let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let mut at_once = terminal(12, 9);
+        let mut by_bytes = terminal(12, 9);
+
+        for _ in 0..4 {
+            let mut text = BEFORE[random.below(BEFORE.len())].to_owned();
+
+            for _ in 0..random.below(200) {
+                let letter = char::from(b'!' + random.below(94) as u8);
+                let is_long = random.below(40) == 0;
+                let length = random.below(if is_long { 20 } else { 13 });
+
+                text.extend((0..length).map(|place| if place % 5 == 3 { ' ' } else { letter }));
+                text.push_str(if random.below(90) == 0 {
+                    "é\n"
+                } else {
+                    "\r\n"
+                });
+            }
+
+            at_once.read(text.as_bytes());
+
+            for byte in text.as_bytes() {
+                by_bytes.read(&[*byte]);
+            }
+
+            let lines = random.below(30);
+
+            for terminal in [&mut at_once, &mut by_bytes] {
+                terminal.scroll(Scroll::Up(lines));
+            }
+
+            assert_eq!(at_once.cursor(), by_bytes.cursor(), "seed {seed}");
+            assert_eq!(
+                everything(&mut at_once),
+                everything(&mut by_bytes),
+                "seed {seed}"
+            );
+
+            for terminal in [&mut at_once, &mut by_bytes] {
+                feed(terminal, "\x1b[3b");
+            }
+        }
+    }
+}
+
+fn everything(terminal: &mut Terminal) -> (usize, String, Vec<Row>) {
+    let mut view = View::new(terminal.size(), CELL);
+
+    terminal.look(&mut view, None);
+
+    let shown = view.rows.into_iter().map(|seen| seen.row).collect();
+
+    terminal.select_all();
+
+    let text = terminal.selected_text().unwrap_or_default();
+
+    terminal.select_nothing();
+    (view.lines_kept, text, shown)
 }

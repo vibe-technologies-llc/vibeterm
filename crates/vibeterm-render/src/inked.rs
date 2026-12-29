@@ -1,5 +1,5 @@
 use vibeterm_core::Rgb;
-use vibeterm_vt::{Attributes, Cell, Colours};
+use vibeterm_vt::{Attributes, Cell, Colours, View};
 
 const DIMMED_BY: u32 = 2;
 
@@ -28,6 +28,14 @@ pub fn inked(cell: &Cell, colours: &Colours, is_inverse: bool) -> Ink {
             letter
         },
         behind,
+    }
+}
+
+pub fn screen_ground(view: &View) -> Rgb {
+    if view.is_inverse {
+        view.colours.foreground
+    } else {
+        view.colours.background
     }
 }
 
@@ -62,8 +70,8 @@ mod tests {
         let colours = colours();
         let plain = Cell::default();
         let coloured = Cell {
-            foreground: Colour::Indexed(2),
-            background: Colour::Direct(Rgb::new(1, 2, 3)),
+            foreground: Colour::indexed(2),
+            background: Colour::direct(Rgb::new(1, 2, 3)),
             ..plain
         };
 

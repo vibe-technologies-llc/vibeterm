@@ -1,4 +1,4 @@
-use std::str;
+use std::str::{self, Utf8Error};
 
 const MOST_PARAMETERS: usize = 32;
 const MOST_INTERMEDIATES: usize = 2;
@@ -14,6 +14,7 @@ const DELETE: u8 = 0x7f;
 const IN_EACH_BYTE: u64 = 0x0101_0101_0101_0101;
 const HIGHEST_BITS: u64 = IN_EACH_BYTE * 0x80;
 const NOT_A_LETTER: &str = "\u{fffd}";
+const BETWEEN_SKIMS: usize = 512;
 
 pub trait Actor {
     fn text(&mut self, run: &str);
@@ -23,6 +24,10 @@ pub trait Actor {
     fn device_string(&mut self, sequence: &Sequence, data: &[u8]);
     fn system_command(&mut self, command: &[u8], ended_by_bell: bool);
     fn application_command(&mut self, command: &[u8]);
+
+    fn skim_whole_lines(&mut self, _bytes: &[u8]) -> usize {
+        0
+    }
 
     fn wants_a_pause(&self) -> bool {
         false
@@ -207,6 +212,7 @@ impl Parser {
         }
 
         let mut read = 0;
+        let mut skims_from = 0;
 
         loop {
             let rest = &bytes[read..];
@@ -223,6 +229,11 @@ impl Parser {
             }
 
             read += end + 1;
+
+            if rest[end] == b'\n' && read >= skims_from {
+                read += actor.skim_whole_lines(&bytes[read..]);
+                skims_from = read + BETWEEN_SKIMS;
+            }
         }
     }
 
@@ -263,7 +274,7 @@ impl Parser {
 
     fn text(&mut self, mut bytes: &[u8], is_all_there_is: bool, actor: &mut impl Actor) {
         while !bytes.is_empty() {
-            let error = match str::from_utf8(bytes) {
+            let error = match as_letters(bytes) {
                 Ok(run) => return actor.text(run),
                 Err(error) => error,
             };
@@ -500,7 +511,29 @@ fn is_control(byte: u8) -> bool {
     byte < b' ' || byte == DELETE
 }
 
+fn as_letters(bytes: &[u8]) -> Result<&str, Utf8Error> {
+    const WORTH_MANY_AT_ONCE: usize = 64;
+
+    if bytes.len() >= WORTH_MANY_AT_ONCE
+        && let Ok(letters) = simdutf8::basic::from_utf8(bytes)
+    {
+        return Ok(letters);
+    }
+
+    str::from_utf8(bytes)
+}
+
+pub(crate) fn length_of_plain_text(bytes: &[u8]) -> usize {
+    length_before(bytes, HIGHEST_BITS, |byte| {
+        is_control(byte) || !byte.is_ascii()
+    })
+}
+
 fn length_before_a_control(bytes: &[u8]) -> usize {
+    length_before(bytes, 0, is_control)
+}
+
+fn length_before(bytes: &[u8], also: u64, ends: impl Fn(u8) -> bool) -> usize {
     let (words, rest) = bytes.as_chunks::<8>();
 
     for (place, word) in words.iter().enumerate() {
@@ -510,7 +543,7 @@ fn length_before_a_control(bytes: &[u8]) -> usize {
         let is_low = word.wrapping_sub(IN_EACH_BYTE * u64::from(b' ')) & !word;
         let is_delete = differs.wrapping_sub(IN_EACH_BYTE) & !differs;
 
-        let controls = (is_low | is_delete) & HIGHEST_BITS;
+        let controls = (is_low | is_delete) & HIGHEST_BITS | word & also;
 
         if controls != 0 {
             return place * 8 + controls.trailing_zeros() as usize / 8;
@@ -519,7 +552,7 @@ fn length_before_a_control(bytes: &[u8]) -> usize {
 
     let in_the_rest = rest
         .iter()
-        .position(|byte| is_control(*byte))
+        .position(|byte| ends(*byte))
         .unwrap_or(rest.len());
 
     words.len() * 8 + in_the_rest

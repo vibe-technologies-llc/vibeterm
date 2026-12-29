@@ -11,7 +11,7 @@ mod prompts;
 mod viewing;
 mod writing;
 
-use std::{collections::BTreeMap, mem, time::Instant};
+use std::{collections::BTreeMap, mem, ops::Range, time::Instant};
 
 pub use aloud::{Caret, LineAloud, ScreenAloud};
 use coasting::Coast;
@@ -105,6 +105,7 @@ pub struct Terminal {
     seen_in: u64,
     selection: Option<Selection>,
     marker: Option<marking::Marker>,
+    skimmed: Vec<Range<usize>>,
     matches: Vec<Match>,
     match_shown: usize,
 }
@@ -159,6 +160,7 @@ impl Terminal {
             seen_in: 0,
             selection: None,
             marker: None,
+            skimmed: Vec::new(),
             matches: Vec::new(),
             match_shown: 0,
         }
@@ -446,6 +448,10 @@ impl Actor for Terminal {
 
     fn application_command(&mut self, command: &[u8]) {
         self.do_picture_command(command);
+    }
+
+    fn skim_whole_lines(&mut self, bytes: &[u8]) -> usize {
+        self.skim(bytes)
     }
 
     fn wants_a_pause(&self) -> bool {

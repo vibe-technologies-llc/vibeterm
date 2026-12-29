@@ -1197,6 +1197,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
+name = "simdutf8"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+
+[[package]]
 name = "siphasher"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1515,6 +1521,9 @@ dependencies = [
  "vibeterm-vk",
  "vibeterm-vt",
  "vibeterm-wayland",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-plasma",
  "zbus 6.10.0",
 ]
 
@@ -1626,6 +1635,7 @@ dependencies = [
 name = "vibeterm-vt"
 version = "0.1.0"
 dependencies = [
+ "simdutf8",
  "unicode-segmentation",
  "unicode-width",
  "vibeterm-core",
@@ -1723,6 +1733,19 @@ dependencies = [
  "bitflags",
  "wayland-backend",
  "wayland-client",
+ "wayland-scanner",
+]
+
+[[package]]
+name = "wayland-protocols-plasma"
+version = "0.3.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b6d8cf1eb2c1c31ed1f5643c88a6e53538129d4af80030c8cabd1f9fa884d91"
+dependencies = [
+ "bitflags",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
  "wayland-scanner",
 ]
 

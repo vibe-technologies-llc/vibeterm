@@ -2,12 +2,12 @@ use vibeterm_core::Rgb;
 use vibeterm_font::{Manner, Metrics};
 use vibeterm_ui::{Wear, contrast, mixed};
 use vibeterm_vk::{Paint, Quad, Sheet};
-use vibeterm_vt::{Attributes, Colour, Highlight, Reason, RowSeen, Span, Underline, View};
+use vibeterm_vt::{Attributes, Highlight, Reason, RowSeen, Span, Underline, View};
 
 use crate::{
     atlas::Slot,
     glyphs::{Glyphs, Room, Setting},
-    inked::{Ink, inked},
+    inked::{Ink, inked, screen_ground},
 };
 
 const NONE: f32 = -1.0;
@@ -48,6 +48,7 @@ impl RowQuads {
         let width = at.metrics.cell.width.get() as f32;
         let height = at.metrics.cell.height.get() as f32;
 
+        let ground = screen_ground(view);
         let joins = glyphs.joins();
         let mut joined_until = 0;
 
@@ -60,7 +61,7 @@ impl RowQuads {
             );
             let x = at.x + f32::from(column) * width;
 
-            if ink.behind != view.colours.background {
+            if ink.behind != ground {
                 self.back(x, at.y, width, height, ink.behind);
             }
 
@@ -68,9 +69,8 @@ impl RowQuads {
 
             self.line(
                 cell.attributes,
-                more.map_or(ink.letter, |more| match more.underline {
-                    Colour::Default => ink.letter,
-                    colour => view.colours.resolved(colour, ink.letter),
+                more.map_or(ink.letter, |more| {
+                    view.colours.resolved(more.underline, ink.letter)
                 }),
                 is_pointed,
                 x,

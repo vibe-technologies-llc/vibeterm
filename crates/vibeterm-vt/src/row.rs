@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, ops::Range};
 use crate::{
     More, Pen,
     cell::{BLANK, Cell, Span},
-    width::width_of,
+    width::Widths,
 };
 
 const BLANKS: [Cell; 64] = [Cell::BLANK; 64];
@@ -184,6 +184,10 @@ impl Row {
         self.used() == 0
     }
 
+    pub(crate) fn is_as_new(&self) -> bool {
+        self.written == 0 && !self.goes_on && self.marks == Marks::default()
+    }
+
     pub fn used(&self) -> usize {
         self.cells[..self.written]
             .iter()
@@ -323,8 +327,11 @@ impl Row {
             return;
         }
 
-        self.part_wide_letters_at(column);
-        self.part_wide_letters_at(end);
+        if self.has_other_letters {
+            self.part_wide_letters_at(column);
+            self.part_wide_letters_at(end);
+        }
+
         self.forget_more_in(columns.clone());
         self.touch(usize::from(end));
         self.has_styles |= !is_plain;
@@ -356,11 +363,13 @@ impl Row {
         let blank = pen.cell(BLANK, Span::One);
         let last = usize::from(end);
 
+        let widths = Widths::known();
+
         let mut place = usize::from(column);
         let mut taken = 0;
 
         for letter in run.chars() {
-            let Some(width @ 1..=2) = width_of(letter) else {
+            let Some(width @ 1..=2) = widths.of(letter) else {
                 break;
             };
 
@@ -677,7 +686,7 @@ mod tests {
 
     #[test]
     fn every_cell_past_the_written_ones_is_blank() {
-        let red = Cell::blank_on(Colour::Indexed(1));
+        let red = Cell::blank_on(Colour::indexed(1));
         let steps: [fn(&mut Row, Cell); 9] = [
             |row, _| row.write_plain(2, b"abc", &Pen::default()),
             |row, _| row.write(5, '漢', true, &Pen::default()),

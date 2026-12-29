@@ -26,10 +26,12 @@ Beside Alacritty 0.17 and Ghostty 1.4 there, each with the same font, 120 by 36 
 | from its start to the shell running | 9 ms | 56 ms | 170 ms |
 | from its start to the first frame | 19 ms | 69 ms | 143 ms |
 | from a key to the frame handed over | 0.2 ms | 0.3 ms | 18 ms |
-| a log, MB a second | 565 | 115 | 539 |
-| coloured source, MB a second | 245 | 126 | 264 |
-| a harness, MB a second | 356 | 165 | 310 |
-| lines of one letter, MB a second | 86 | 135 | 62 |
+| a log, MB a second | 564 | 125 | 539 |
+| coloured source, MB a second | 300 | 126 | 264 |
+| a harness, MB a second | 397 | 165 | 310 |
+| many languages, MB a second | 428 | 151 | 401 |
+| every letter of Unicode, MB a second | 542 | 129 | 527 |
+| lines of one letter, MB a second | 539 | 139 | 62 |
 | memory with the scrollback full | 49 MB | 70 MB | 111 MB |
 
 A pseudo-terminal alone carries some 590 MB a second, so plain text cannot come much faster.

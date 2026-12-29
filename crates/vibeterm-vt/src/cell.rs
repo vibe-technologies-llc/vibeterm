@@ -1,4 +1,5 @@
 use std::{
+    fmt,
     ops::{BitOr, BitOrAssign},
     sync::Arc,
 };
@@ -7,12 +8,43 @@ use vibeterm_core::Rgb;
 
 pub const BLANK: char = ' ';
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Colour {
-    #[default]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct Colour(u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColourKind {
     Default,
     Indexed(u8),
     Direct(Rgb),
+}
+
+impl Colour {
+    pub const DEFAULT: Self = Self(0);
+
+    const INDEXED: u8 = 1;
+    const DIRECT: u8 = 2;
+
+    pub const fn indexed(index: u8) -> Self {
+        Self(u32::from_be_bytes([Self::INDEXED, 0, 0, index]))
+    }
+
+    pub const fn direct(Rgb { red, green, blue }: Rgb) -> Self {
+        Self(u32::from_be_bytes([Self::DIRECT, red, green, blue]))
+    }
+
+    pub const fn kind(self) -> ColourKind {
+        match self.0.to_be_bytes() {
+            [Self::INDEXED, .., index] => ColourKind::Indexed(index),
+            [Self::DIRECT, red, green, blue] => ColourKind::Direct(Rgb { red, green, blue }),
+            _ => ColourKind::Default,
+        }
+    }
+}
+
+impl fmt::Debug for Colour {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.kind().fmt(formatter)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -103,8 +135,8 @@ pub struct Cell {
 impl Cell {
     pub const BLANK: Self = Self {
         letter: BLANK,
-        foreground: Colour::Default,
-        background: Colour::Default,
+        foreground: Colour::DEFAULT,
+        background: Colour::DEFAULT,
         attributes: Attributes(0),
         span: Span::One,
         has_more: false,
@@ -156,7 +188,7 @@ impl Pen {
     }
 
     pub fn writes_more(&self) -> bool {
-        self.link.is_some() || self.underline != Colour::Default
+        self.link.is_some() || self.underline != Colour::DEFAULT
     }
 
     pub fn cell(&self, letter: char, span: Span) -> Cell {
@@ -181,11 +213,27 @@ impl Pen {
 
 #[cfg(test)]
 mod tests {
-    use super::{Attributes, Cell, Underline};
+    use vibeterm_core::Rgb;
+
+    use super::{Attributes, Cell, Colour, ColourKind, Underline};
 
     #[test]
     fn a_cell_stays_small() {
         assert_eq!(size_of::<Cell>(), 16);
+    }
+
+    #[test]
+    fn a_colour_is_what_it_was_made_of() {
+        let red = Rgb::new(1, 0, 0);
+
+        assert_eq!(Colour::default().kind(), ColourKind::Default);
+        assert_eq!(Colour::indexed(0).kind(), ColourKind::Indexed(0));
+        assert_eq!(Colour::indexed(255).kind(), ColourKind::Indexed(255));
+        assert_eq!(Colour::direct(red).kind(), ColourKind::Direct(red));
+        assert_eq!(
+            Colour::direct(Rgb::new(0, 0, 0)).kind(),
+            ColourKind::Direct(Rgb::new(0, 0, 0))
+        );
     }
 
     #[test]

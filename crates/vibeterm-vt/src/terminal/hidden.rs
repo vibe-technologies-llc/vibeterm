@@ -69,10 +69,10 @@ fn said_back_on(row: &Row) -> usize {
 fn written(columns: usize, hidden: &Hidden<'_>, letters: usize) -> (Row, usize) {
     const BETWEEN: usize = 2;
     const WARNS: Pen = Pen {
-        foreground: Colour::Indexed(3),
-        background: Colour::Default,
+        foreground: Colour::indexed(3),
+        background: Colour::DEFAULT,
         attributes: Attributes::BOLD,
-        underline: Colour::Default,
+        underline: Colour::DEFAULT,
         link: None,
     };
 

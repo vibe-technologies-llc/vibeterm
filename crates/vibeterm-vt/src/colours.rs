@@ -1,6 +1,6 @@
 use vibeterm_core::Rgb;
 
-use crate::Colour;
+use crate::{Colour, ColourKind};
 
 const INDEXED: usize = 256;
 
@@ -30,10 +30,10 @@ impl Colours {
     }
 
     pub fn resolved(&self, colour: Colour, unless_said: Rgb) -> Rgb {
-        match colour {
-            Colour::Default => unless_said,
-            Colour::Indexed(index) => self.indexed[usize::from(index)],
-            Colour::Direct(colour) => colour,
+        match colour.kind() {
+            ColourKind::Default => unless_said,
+            ColourKind::Indexed(index) => self.indexed[usize::from(index)],
+            ColourKind::Direct(colour) => colour,
         }
     }
 }

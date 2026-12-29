@@ -23,6 +23,9 @@ paths:
   and its children, by `/proc`. A name can be taken by anyone, so a password's prompt is believed only of a process whose
   effective user is root (`who_may_ask_for_a_password`), with echo off and signals on. The owner of its folder in `/proc` proves
   nothing, since a process that forbids being dumped is shown as root's.
+- **Ctrl with Backspace or Delete deletes a word, of a path one piece** (`deletes_a_word_by`), since fish takes the whole
+  path and bash a letter for them. The bash and zsh we set up know keys of their own for it; any other shell is sent what
+  Alt does. A program that fills the screen or asks for keys by their names is sent the keys, as is one that asks for a password.
 - **A program that leads elsewhere** (`leads_elsewhere`: ssh, a container) names no file of this machine: its paths are not
   offered, a picture it names by a file is refused, neither read nor deleted, and the folder it tells of is not gone to. It is
   followed through what starts another terminal, as sudo does, and holds for half a minute after it is gone, since what it wrote
@@ -49,6 +52,9 @@ paths:
   no allocation. What few rows have, links, joined letters and marks, is kept beside (`Beside`). `Packed` is a look
   at one. The alternate screen has none. A resize wraps lines again, and a `Mark` carries the cursor and the
   pictures to where their text went.
+- **Lines that would scroll by unseen are never written to the grid** (`Terminal::skim`): where plain lines follow one
+  another at the bottom margin, all but the last screenful go to the history as they came, or nowhere where none is
+  kept. What is left is the same as line by line, which a test holds for random text and margins.
 - **A shell that marks its prompts (OSC 133)** leaves `Marks` on the rows, with the code and the time of a
   command that ended, which go with them into the scrollback and over a resize. By them one goes from prompt
   to prompt, takes a command's output, sees beside a prompt how its command went, and is told when a long one
@@ -95,4 +101,6 @@ fails, and why it stays:
 | ISO protection (SPA, EPA) | DEC's protection is kept, the other is not met |
 | SGR read back | asked by a sequence of xterm's own |
 
-`vttest` was not run.
+**`vttest`** 2.7 (2026-12-29), its menus 1, 2, 3 and 8 looked at screen by screen: all as they should be but those
+for 132 columns, which stay 80 wide. It showed that an inverse cell went unseen on an inverse screen.
+Its menus 4 to 7 and 9 to 11 were not looked at.

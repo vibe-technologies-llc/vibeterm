@@ -5,8 +5,8 @@ use vibeterm_image::{PLACEHOLDER, Place, id_in};
 
 use super::Terminal;
 use crate::{
-    By, Colour, CursorSeen, CursorShape, Edge, Highlight, Match, Point, Reason, Row, RowSeen,
-    Selection, Span, View, view::Held,
+    By, Colour, ColourKind, CursorSeen, CursorShape, Edge, Highlight, Match, Point, Reason, Row,
+    RowSeen, Selection, Span, View, view::Held,
 };
 
 const BREAKS_WORDS: &str = " \t\"'`()[]{}<>|,;│";
@@ -886,10 +886,10 @@ fn held_in(row: &Row, into: &mut Vec<Held>) {
 }
 
 fn number_in(colour: Colour) -> u32 {
-    match colour {
-        Colour::Default => 0,
-        Colour::Indexed(index) => u32::from(index),
-        Colour::Direct(colour @ Rgb { .. }) => id_in(colour),
+    match colour.kind() {
+        ColourKind::Default => 0,
+        ColourKind::Indexed(index) => u32::from(index),
+        ColourKind::Direct(colour @ Rgb { .. }) => id_in(colour),
     }
 }
 

@@ -145,6 +145,16 @@ impl Terminal {
         (right > 0 && !is_only_suggested).then_some(Reach::ByKeys { left: 0, right })
     }
 
+    pub fn is_at_the_end_of_the_line(&self) -> bool {
+        let cursor = self.cursor();
+        let row = self.grid().whole_row(cursor.row);
+
+        !row.goes_on
+            && row.cells()[usize::from(cursor.column)..]
+                .iter()
+                .all(|cell| matches!(cell.letter, ' ' | '\0'))
+    }
+
     pub fn asked_on_the_line(&self) -> Option<(u64, String)> {
         let cursor = self.cursor();
         let row = self.main.grid.whole_row(cursor.row);
@@ -171,7 +181,7 @@ impl Terminal {
     }
 
     fn is_a_suggestion(&self, at: Edge) -> bool {
-        const GREY: Colour = Colour::Indexed(8);
+        const GREY: Colour = Colour::indexed(8);
 
         self.row_of(at.line)
             .and_then(|row| row.cells().get(usize::from(at.column)).copied())

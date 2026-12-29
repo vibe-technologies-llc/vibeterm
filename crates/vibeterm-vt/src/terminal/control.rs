@@ -4,7 +4,7 @@ use vibeterm_core::{Position, Rgb};
 
 use super::Terminal;
 use crate::{
-    Attributes, Cell, Colour, CursorShape, Event, Modes, Pen, Row, Underline,
+    Attributes, Cell, Colour, ColourKind, CursorShape, Event, Modes, Pen, Row, Underline,
     charset::Charset,
     parser::Sequence,
     screen::{Cursor, Margins, Screen},
@@ -993,15 +993,15 @@ impl Terminal {
                 27 => pen.attributes = pen.attributes.without(Attributes::INVERSE),
                 28 => pen.attributes = pen.attributes.without(Attributes::HIDDEN),
                 29 => pen.attributes = pen.attributes.without(Attributes::STRUCK),
-                30..=37 => pen.foreground = Colour::Indexed(code as u8 - 30),
-                39 => pen.foreground = Colour::Default,
-                40..=47 => pen.background = Colour::Indexed(code as u8 - 40),
-                49 => pen.background = Colour::Default,
+                30..=37 => pen.foreground = Colour::indexed(code as u8 - 30),
+                39 => pen.foreground = Colour::DEFAULT,
+                40..=47 => pen.background = Colour::indexed(code as u8 - 40),
+                49 => pen.background = Colour::DEFAULT,
                 53 => pen.attributes |= Attributes::OVERLINED,
                 55 => pen.attributes = pen.attributes.without(Attributes::OVERLINED),
-                59 => pen.underline = Colour::Default,
-                90..=97 => pen.foreground = Colour::Indexed(code as u8 - 90 + 8),
-                100..=107 => pen.background = Colour::Indexed(code as u8 - 100 + 8),
+                59 => pen.underline = Colour::DEFAULT,
+                90..=97 => pen.foreground = Colour::indexed(code as u8 - 90 + 8),
+                100..=107 => pen.background = Colour::indexed(code as u8 - 100 + 8),
 
                 38 | 48 | 58 => {
                     let colour = if group.len() > 1 {
@@ -1104,11 +1104,11 @@ impl Terminal {
             (pen.background, 48),
             (pen.underline, 58),
         ] {
-            match colour {
-                Colour::Default => {}
-                Colour::Indexed(index) => told.push_str(&format!(";{code}:5:{index}")),
+            match colour.kind() {
+                ColourKind::Default => {}
+                ColourKind::Indexed(index) => told.push_str(&format!(";{code}:5:{index}")),
 
-                Colour::Direct(Rgb { red, green, blue }) => {
+                ColourKind::Direct(Rgb { red, green, blue }) => {
                     told.push_str(&format!(";{code}:2::{red}:{green}:{blue}"));
                 }
             }
@@ -1162,9 +1162,9 @@ fn colour_within(said: &[Option<u16>]) -> Option<Colour> {
     let part = |value: &Option<u16>| u8::try_from(value.unwrap_or(0)).ok();
 
     match said {
-        [Some(5), index, ..] => part(index).map(Colour::Indexed),
+        [Some(5), index, ..] => part(index).map(Colour::indexed),
 
-        [Some(2), red, green, blue] | [Some(2), _, red, green, blue, ..] => Some(Colour::Direct(
+        [Some(2), red, green, blue] | [Some(2), _, red, green, blue, ..] => Some(Colour::direct(
             Rgb::new(part(red)?, part(green)?, part(blue)?),
         )),
 
@@ -1176,12 +1176,12 @@ fn colour_after<'a>(groups: &mut impl Iterator<Item = &'a [Option<u16>]>) -> Opt
     let mut next = || groups.next().map(|group| group[0].unwrap_or(0));
 
     match next()? {
-        5 => u8::try_from(next()?).ok().map(Colour::Indexed),
+        5 => u8::try_from(next()?).ok().map(Colour::indexed),
 
         2 => {
             let (red, green, blue) = (next()?, next()?, next()?);
 
-            Some(Colour::Direct(Rgb::new(
+            Some(Colour::direct(Rgb::new(
                 u8::try_from(red).ok()?,
                 u8::try_from(green).ok()?,
                 u8::try_from(blue).ok()?,
