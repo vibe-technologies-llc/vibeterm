@@ -17,7 +17,7 @@ paths:
 - **Unicode placeholders.** A cell holding U+10EEEE (`PLACEHOLDER`) names its picture by its foreground
   colour and its row and column by combining marks, so the picture moves, scrolls and is erased as text is.
 - **Sixel**, decoded by us (`sixel.rs`): its colours by RGB and by hue, repeats, and clear where nothing is
-  drawn. The cursor ends under it, where it began.
+  drawn. The cursor ends under it, where it began. XTSMGRAPHICS answers its colour registers and geometry from `sixel`'s own bounds.
 - **iTerm2's inline images** (OSC 1337, whole or in parts), PNG and JPEG told apart by how they begin
   (`AsItBegins`), keeping their shape in the room they are given.
 - **Three protocols, one store.** Each becomes a `Command`, then a picture and a placement, and nothing after

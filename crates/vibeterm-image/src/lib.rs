@@ -4,7 +4,7 @@ mod job;
 pub mod kitty;
 mod picture;
 mod placeholder;
-mod sixel;
+pub mod sixel;
 mod store;
 
 pub use crate::{

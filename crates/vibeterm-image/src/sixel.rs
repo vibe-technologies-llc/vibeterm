@@ -3,9 +3,9 @@ use vibeterm_core::PixelSize;
 use crate::{Error, Picture, Result};
 
 const BAND: usize = 6;
-const LONGEST_SIDE: usize = 10_000;
-const MOST_PIXELS: usize = 64 << 20;
-const COLOURS: usize = 1024;
+pub const LONGEST_SIDE: usize = 10_000;
+pub const MOST_PIXELS: usize = 64 << 20;
+pub const COLOURS: usize = 1024;
 const MOST_NUMBERS: usize = 5;
 const CLEAR: [u8; 4] = [0; 4];
 const FIRST_COLOURS: [[u8; 3]; 16] = [

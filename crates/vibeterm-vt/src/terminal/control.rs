@@ -1,6 +1,7 @@
 use std::{mem, time::Instant};
 
 use vibeterm_core::{Position, Rgb};
+use vibeterm_image::sixel;
 
 use super::Terminal;
 use crate::{
@@ -106,6 +107,7 @@ impl Terminal {
             (None, [], b'M') => self.delete_lines(count),
             (None, [], b'P') => self.delete_letters(count),
             (None, [], b'S') => self.scroll_off(count),
+            (Some(b'?'), [], b'S') => self.tell_graphics(sequence),
             (None, [], b'T' | b'^') if said.len() < 2 => self.scroll_down(self.margins.top, count),
             (None, [], b'X') => self.erase_letters(count),
             (None, [], b'Z') => self.go_back_to_tab_stop(count),
@@ -1127,6 +1129,11 @@ impl Terminal {
                 b"Su" | b"Tc" => Some(""),
                 b"Ms" => Some("\x1b]52;%p1%s;%p2%s\x07"),
                 b"Smulx" => Some("\x1b[4:%p1%dm"),
+
+                b"Setulc" => {
+                    Some("\x1b[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%dm")
+                }
+
                 _ => None,
             });
 
@@ -1147,6 +1154,26 @@ impl Terminal {
 
                 None => self.reply("\x1bP0+r\x1b\\"),
             }
+        }
+    }
+
+    fn tell_graphics(&mut self, sequence: &Sequence) {
+        let said = &sequence.parameters;
+        let item = said.or(0, 0);
+        let action = said.or(1, 0);
+
+        match (item, action) {
+            (1, 1 | 4) => self.reply(&format!("\x1b[?1;0;{}S", sixel::COLOURS)),
+
+            (2, 1 | 4) => {
+                let side = sixel::LONGEST_SIDE.min(sixel::MOST_PIXELS.isqrt());
+
+                self.reply(&format!("\x1b[?2;0;{side};{side}S"));
+            }
+
+            (1 | 2, 2 | 3) => self.reply(&format!("\x1b[?{item};3S")),
+            (1 | 2, _) => self.reply(&format!("\x1b[?{item};2S")),
+            _ => self.reply(&format!("\x1b[?{item};1S")),
         }
     }
 }
