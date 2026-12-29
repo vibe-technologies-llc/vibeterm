@@ -51,15 +51,12 @@ What people coming from kitty, Ghostty, WezTerm, foot or Konsole will look for a
 
 - [S] A tab given a name of one's own, which no title replaces.
 - [M] The scrollback, or the last command's output, opened in the editor or written to a file.
-- [M] A search by regular expression, and switches for case and whole words.
 - [L] Windows, tabs, splits and folders brought back at the next start, where the settings ask.
 - [L] A running vibeterm told what to do from the command line: open a tab, split, send text, go to a tab, list them.
   The socket of `joining` takes only a launch now. What a program inside the terminal may ask is to be decided first.
 - [M] Fingers on a touchscreen: a tap, a scroll, a selection. Only the pointer and the keyboard are heard.
 - [M] What is typed sent to several panes at once, with a sign on each that hears it.
 - [S] The ground behind a see-through window blurred, where the compositor offers it.
-- [S] XTSMGRAPHICS answered, so that a program learns how large a Sixel and how many colours may be, and `Setulc`
-  among the capabilities told by XTGETTCAP, since coloured underlines are drawn.
 
 ## Later
 
