@@ -63,6 +63,7 @@ use crate::{
     motion::Motions,
     news::{Asked, Herald, News, Pressed},
     remote::Connection,
+    scrollback::TempFile,
     searching::Searcher,
     seeking::{Seeker, Sought, Thing, Wanted as Sees},
     shell::Shell,
@@ -92,6 +93,7 @@ struct Open {
     connected_from: Option<PathBuf>,
     is_lost: bool,
     secret: Option<Secret>,
+    temp_file: Option<TempFile>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -169,6 +171,7 @@ struct App {
     tabs: Tabs,
     open: HashMap<PaneId, Open>,
     shut: Vec<Shut>,
+    temp_files: Vec<TempFile>,
     title: String,
     fixed_title: Option<String>,
     told_the_focus: Option<PaneId>,
@@ -314,6 +317,10 @@ pub fn run(house: &Arc<House>, id: WindowId, mut opening: Opening) -> Result<()>
 impl Open {
     fn hang_up(&self) {
         self.shell.hang_up();
+
+        if let Some(temp) = &self.temp_file {
+            temp.remove();
+        }
 
         if let Some(stream) = &self.waited_for_by {
             let _ = stream.shutdown(Shutdown::Both);
@@ -511,6 +518,7 @@ impl App {
             drops_on: None,
             fading: None,
             shut: Vec::new(),
+            temp_files: Vec::new(),
             told_the_focus: None,
             house,
             id,
@@ -780,6 +788,7 @@ impl App {
                 found,
             } => self.take_what_was_searched(pane, serial, found),
             News::Sought(sought) => self.take_what_is_sought(*sought),
+            News::Scrollback(ready) => self.take_scrollback(*ready),
             News::Saved(loaded) => self.take_settings(*loaded),
             News::Pressed(pressed) => self.go_to_a_notice(pressed),
 

@@ -4,7 +4,10 @@ use vibeterm_ui::{PaneId, TabId};
 use vibeterm_vt::Event;
 use vibeterm_wayland::Waker;
 
-use crate::{app::Moved, error::Error, house::WindowId, loaded::Loaded, seeking::Sought};
+use crate::{
+    app::Moved, error::Error, house::WindowId, loaded::Loaded, scrollback::ScrollbackReady,
+    seeking::Sought,
+};
 
 #[derive(Debug)]
 pub enum News {
@@ -26,6 +29,7 @@ pub enum News {
         found: Option<usize>,
     },
     Sought(Box<Sought>),
+    Scrollback(Box<ScrollbackReady>),
     Saved(Box<Loaded>),
     IsDark(bool),
     IsStill(bool),

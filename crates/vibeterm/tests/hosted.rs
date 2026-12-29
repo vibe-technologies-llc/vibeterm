@@ -69,6 +69,15 @@ impl Hosted {
         Some(hosted)
     }
 
+    pub fn with_editor(extra_settings: &str, editor: &Path) -> Option<Self> {
+        let mut hosted = Self::empty()?;
+        let settings = format!("{SETTINGS}\n{extra_settings}\n");
+
+        fs::write(hosted.path("vibeterm/config.toml"), settings).unwrap();
+        hosted.open_with_env(&[], &[("VISUAL", ""), ("EDITOR", editor.to_str().unwrap())]);
+        Some(hosted)
+    }
+
     fn empty() -> Option<Self> {
         let is_required =
             env::var_os("VIBETERM_WINDOW_TESTS").is_some_and(|said| said == "required");
@@ -116,16 +125,27 @@ impl Hosted {
 
     #[track_caller]
     fn open(&mut self, arguments: &[&str]) {
-        let started = within(
+        self.open_with_env(arguments, &[]);
+    }
+
+    #[track_caller]
+    fn open_with_env(&mut self, arguments: &[&str], extra_env: &[(&str, &str)]) {
+        let mut command = within(
             &self.kept.folder,
             Command::new(env!("CARGO_BIN_EXE_vibeterm")),
-        )
-        .args(arguments)
-        .env("WAYLAND_DISPLAY", SOCKET)
-        .env("OUT", &self.kept.folder)
-        .stderr(fs::File::create(self.path("terminal.log")).unwrap())
-        .spawn()
-        .unwrap();
+        );
+
+        command
+            .args(arguments)
+            .env("WAYLAND_DISPLAY", SOCKET)
+            .env("OUT", &self.kept.folder)
+            .stderr(fs::File::create(self.path("terminal.log")).unwrap());
+
+        for (name, value) in extra_env {
+            command.env(name, value);
+        }
+
+        let started = command.spawn().unwrap();
 
         self.kept.terminal = Some(started);
         self.wait_for_windows(1);

@@ -98,7 +98,11 @@ impl App {
     pub(super) fn connect(&mut self, connection: Connection, side: Option<Side>) {
         match (connection.program(), side) {
             (Ok(program), Some(side)) => self.split_with(&program, Some(connection), side),
-            (Ok(program), None) => self.open_tab_with(&program, Some(connection)),
+
+            (Ok(program), None) => {
+                self.open_tab_with(&program, Some(connection));
+            }
+
             (Err(refusal), _) => self.say_what_failed(&refusal),
         }
     }

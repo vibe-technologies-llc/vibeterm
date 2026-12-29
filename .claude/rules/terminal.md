@@ -51,7 +51,8 @@ paths:
   styles in stretches, one after the other in pages (`Page`) used again once their rows are dropped, so a line costs
   no allocation. What few rows have, links, joined letters and marks, is kept beside (`Beside`). `Packed` is a look
   at one. The alternate screen has none. A resize wraps lines again, and a `Mark` carries the cursor and the
-  pictures to where their text went.
+  pictures to where their text went. `Copying` reads it or the last command's output in bounded pieces, joining
+  wrapped rows and cutting trailing blanks.
 - **Lines that would scroll by unseen are never written to the grid** (`Terminal::skim`): where plain lines follow one
   another at the bottom margin, all but the last screenful go to the history as they came, or nowhere where none is
   kept. What is left is the same as line by line, which a test holds for random text and margins.

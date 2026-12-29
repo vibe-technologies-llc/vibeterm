@@ -144,6 +144,7 @@ impl App {
                 connected_from: None,
                 is_lost: false,
                 secret: None,
+                temp_file: None,
             },
         );
         self.name(pane, String::new());
@@ -196,7 +197,11 @@ impl App {
         self.open_tab_with(&program, None);
     }
 
-    pub(super) fn open_tab_with(&mut self, program: &Program, connection: Option<Connection>) {
+    pub(super) fn open_tab_with(
+        &mut self,
+        program: &Program,
+        connection: Option<Connection>,
+    ) -> Option<PaneId> {
         let folder = self.shell().and_then(|shell| shell.folder(&self.host));
         let before = self.tabs.focused().id;
         let opened = Tab::of(Pane::new(NAME.to_owned()));
@@ -209,12 +214,14 @@ impl App {
             Ok(shell) => {
                 self.keep_connected(pane, shell, connection, folder);
                 self.after_a_change_of_tab();
+                Some(pane)
             }
 
             Err(error) => {
                 self.tabs.close(tab);
                 self.tabs.focus(before);
                 self.say_what_failed(&error);
+                None
             }
         }
     }

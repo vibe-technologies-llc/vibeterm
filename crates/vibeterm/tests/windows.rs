@@ -267,6 +267,53 @@ fn a_tab_named_by_hand_keeps_its_name_over_title_changes() {
 }
 
 #[test]
+fn opening_the_scrollback_runs_the_editor_and_removes_the_file_when_it_ends() {
+    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+
+    let dir = std::env::temp_dir().join(format!("vibeterm-editor-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+
+    fs::create_dir_all(&dir).unwrap();
+
+    let script = dir.join("vi");
+    let body = "#!/bin/sh\n\
+                printf '%s\\n' \"$@\" > \"$OUT/args\"\n\
+                for arg in \"$@\"; do\n\
+                    case \"$arg\" in\n\
+                        +*) ;;\n\
+                        *) cp \"$arg\" \"$OUT/copied\"; printf '%s' \"$arg\" > \"$OUT/seen-path\" ;;\n\
+                    esac\n\
+                done\n";
+
+    fs::write(&script, body).unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let Some(mut hosted) = Hosted::with_editor("[keys]\nedit-scrollback = \"f10\"", &script) else {
+        let _ = fs::remove_dir_all(&dir);
+
+        return;
+    };
+
+    hosted
+        .hands
+        .say("printf 'alpha-scrollback\\nbeta-scrollback\\n'; echo ready > $OUT/ready\n");
+    hosted.wait_for("ready", |text| text == "ready\n");
+    hosted.hands.strike("f10");
+
+    let copied = hosted.wait_for("copied", |text| text.contains("beta-scrollback"));
+    let seen_path = hosted.wait_for("seen-path", |text| !text.is_empty());
+    let args = hosted.wait_for("args", |text| text.contains('\n'));
+
+    assert!(copied.contains("alpha-scrollback\n"));
+    assert!(copied.contains("beta-scrollback\n"));
+    assert!(args.starts_with('+'), "{args:?}");
+
+    soon(|| (!Path::new(seen_path.trim()).exists()).then_some(()));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_settings_stay_a_tab_when_another_is_gone_to() {
     let Some(mut hosted) = Hosted::with_a_shell() else {
         return;

@@ -187,5 +187,9 @@ impl App {
         for open in self.open.values() {
             open.hang_up();
         }
+
+        for temp in &self.temp_files {
+            temp.remove();
+        }
     }
 }

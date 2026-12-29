@@ -83,15 +83,22 @@ pub enum Way {
 }
 
 impl Spot {
-    pub fn way(&self, editor: Option<&str>, environment: Option<&[(OsString, OsString)]>) -> Way {
+    pub fn editor_way(
+        &self,
+        editor: Option<&str>,
+        environment: Option<&[(OsString, OsString)]>,
+    ) -> Option<Way> {
         let editor = editor
             .map(str::to_owned)
             .or_else(|| said_in("VISUAL", environment))
-            .or_else(|| said_in("EDITOR", environment));
+            .or_else(|| said_in("EDITOR", environment))?;
 
-        if let Some(way) = editor
-            .filter(|_| is_text(&self.path))
-            .and_then(|editor| self.edited_with(&editor))
+        self.edited_with(&editor)
+    }
+
+    pub fn way(&self, editor: Option<&str>, environment: Option<&[(OsString, OsString)]>) -> Way {
+        if is_text(&self.path)
+            && let Some(way) = self.editor_way(editor, environment)
         {
             return way;
         }
@@ -444,5 +451,18 @@ mod tests {
         assert_eq!(file_in("file://there/x", "here"), None);
         assert_eq!(file_in("file:///a%00b", "here"), None);
         assert_eq!(file_in("file:///a%zz", "here"), None);
+    }
+
+    #[test]
+    fn editor_way_returns_none_when_no_editor_is_set() {
+        let at = spot(Path::new("/tmp/scrollback.txt"), Some(5), None);
+        let nothing: &[(OsString, OsString)] = &[];
+        let visual = [("VISUAL".into(), "/bin/sh".into())];
+        let editor = [("EDITOR".into(), "/bin/sh".into())];
+
+        assert_eq!(at.editor_way(None, Some(nothing)), None);
+        assert!(at.editor_way(None, Some(&visual)).is_some());
+        assert!(at.editor_way(None, Some(&editor)).is_some());
+        assert!(at.editor_way(Some("/bin/sh"), Some(nothing)).is_some());
     }
 }

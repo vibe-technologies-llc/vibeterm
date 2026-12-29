@@ -3,11 +3,15 @@ use std::sync::Arc;
 use vibeterm_config::Action;
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
 use vibeterm_ui::{Answer, PaneId, Question, Search, Searched, Side, columns};
-use vibeterm_vt::{Pasting, Scroll, SearchOptions, laid_bare, pasted, typed};
+use vibeterm_vt::{Pasting, Scroll, SearchOptions, WhatToCopy, laid_bare, pasted, typed};
 use vibeterm_wayland::Clipboard;
 
 use super::{App, Asking, PasteWarning, Searching};
-use crate::shell::Way;
+use crate::{
+    opening::{Spot, Way as OpenWay, started_beside},
+    scrollback::{ScrollbackReady, TempFile, copy_to_file},
+    shell::Way,
+};
 
 const ZOOM_STEP: f32 = 1.1;
 const LEAST_ZOOM: f32 = 0.3;
@@ -563,6 +567,8 @@ impl App {
             Action::SplitThere => self.connect_as_here(Some(Side::Right)),
             Action::CopyOutput => self.copy_the_output(),
             Action::SelectOutput => self.select_the_output(),
+            Action::EditScrollback => self.edit_scrollback(WhatToCopy::Scrollback),
+            Action::EditOutput => self.edit_scrollback(WhatToCopy::LastOutput),
             Action::ClearScrollback => self.clear_the_scrollback(),
             Action::Search => self.open_search(),
             Action::OpenTab => self.open_tab(),
@@ -678,6 +684,52 @@ impl App {
             }
 
             None => self.say(NO_OUTPUT_KNOWN),
+        }
+    }
+
+    fn edit_scrollback(&mut self, what: WhatToCopy) {
+        if let Some(shell) = self.shell() {
+            copy_to_file(shell, what, self.herald.clone());
+        }
+    }
+
+    pub(super) fn take_scrollback(&mut self, ready: ScrollbackReady) {
+        match ready {
+            ScrollbackReady::NoOutput => self.say(NO_OUTPUT_KNOWN),
+            ScrollbackReady::Failed(error) => self.say_what_failed(&error),
+
+            ScrollbackReady::Ready { path, line } => {
+                let spot = Spot {
+                    path: path.clone(),
+                    line,
+                    column: None,
+                };
+                let way = spot.editor_way(
+                    self.dress.config.terminal.editor.as_deref(),
+                    self.environment.as_deref(),
+                );
+                let temp = TempFile::new(path.clone());
+
+                match way {
+                    Some(OpenWay::InATab(program)) => {
+                        if let Some(pane) = self.open_tab_with(&program, None)
+                            && let Some(open) = self.open.get_mut(&pane)
+                        {
+                            open.temp_file = Some(temp);
+                        }
+                    }
+
+                    Some(OpenWay::BesideIt(program)) => {
+                        started_beside(&program, None);
+                        self.temp_files.push(temp);
+                    }
+
+                    Some(OpenWay::ItsFolder(_)) | None => {
+                        self.say(&format!("No editor is set. Saved to {}", path.display()));
+                        self.temp_files.push(temp);
+                    }
+                }
+            }
         }
     }
 

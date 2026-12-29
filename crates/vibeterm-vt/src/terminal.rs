@@ -2,6 +2,7 @@ mod aloud;
 mod coasting;
 mod commands;
 mod control;
+mod copying;
 mod files;
 mod finding;
 mod hidden;
@@ -16,6 +17,7 @@ use std::{collections::BTreeMap, mem, ops::Range, time::Instant};
 
 pub use aloud::{Caret, LineAloud, ScreenAloud};
 use coasting::Coast;
+pub use copying::{Copying, Piece, WhatToCopy};
 pub use finding::{Found, PathSeen};
 pub use hidden::Hidden;
 pub use marking::Step;

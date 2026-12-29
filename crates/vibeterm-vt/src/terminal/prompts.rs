@@ -306,7 +306,7 @@ impl Terminal {
             .filter(|text| !text.is_empty())
     }
 
-    fn last_output(&self) -> Option<(Edge, Edge)> {
+    pub(super) fn last_output(&self) -> Option<(Edge, Edge)> {
         if self.is_alternate {
             return None;
         }

@@ -20,6 +20,7 @@ mod news;
 mod opening;
 mod places;
 mod remote;
+mod scrollback;
 mod searching;
 mod seeking;
 mod shell;
@@ -169,6 +170,8 @@ fn live(places: Places, door: Option<PathBuf>, first: Opening) -> Result<()> {
     );
 
     let house = House::built(wire, fonts, places);
+
+    scrollback::remove_leftovers();
 
     house.open(Opening {
         making: Some(making),

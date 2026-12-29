@@ -91,6 +91,8 @@ actions! {
     NextPrompt "next-prompt" "Go to the prompt after" ["ctrl+shift+right"],
     CopyOutput "copy-output" "Copy the last command's output" ["ctrl+shift+o"],
     SelectOutput "select-output" "Select the last command's output" [],
+    EditScrollback "edit-scrollback" "Open the scrollback in the editor" [],
+    EditOutput "edit-output" "Open the last command's output in the editor" [],
     ClearScrollback "clear-scrollback" "Forget the scrollback" ["ctrl+shift+k"],
     LargerText "larger-text" "Make the text larger" ["ctrl+plus", "ctrl+="],
     SmallerText "smaller-text" "Make the text smaller" ["ctrl+minus"],

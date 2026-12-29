@@ -48,7 +48,10 @@ impl App {
             } => self.label(pane, things, copies),
 
             Sought::Way { way, name } => match way {
-                Way::InATab(program) => self.open_tab_with(&program, None),
+                Way::InATab(program) => {
+                    self.open_tab_with(&program, None);
+                }
+
                 Way::BesideIt(program) => started_beside(&program, None),
 
                 Way::ItsFolder(folder) => {
