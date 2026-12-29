@@ -68,8 +68,9 @@ impl TextField {
         if by_word {
             return before
                 .trim_end()
-                .rfind(char::is_whitespace)
-                .map_or(0, |space| space + 1);
+                .char_indices()
+                .rfind(|(_, letter)| letter.is_whitespace())
+                .map_or(0, |(place, space)| place + space.len_utf8());
         }
 
         before
@@ -128,6 +129,19 @@ mod tests {
         field.insert("a\nb\x1b");
 
         assert_eq!(field.text, "oneabtw ");
+    }
+
+    #[test]
+    fn a_space_of_any_length_parts_two_words() {
+        let mut field = TextField::with("a\u{3000}b");
+
+        press(&mut field, Key::Left, Modifiers::CONTROL);
+
+        assert_eq!(field.before_the_cursor(), "a\u{3000}");
+
+        press(&mut field, Key::Backspace, Modifiers::CONTROL);
+
+        assert_eq!(field.text, "b");
     }
 
     #[test]

@@ -91,7 +91,8 @@ impl Control {
                 is_whole,
                 ..
             } => {
-                let next = (((value + by * step) / step).round() * step).clamp(*least, *most);
+                let next = (((value + by * step) / step).round() * step)
+                    .clamp(least.min(*value), most.max(*value));
 
                 Some(number(next, *is_whole))
             }

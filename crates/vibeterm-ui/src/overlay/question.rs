@@ -238,7 +238,8 @@ fn draw_the_hook(from: Rect, card: Rect, on: &mut Sketch<'_>) {
 
     let hook = Rect::new(
         (from.x + (from.width - width) / 2.0)
-            .clamp(card.x + on.of(8.0), card.right() - width - on.of(8.0))
+            .min(card.right() - width - on.of(8.0))
+            .max(card.x + on.of(8.0))
             .round(),
         card.y - tall,
         width,
