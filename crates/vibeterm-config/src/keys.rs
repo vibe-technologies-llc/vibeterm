@@ -76,6 +76,7 @@ actions! {
     EvenOut "even-panes" "Make the panes as large as each other" [],
     FillTheTab "fill-the-tab" "Let the pane fill the tab" ["ctrl+shift+enter"],
     PaneToTab "pane-to-tab" "Give the pane a tab of its own" [],
+    TypeInAll "type-in-all" "Type into every pane of the tab" [],
     TabThere "tab-there" "Open a tab on the host this one is on" ["ctrl+shift+s"],
     SplitThere "split-there" "Split onto the host this pane is on" [],
     OpenWindow "open-window" "Open a window" ["ctrl+shift+n"],
