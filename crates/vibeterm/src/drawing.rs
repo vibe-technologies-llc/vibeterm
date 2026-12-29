@@ -245,6 +245,7 @@ impl Drawing {
                     moved: tile.map_or((0.0, 0.0), |tile| tile.moved),
                     veil: tile.map_or(0.0, |tile| tile.veil),
                     lit: tile.map_or(0.0, |tile| tile.lit),
+                    together: tile.map_or(0.0, |tile| tile.together),
                     is_over: tile.is_some_and(|tile| tile.is_over),
                     cursor,
                     cursor_path,

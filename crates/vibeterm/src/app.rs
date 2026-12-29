@@ -101,7 +101,11 @@ struct Open {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Asking {
     Close(Closing),
-    Paste { pane: PaneId, text: String },
+    Paste {
+        tab: TabId,
+        pane: Option<PaneId>,
+        text: String,
+    },
     Connect(Connection),
 }
 
@@ -191,6 +195,8 @@ struct App {
     touches: Touches,
     held: Modifiers,
     swallowed: Vec<Key>,
+    pressed_in: Vec<(Key, Vec<PaneId>)>,
+    drawn_hearing: Vec<PaneId>,
     composing: String,
     typed_at: Option<Rect>,
     question: Option<Question<Asking>>,
@@ -545,6 +551,8 @@ impl App {
             touches: Touches::default(),
             held: Modifiers::NONE,
             swallowed: Vec::new(),
+            pressed_in: Vec::new(),
+            drawn_hearing: Vec::new(),
             composing: String::new(),
             typed_at: None,
             question: None,
@@ -733,6 +741,7 @@ impl App {
 
         if !is_focused {
             self.swallowed.clear();
+            self.pressed_in.clear();
         }
 
         if is_focused {
@@ -746,11 +755,13 @@ impl App {
 
     fn take_arrived(&mut self, arrived: Arrived) {
         match arrived.from {
-            Source::Pasted(_) => {}
-            Source::Dropped { x, y } => self.focus_what_is_under(f64::from(x), f64::from(y)),
-        }
+            Source::Pasted(_) => self.paste(&arrived.text),
 
-        self.paste(&arrived.text);
+            Source::Dropped { x, y } => {
+                self.focus_what_is_under(f64::from(x), f64::from(y));
+                self.paste_into_one(self.focused_pane(), &arrived.text);
+            }
+        }
     }
 
     fn hear(&mut self, news: News) {
@@ -789,6 +800,15 @@ impl App {
             News::Said { pane, event } => self.hear_a_program(pane, event),
             News::Ended { pane, code } => self.take_an_end(pane, code),
             News::Asks { pane, asked } => self.take_a_secrets_prompt(pane, asked),
+
+            News::HidesInput(pane) => {
+                if self.tabs.focused().is_typing_in_all()
+                    && self.tabs.focused().pane(pane).is_some()
+                {
+                    self.is_stale = true;
+                }
+            }
+
             News::Found {
                 pane,
                 serial,
@@ -1025,6 +1045,16 @@ impl App {
 
         let now = Instant::now();
 
+        self.drawn_hearing = if self.tabs.focused().is_typing_in_all() {
+            self.panes_that_hear()
+        } else {
+            Vec::new()
+        };
+
+        if self.tabs.focused().is_typing_in_all() && self.looks_after_at.is_none() {
+            self.looks_after_at = Some(now + Duration::from_secs(1));
+        }
+
         self.fading.take_if(|fading| fading.share(now) >= 1.0);
 
         let fade = self.fading.as_ref().map(|fading| Fade {
@@ -1195,6 +1225,8 @@ impl App {
                 .map_or(laid, |(_, rect)| *rect)
         };
 
+        let is_together = tab.is_typing_in_all();
+
         Tiles {
             seen: Seen::Tab(tab.id, self.tabs.focused_place()),
             panes: panes
@@ -1204,6 +1236,7 @@ impl App {
                     laid: *laid,
                     to: place_of(*pane, *laid),
                     is_lit: self.is_focused && *pane == self.focused_pane(),
+                    is_together: is_together && self.drawn_hearing.contains(pane),
                 })
                 .collect(),
             filler: tab.is_filled_by_one.then(|| tab.focused()),
@@ -1292,7 +1325,7 @@ impl App {
     fn room_to_ask_in(&self) -> Room {
         let about = match self.question.as_ref().map(|question| &question.means) {
             Some(Asking::Close(Closing::Tab(tab))) => Some(*tab),
-            Some(Asking::Paste { pane, .. }) => self.tabs.tab_of(*pane),
+            Some(Asking::Paste { tab, .. }) => Some(*tab),
             Some(Asking::Connect(_)) => Some(self.tabs.focused().id),
             _ => None,
         };

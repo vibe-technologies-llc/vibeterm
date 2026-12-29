@@ -2,7 +2,10 @@ use std::{
     ffi::OsString,
     mem,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -61,6 +64,8 @@ pub struct Shell {
     asked: Mutex<Option<Asked>>,
     front: Mutex<Front>,
     deletes_words_as: Option<Program>,
+    has_ended: AtomicBool,
+    hides_input: AtomicBool,
 }
 
 #[derive(Default)]
@@ -105,12 +110,15 @@ impl Shell {
             deletes_words_as: Some(program)
                 .filter(|program| program.knows_how_to_delete_words())
                 .cloned(),
+            has_ended: AtomicBool::new(false),
+            hides_input: AtomicBool::new(false),
         });
 
         let read = Arc::clone(&shell);
 
         crew::set_to(move || {
             read.read_all();
+            read.has_ended.store(true, Ordering::Release);
 
             let code = read.session.code_it_ended_with(LATEST_END);
 
@@ -296,6 +304,14 @@ impl Shell {
         self.session.hang_up();
     }
 
+    pub fn has_ended(&self) -> bool {
+        self.has_ended.load(Ordering::Acquire)
+    }
+
+    pub fn hides_what_is_typed(&self) -> bool {
+        self.session.hides_what_is_typed()
+    }
+
     fn read_all(&self) {
         let mut bytes = vec![0; PIECE];
         let mut rush = Rush::default();
@@ -315,6 +331,7 @@ impl Shell {
                         self.look_for_a_prompt();
                     }
 
+                    self.look_if_input_is_hidden();
                     continue;
                 }
 
@@ -423,6 +440,14 @@ impl Shell {
 
     pub fn show(&self, text: &str) {
         self.take(text.as_bytes());
+    }
+
+    fn look_if_input_is_hidden(&self) {
+        let hides = self.session.hides_what_is_typed();
+
+        if self.hides_input.swap(hides, Ordering::AcqRel) != hides {
+            self.home.lock().herald.tell(News::HidesInput(self.pane));
+        }
     }
 
     fn look_for_a_prompt(&self) {

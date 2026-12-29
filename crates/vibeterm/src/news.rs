@@ -23,6 +23,7 @@ pub enum News {
         pane: PaneId,
         asked: Option<Asked>,
     },
+    HidesInput(PaneId),
     Found {
         pane: PaneId,
         serial: u64,
@@ -51,9 +52,10 @@ pub enum News {
 impl News {
     pub fn pane(&self) -> Option<PaneId> {
         match self {
-            Self::Said { pane, .. } | Self::Ended { pane, .. } | Self::Asks { pane, .. } => {
-                Some(*pane)
-            }
+            Self::Said { pane, .. }
+            | Self::Ended { pane, .. }
+            | Self::Asks { pane, .. }
+            | Self::HidesInput(pane) => Some(*pane),
 
             _ => None,
         }

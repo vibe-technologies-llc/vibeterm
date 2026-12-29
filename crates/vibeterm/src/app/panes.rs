@@ -1,6 +1,7 @@
 use vibeterm_pty::Program;
 use vibeterm_ui::{
-    Landing, Pane, PaneId, PanePart, Panes, Parted, Rect, Side, Split, Tab, TabId, in_cards,
+    Hearing, Landing, Pane, PaneId, PanePart, Panes, Parted, Rect, Side, Split, Tab, TabId,
+    in_cards, who_hears,
 };
 
 use super::{App, Moved, NAME, carrying::Grip, pointer::Pull};
@@ -144,6 +145,63 @@ impl App {
         }
     }
 
+    pub(super) fn toggle_type_in_all(&mut self) {
+        let tab = self.tabs.focused_mut();
+
+        if !tab.is_split() {
+            self.say_briefly("There is only one pane in this tab");
+            return;
+        }
+
+        tab.types_in_all = !tab.types_in_all;
+
+        let is_on = tab.types_in_all;
+
+        if is_on && tab.is_filled_by_one {
+            tab.is_filled_by_one = false;
+            self.after_a_change_of_tab();
+        }
+
+        self.say_briefly(if is_on {
+            "Typing in all panes"
+        } else {
+            "Typing in one pane"
+        });
+        self.is_stale = true;
+        self.is_urgent = true;
+    }
+
+    pub(super) fn panes_that_hear_in(&self, tab: &Tab) -> Vec<PaneId> {
+        let focused = tab.focused();
+        let panes: Vec<Hearing> = tab
+            .panes()
+            .iter()
+            .map(|pane| match self.open.get(&pane.id) {
+                Some(open) => Hearing {
+                    pane: pane.id,
+                    is_focused: pane.id == focused,
+                    hides_input: open.secret.is_some() || open.shell.hides_what_is_typed(),
+                    is_lost: open.is_lost,
+                    has_ended: open.shell.has_ended(),
+                },
+
+                None => Hearing {
+                    pane: pane.id,
+                    is_focused: pane.id == focused,
+                    hides_input: false,
+                    is_lost: false,
+                    has_ended: true,
+                },
+            })
+            .collect();
+
+        who_hears(tab.types_in_all, tab.is_filled_by_one, &panes)
+    }
+
+    pub(super) fn panes_that_hear(&self) -> Vec<PaneId> {
+        self.panes_that_hear_in(self.tabs.focused())
+    }
+
     pub(super) fn give_the_pane_a_tab(&mut self, pane: PaneId, place: Option<usize>) -> bool {
         let Some(from) = self.tabs.tab_of(pane) else {
             return false;
@@ -255,12 +313,7 @@ impl App {
 
         match landing {
             Landing::InPlaceOf(other) => tab.split_mut().swap(pane, other),
-
-            Landing::Beside(other, side) => {
-                if let Some(pulled) = tab.take_out(pane) {
-                    tab.join(pulled, other, side);
-                }
-            }
+            Landing::Beside(other, side) => tab.move_beside(pane, other, side),
         }
 
         self.is_stale = true;
@@ -363,6 +416,7 @@ impl App {
             pointed: self.pointer.over_a_pane,
             pulled: self.pointer.divider(),
             is_active: self.is_focused,
+            hearing: &self.drawn_hearing,
         }
     }
 }

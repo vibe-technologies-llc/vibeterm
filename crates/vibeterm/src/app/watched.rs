@@ -244,12 +244,19 @@ impl App {
             return;
         }
 
-        self.looks_after_at = Some(now + LOOKED_AFTER_EVERY);
+        let needs_watch = self.open.values().any(|open| open.watched.had_a_program)
+            || self.tabs.focused().is_typing_in_all();
+
+        self.looks_after_at = needs_watch.then(|| now + LOOKED_AFTER_EVERY);
 
         for Open { shell, watched, .. } in self.open.values() {
             if watched.had_a_program && shell.running().is_none() {
                 shell.end_what_was_under_way();
             }
+        }
+
+        if self.tabs.focused().is_typing_in_all() && self.panes_that_hear() != self.drawn_hearing {
+            self.is_stale = true;
         }
     }
 }

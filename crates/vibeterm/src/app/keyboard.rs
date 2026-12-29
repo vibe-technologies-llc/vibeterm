@@ -2,15 +2,17 @@ use std::sync::Arc;
 
 use vibeterm_config::Action;
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
-use vibeterm_ui::{Answer, PaneId, Question, Search, Searched, Side, columns};
-use vibeterm_vt::{Pasting, Scroll, SearchOptions, WhatToCopy, laid_bare, pasted, typed};
+use vibeterm_ui::{Answer, PaneId, Question, Search, Searched, Side, TabId, columns};
+use vibeterm_vt::{
+    Modes, Pasting, Scroll, SearchOptions, Terminal, WhatToCopy, laid_bare, pasted, typed,
+};
 use vibeterm_wayland::Clipboard;
 
 use super::{App, Asking, PasteWarning, Searching};
 use crate::{
     opening::{Spot, Way as OpenWay, started_beside},
     scrollback::{ScrollbackReady, copy_to_file},
-    shell::Way,
+    shell::{Shell, Way},
 };
 
 const ZOOM_STEP: f32 = 1.1;
@@ -173,35 +175,121 @@ impl App {
         (!is_for_the_program).then_some(action)
     }
 
-    fn type_in_the_shell(&mut self, event: &KeyEvent) {
-        let Some(shell) = self.shell() else {
-            return;
-        };
+    fn for_each_that_hears(&mut self, mut visit: impl FnMut(PaneId, &Arc<Shell>)) {
+        if !self.tabs.focused().is_typing_in_all() {
+            let pane = self.focused_pane();
 
+            if let Some(open) = self.open.get(&pane)
+                && !open.is_lost
+                && !open.shell.has_ended()
+            {
+                let shell = Arc::clone(&open.shell);
+
+                visit(pane, &shell);
+            }
+
+            return;
+        }
+
+        let hearing = self.panes_that_hear();
+
+        if hearing != self.drawn_hearing {
+            self.is_stale = true;
+        }
+
+        for pane in hearing {
+            if let Some(open) = self.open.get(&pane) {
+                let shell = Arc::clone(&open.shell);
+
+                visit(pane, &shell);
+            }
+        }
+    }
+
+    fn type_in_the_shell(&mut self, event: &KeyEvent) {
         if self.answer_a_lost_connection(event) {
             return;
         }
 
-        let by_word = Way::deleted_by(event)
-            .filter(|_| self.dress.config.terminal.ctrl_deletes_words)
-            .and_then(|way| shell.deletes_a_word_by(way));
-        let mut terminal = shell.terminal();
+        let is_typing = event.stroke != Stroke::Release && !matches!(event.key, Key::Held(_));
+        let ctrl_deletes_words = self.dress.config.terminal.ctrl_deletes_words;
+        let mut sent = false;
 
-        let told = by_word.map(<[u8]>::to_vec).or_else(|| {
-            typed(
-                event,
-                terminal.modes(),
-                terminal.keyboard_flags(),
-                terminal.other_keys(),
-            )
-        });
-        let Some(bytes) = told else {
-            return;
+        let send_to = |shell: &Shell| -> bool {
+            let by_word = Way::deleted_by(event)
+                .filter(|_| ctrl_deletes_words)
+                .and_then(|way| shell.deletes_a_word_by(way));
+            let mut terminal = shell.terminal();
+
+            let Some(bytes) = key_bytes(event, by_word, &terminal) else {
+                return false;
+            };
+
+            if is_typing {
+                terminal.show_the_end();
+                terminal.select_nothing();
+            }
+
+            drop(terminal);
+            shell.write(&bytes);
+            true
         };
 
-        if event.stroke != Stroke::Release && !matches!(event.key, Key::Held(_)) {
-            terminal.show_the_end();
-            terminal.select_nothing();
+        if event.stroke == Stroke::Release {
+            if let Some(place) = self
+                .pressed_in
+                .iter()
+                .position(|(key, _)| *key == event.key)
+            {
+                let (_, panes) = self.pressed_in.swap_remove(place);
+
+                for pane in panes {
+                    if let Some(open) = self.open.get(&pane)
+                        && !open.is_lost
+                        && !open.shell.has_ended()
+                    {
+                        sent |= send_to(&open.shell);
+                    }
+                }
+            } else if let Some(open) = self.open.get(&self.focused_pane())
+                && !open.is_lost
+                && !open.shell.has_ended()
+            {
+                sent |= send_to(&open.shell);
+            }
+        } else {
+            let records_press =
+                event.stroke == Stroke::Press && self.tabs.focused().is_typing_in_all();
+            let mut heard = records_press.then(Vec::new);
+
+            self.for_each_that_hears(|pane, shell| {
+                if let Some(heard) = &mut heard {
+                    heard.push(pane);
+                }
+
+                sent |= send_to(shell);
+            });
+
+            if let Some(heard) = heard
+                && !heard.is_empty()
+            {
+                if let Some((_, existing)) = self
+                    .pressed_in
+                    .iter_mut()
+                    .find(|(key, _)| *key == event.key)
+                {
+                    *existing = heard;
+                } else {
+                    self.pressed_in.push((event.key, heard));
+                }
+            }
+        }
+
+        if !sent {
+            return;
+        }
+
+        if is_typing {
             self.pointer.is_hidden = true;
 
             if let Some(message) = &mut self.message {
@@ -209,9 +297,7 @@ impl App {
             }
         }
 
-        drop(terminal);
         self.stage.struck();
-        shell.write(&bytes);
         self.count_the_secret(event);
         self.point();
         self.place_composing();
@@ -287,10 +373,16 @@ impl App {
             return;
         }
 
-        if let Some(shell) = self.shell() {
+        let mut sent = false;
+
+        self.for_each_that_hears(|_, shell| {
             shell.terminal().show_the_end();
-            self.stage.struck();
             shell.write(text.as_bytes());
+            sent = true;
+        });
+
+        if sent {
+            self.stage.struck();
             self.add_to_the_secret(text);
         }
     }
@@ -300,33 +392,84 @@ impl App {
             return;
         }
 
-        let pane = self.focused_pane();
-        let Some(shell) = self.shell() else {
+        if !self.tabs.focused().is_typing_in_all() {
+            self.paste_into_one(self.focused_pane(), text);
+            return;
+        }
+
+        let tab = self.tabs.focused().id;
+        let mut modes = Vec::new();
+
+        self.for_each_that_hears(|_, shell| {
+            modes.push(*shell.terminal().modes());
+        });
+
+        let count = modes.len();
+        let Some(pasting) = strictest_pasting(text, modes) else {
             return;
         };
 
-        let pasting = Pasting::of(text, shell.terminal().modes());
-        let is_asked = match self.dress.config.terminal.paste_warning {
-            PasteWarning::Never => false,
-            PasteWarning::Risky => pasting.is_risky(),
-            PasteWarning::Lines => pasting.is_risky() || pasting.lines > 1,
-        };
-
-        if is_asked {
-            self.ask_before_pasting(pane, text, pasting);
+        if self.is_paste_asked(pasting) {
+            self.ask_before_pasting(tab, None, count, text, pasting);
         } else {
-            self.paste_in(pane, text);
+            self.paste_in_tab(tab, text);
         }
     }
 
-    fn ask_before_pasting(&mut self, pane: PaneId, text: &str, pasting: Pasting) {
-        let asked = match pasting.lines {
-            0 | 1 => "Paste this line?".to_owned(),
-            lines => format!("Paste {lines} lines?"),
+    pub(super) fn paste_into_one(&mut self, pane: PaneId, text: &str) {
+        if self.question.is_some() || self.take_text_in_the_interface(text) {
+            return;
+        }
+
+        let Some(open) = self.open.get(&pane) else {
+            return;
+        };
+
+        if open.is_lost || open.shell.has_ended() {
+            return;
+        }
+
+        let pasting = Pasting::of(text, open.shell.terminal().modes());
+
+        if self.is_paste_asked(pasting) {
+            let tab = self.tabs.tab_of(pane).unwrap_or(self.tabs.focused().id);
+
+            self.ask_before_pasting(tab, Some(pane), 1, text, pasting);
+        } else {
+            self.paste_in_one(pane, text);
+        }
+    }
+
+    fn is_paste_asked(&self, pasting: Pasting) -> bool {
+        match self.dress.config.terminal.paste_warning {
+            PasteWarning::Never => false,
+            PasteWarning::Risky => pasting.is_risky(),
+            PasteWarning::Lines => pasting.is_risky() || pasting.lines > 1,
+        }
+    }
+
+    fn ask_before_pasting(
+        &mut self,
+        tab: TabId,
+        pane: Option<PaneId>,
+        count: usize,
+        text: &str,
+        pasting: Pasting,
+    ) {
+        let asked = match (pasting.lines, count) {
+            (0 | 1, 1) => "Paste this line?".to_owned(),
+            (0 | 1, count) => format!("Paste this line into {count} panes?"),
+            (lines, 1) => format!("Paste {lines} lines?"),
+            (lines, count) => format!("Paste {lines} lines into {count} panes?"),
         };
         let about = match (pasting.hides, pasting.runs_at_once) {
             (0, true) => "The program takes each line as if Enter were pressed.".to_owned(),
-            (0, false) => format!("They go to {}.", self.title_of(pane)),
+
+            (0, false) => match pane {
+                Some(pane) => format!("They go to {}.", self.title_of(pane)),
+                None => format!("They go to {count} panes."),
+            },
+
             (1, _) => "One character in it cannot be seen. It is shown as ‹…›.".to_owned(),
 
             (hidden, _) => {
@@ -334,6 +477,7 @@ impl App {
             }
         };
         let means = Asking::Paste {
+            tab,
             pane,
             text: text.to_owned(),
         };
@@ -352,17 +496,35 @@ impl App {
         self.is_urgent = true;
     }
 
-    pub(super) fn paste_in(&mut self, pane: PaneId, text: &str) {
-        if let Some(shell) = self.open.get(&pane).map(|open| Arc::clone(&open.shell)) {
-            let bytes = {
-                let mut terminal = shell.terminal();
+    pub(super) fn paste_in_one(&mut self, pane: PaneId, text: &str) {
+        if let Some(open) = self.open.get(&pane)
+            && !open.is_lost
+            && !open.shell.has_ended()
+        {
+            let shell = Arc::clone(&open.shell);
 
-                terminal.show_the_end();
-                pasted(text, terminal.modes())
-            };
-
+            paste_into_shell(&shell, text);
             self.stage.struck();
-            shell.write(&bytes);
+            self.add_to_the_secret(text);
+        }
+    }
+
+    pub(super) fn paste_in_tab(&mut self, tab: TabId, text: &str) {
+        let Some(tab) = self.tabs.tab(tab) else {
+            return;
+        };
+        let panes = self.panes_that_hear_in(tab);
+        let mut sent = false;
+
+        for pane in panes {
+            if let Some(open) = self.open.get(&pane) {
+                paste_into_shell(&open.shell, text);
+                sent = true;
+            }
+        }
+
+        if sent {
+            self.stage.struck();
             self.add_to_the_secret(text);
         }
     }
@@ -588,6 +750,8 @@ impl App {
                 self.give_the_pane_a_tab(self.focused_pane(), None);
             }
 
+            Action::TypeInAll => self.toggle_type_in_all(),
+
             Action::MoveTabRight => self.move_the_tab(true),
             Action::MoveTabLeft => self.move_the_tab(false),
             Action::TabOne => self.focus_at(0),
@@ -766,6 +930,42 @@ impl App {
     }
 }
 
+fn key_bytes(
+    event: &KeyEvent,
+    by_word: Option<&'static [u8]>,
+    terminal: &Terminal,
+) -> Option<Vec<u8>> {
+    by_word.map(<[u8]>::to_vec).or_else(|| {
+        typed(
+            event,
+            terminal.modes(),
+            terminal.keyboard_flags(),
+            terminal.other_keys(),
+        )
+    })
+}
+
+fn paste_into_shell(shell: &Shell, text: &str) {
+    let bytes = {
+        let mut terminal = shell.terminal();
+
+        terminal.show_the_end();
+        pasted(text, terminal.modes())
+    };
+
+    shell.write(&bytes);
+}
+
+fn strictest_pasting(text: &str, modes: impl IntoIterator<Item = Modes>) -> Option<Pasting> {
+    modes
+        .into_iter()
+        .map(|modes| Pasting::of(text, &modes))
+        .reduce(|strictest, one| Pasting {
+            runs_at_once: strictest.runs_at_once || one.runs_at_once,
+            ..strictest
+        })
+}
+
 fn scroll_of(action: Action) -> Option<Scroll> {
     Some(match action {
         Action::ScrollUp => Scroll::Up(1),
@@ -820,7 +1020,25 @@ fn rows_of(text: &str) -> impl Iterator<Item = String> {
 
 #[cfg(test)]
 mod tests {
-    use super::rows_of;
+    use std::num::NonZeroU32;
+
+    use vibeterm_core::{CellSize, GridSize, Key, KeyEvent, Modifiers, Stroke};
+    use vibeterm_vt::{Colours, CursorShape, Modes, Settings, Terminal, pasted};
+
+    use super::{key_bytes, rows_of, strictest_pasting};
+
+    fn settings() -> Settings {
+        Settings {
+            size: GridSize::CLASSIC,
+            cell: CellSize {
+                width: NonZeroU32::new(8).unwrap(),
+                height: NonZeroU32::new(16).unwrap(),
+            },
+            scrollback_lines: 0,
+            cursor: CursorShape::Block,
+            cursor_blinks: false,
+        }
+    }
 
     fn shown(text: &str) -> Vec<String> {
         rows_of(text).take(7).collect()
@@ -840,5 +1058,56 @@ mod tests {
         assert_eq!(shown(&wide).concat(), wide);
         assert_eq!(shown(&wide).len(), 3);
         assert_eq!(shown("a\n\nb"), ["a", "", "b"]);
+    }
+
+    #[test]
+    fn bytes_for_two_panes_in_different_modes_match_each_panes_own_modes() {
+        let plain = Terminal::new(settings(), Colours::default());
+        let mut special = Terminal::new(settings(), Colours::default());
+
+        special.read(b"\x1b[?1h\x1b[>3u");
+
+        let up = KeyEvent::pressed(Key::Up, Modifiers::NONE);
+        let escape = KeyEvent::pressed(Key::Escape, Modifiers::NONE);
+        let released = KeyEvent {
+            stroke: Stroke::Release,
+            ..KeyEvent::pressed(Key::Letter('a'), Modifiers::NONE)
+        };
+
+        assert_eq!(key_bytes(&up, None, &plain), Some(b"\x1b[A".to_vec()));
+        assert_eq!(key_bytes(&up, None, &special), Some(b"\x1bOA".to_vec()));
+        assert_eq!(key_bytes(&escape, None, &plain), Some(b"\x1b".to_vec()));
+        assert_eq!(
+            key_bytes(&escape, None, &special),
+            Some(b"\x1b[27u".to_vec())
+        );
+        assert_eq!(key_bytes(&released, None, &plain), None);
+        assert_eq!(
+            key_bytes(&released, None, &special),
+            Some(b"\x1b[97;1:3u".to_vec())
+        );
+    }
+
+    #[test]
+    fn paste_brackets_only_for_the_pane_that_asked_and_warns_by_the_strictest() {
+        let bracketed = Modes {
+            paste_bracketed: true,
+            ..Modes::default()
+        };
+        let plain = Modes::default();
+        let text = "echo one\necho two";
+
+        assert_eq!(
+            pasted(text, &bracketed),
+            b"\x1b[200~echo one\necho two\x1b[201~"
+        );
+        assert_eq!(pasted(text, &plain), b"echo one\recho two");
+
+        let both_bracketed = strictest_pasting(text, [bracketed, bracketed]).unwrap();
+        let mixed = strictest_pasting(text, [bracketed, plain]).unwrap();
+
+        assert!(!both_bracketed.runs_at_once);
+        assert!(mixed.runs_at_once);
+        assert!(mixed.is_risky());
     }
 }

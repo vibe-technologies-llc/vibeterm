@@ -443,7 +443,12 @@ impl App {
     pub(super) fn do_what_was_asked(&mut self, means: Asking) {
         match means {
             Asking::Close(closing) => self.close_what_was_asked(closing),
-            Asking::Paste { pane, text } => self.paste_in(pane, &text),
+
+            Asking::Paste { tab, pane, text } => match pane {
+                Some(pane) => self.paste_in_one(pane, &text),
+                None => self.paste_in_tab(tab, &text),
+            },
+
             Asking::Connect(connection) => self.connect(connection, None),
         }
     }
@@ -476,8 +481,10 @@ impl App {
             .as_ref()
             .is_some_and(|question| match &question.means {
                 Asking::Close(closing) => *closing == Closing::Pane(pane),
-                Asking::Paste { pane: into, .. } => *into == pane,
-                Asking::Connect(_) => false,
+                Asking::Paste {
+                    pane: Some(into), ..
+                } => *into == pane,
+                Asking::Paste { pane: None, .. } | Asking::Connect(_) => false,
             })
         {
             self.question = None;
@@ -488,7 +495,11 @@ impl App {
         if self
             .question
             .as_ref()
-            .is_some_and(|question| question.means == Asking::Close(Closing::Tab(tab)))
+            .is_some_and(|question| match &question.means {
+                Asking::Close(Closing::Tab(closed)) => *closed == tab,
+                Asking::Paste { tab: into, .. } => *into == tab,
+                _ => false,
+            })
         {
             self.question = None;
         }
