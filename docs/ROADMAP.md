@@ -14,19 +14,7 @@ rules file it names, under *Decided*.
 
 The milestones are in order, and so are the items within each.
 
-## 1. Put right
-
-Faults read in the code, each still to be seen failing in a test of its own before it is mended.
-
-- [S] The manual and the README put right: the settings are at version 2 and not 1, and the example for `open-tab` takes
-  the chord of `fill-the-tab`.
-
-Tests that are missing where a fault would go unseen:
-
-- [M] What was closed brought back: its split, what it said meanwhile, and its end once the time is over.
-- [S] Broken and cut JPEGs, and a small stream that unpacks beyond the bound, as PNG has already.
-
-## 2. Lived in
+## 1. Lived in
 
 What only use on real desktops shows. Done when nothing here is a guess any more.
 
@@ -39,7 +27,7 @@ What only use on real desktops shows. Done when nothing here is a guess any more
 - [S] Asking the harnesses that go by a terminal's name to know vibeterm's.
 - [S] The menus of `vttest` not looked at yet (`terminal.md`).
 
-## 3. Released
+## 2. Released
 
 The recipes are in `packaging/`. The DEB, the RPM, the tarball and the Arch package of a release were each
 built and installed in a container by hand; the workflows that do it have not run yet.
@@ -59,7 +47,7 @@ built and installed in a container by hand; the workflows that do it have not ru
 - [S] A screen reader tried with the Flatpak, whose permissions do not name the accessibility bus.
 - [M] The first release, 0.1.0. From then on settings and theme files are migrated, never broken.
 
-## 4. What others have
+## 3. What others have
 
 What people coming from kitty, Ghostty, WezTerm, foot or Konsole will look for and not find, the most used first.
 
