@@ -2,6 +2,8 @@ mod bounded;
 mod change;
 mod chord;
 mod config;
+#[cfg(test)]
+mod docs;
 mod error;
 mod features;
 mod font_size;

@@ -133,7 +133,7 @@ shape = "beam"
 motion = "glide"          # none, glide, trail
 
 [keys]
-open-tab = ["ctrl+shift+t", "ctrl+shift+enter"]
+open-tab = ["ctrl+shift+t", "ctrl+alt+t"]
 
 [terminal]
 scrollback-lines = 10000
