@@ -7,7 +7,10 @@ use harfrust::{Font, Tag, font::Blob};
 use skrifa::{MetadataProvider, instance::Size};
 use swash::{CacheKey, FontRef, Setting, tag_from_bytes};
 
-use crate::{Error, Result, fonts::Installed};
+use crate::{
+    Error, Result,
+    fonts::{Installed, is_ignorable},
+};
 
 const BOLD_ENOUGH: u16 = 600;
 
@@ -172,6 +175,12 @@ impl Face {
 
     pub fn has(&self, letter: char) -> bool {
         self.font().charmap().map(letter) != 0
+    }
+
+    pub fn has_all_seen_of(&self, cluster: &str) -> bool {
+        cluster
+            .chars()
+            .all(|letter| is_ignorable(letter) || self.has(letter))
     }
 }
 

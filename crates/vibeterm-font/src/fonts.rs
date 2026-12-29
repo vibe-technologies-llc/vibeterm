@@ -233,10 +233,7 @@ impl Fonts {
             .filter(|letter| !is_ignorable(*letter))
             .map(u32::from)
             .collect();
-
-        if wanted.is_empty() {
-            return None;
-        }
+        let first = wanted.first()?;
 
         let (place, face, _) = self
             .installed
@@ -244,10 +241,16 @@ impl Fonts {
             .zip(coverage)
             .enumerate()
             .map(|(place, (face, coverage))| (place, face, coverage))
-            .filter(|(.., coverage)| wanted.iter().all(|letter| coverage.has(*letter)))
+            .filter(|(.., coverage)| coverage.has(*first))
             .min_by_key(|(_, face, coverage)| {
+                let missing = wanted
+                    .iter()
+                    .filter(|letter| !coverage.has(**letter))
+                    .count();
+
                 (
                     coverage.is_coloured != wants_colour,
+                    missing,
                     before
                         .iter()
                         .position(|family| face.is_of(family))
@@ -844,43 +847,6 @@ mod tests {
             fonts
                 .covering("\u{10ffff}", Manner::Plain, false, &[])
                 .is_none()
-        );
-    }
-
-    #[test]
-    fn covering_checks_every_visible_letter_and_passes_over_ignorables() {
-        let fonts = Fonts::installed();
-
-        if fonts.covering("a", Manner::Plain, false, &[]).is_none() {
-            assert!(!is_required());
-
-            return;
-        }
-
-        assert!(
-            fonts
-                .covering("a\u{10ffff}", Manner::Plain, false, &[])
-                .is_none()
-        );
-        assert!(
-            fonts
-                .covering("a\u{200c}", Manner::Plain, false, &[])
-                .is_some()
-        );
-        assert!(
-            fonts
-                .covering("a\u{200d}", Manner::Plain, false, &[])
-                .is_some()
-        );
-        assert!(
-            fonts
-                .covering("a\u{fe0e}", Manner::Plain, false, &[])
-                .is_some()
-        );
-        assert!(
-            fonts
-                .covering("a\u{034f}", Manner::Plain, false, &[])
-                .is_some()
         );
     }
 }

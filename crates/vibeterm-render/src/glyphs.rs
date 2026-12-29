@@ -1,6 +1,8 @@
 use std::{collections::HashMap, sync::Arc};
 
-use vibeterm_font::{Fonts, Glyph, Ink, Lettering, Manner, Metrics, Set, Typeface, Typesetter};
+use vibeterm_font::{
+    Face, Fonts, Glyph, Ink, Lettering, Manner, Metrics, Set, Typeface, Typesetter,
+};
 use vibeterm_ui::Icon;
 use vibeterm_vk::{Painter, Sheet};
 
@@ -229,35 +231,45 @@ impl Glyphs {
     }
 
     fn set_elsewhere(&mut self, cluster: &str, manner: Manner, room: Room) -> Set {
-        if let Some(set) = self.set_by_another(cluster, manner, room) {
-            return set;
+        let own = Arc::clone(self.typesetter.typeface().face(manner));
+        let has_the_letter = cluster.chars().next().is_some_and(|first| own.has(first));
+
+        let another = self
+            .covering(cluster, manner, room)
+            .filter(|face| !has_the_letter || face.has_all_seen_of(cluster));
+
+        if let Some(face) = another {
+            return self.set_by_another(&face, cluster, room);
         }
 
-        let own = Arc::clone(self.typesetter.typeface().face(manner));
-
-        if cluster.chars().next().is_some_and(|first| own.has(first)) {
+        if has_the_letter {
             return self.typesetter.set_in(&own, cluster, room.cells());
         }
 
-        self.set_by_another(NOT_A_LETTER, manner, room)
-            .unwrap_or(Set::Blank)
+        self.covering(NOT_A_LETTER, manner, room)
+            .map_or(Set::Blank, |face| {
+                self.set_by_another(&face, NOT_A_LETTER, room)
+            })
     }
 
-    fn set_by_another(&mut self, cluster: &str, manner: Manner, room: Room) -> Option<Set> {
-        let fallback = Arc::clone(self.typesetter.typeface().fallback());
-        let face = self
-            .fonts
-            .covering(cluster, manner, room == Room::TwoCells, &fallback)?;
+    fn covering(&self, cluster: &str, manner: Manner, room: Room) -> Option<Arc<Face>> {
+        let fallback = self.typesetter.typeface().fallback();
+
+        self.fonts
+            .covering(cluster, manner, room == Room::TwoCells, fallback)
+    }
+
+    fn set_by_another(&mut self, face: &Arc<Face>, cluster: &str, room: Room) -> Set {
         let symbol = symbol_in(cluster).filter(|_| room != Room::TwoCells && !face.is_coloured());
 
-        Some(match symbol {
+        match symbol {
             Some(symbol) => {
                 self.typesetter
-                    .set_a_symbol(&face, symbol, room == Room::OneCellAndABlankOne)
+                    .set_a_symbol(face, symbol, room == Room::OneCellAndABlankOne)
             }
 
-            None => self.typesetter.set_in(&face, cluster, room.cells()),
-        })
+            None => self.typesetter.set_in(face, cluster, room.cells()),
+        }
     }
 }
 
@@ -334,6 +346,34 @@ mod tests {
     }
 
     #[test]
+    fn a_letter_only_another_font_has_is_drawn_there_though_none_has_its_mark() {
+        let Some(mut glyphs) = glyphs() else {
+            return;
+        };
+        let own = Arc::clone(glyphs.typesetter.typeface().face(Manner::Plain));
+
+        let elsewhere = ('\u{0900}'..='\u{0dff}')
+            .chain('\u{3041}'..='\u{3096}')
+            .find(|letter| {
+                !own.has(*letter)
+                    && glyphs
+                        .covering(&letter.to_string(), Manner::Plain, Room::OneCell)
+                        .is_some()
+            });
+
+        let Some(letter) = elsewhere else {
+            return;
+        };
+
+        let marked = format!("{letter}\u{10ffff}");
+        let replacement = glyphs.set_elsewhere("\u{10ffff}", Manner::Plain, Room::OneCell);
+        let set = glyphs.set_elsewhere(&marked, Manner::Plain, Room::OneCell);
+
+        assert!(matches!(set, Set::Glyph(_)));
+        assert_ne!(set, replacement);
+    }
+
+    #[test]
     fn an_accent_another_font_covers_is_drawn_with_its_letter_there() {
         let Some(mut glyphs) = glyphs() else {
             return;
@@ -354,6 +394,7 @@ mod tests {
                 glyphs
                     .fonts
                     .covering(&cluster, Manner::Plain, false, &fallback)
+                    .filter(|face| face.has_all_seen_of(&cluster))
                     .map(|_| cluster)
             });
 
