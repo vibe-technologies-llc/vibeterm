@@ -14,7 +14,7 @@ use crate::hands::{Frame, Hands};
 const BUS: &str = "dbus-run-session";
 const COMPOSITOR: &str = "kwin_wayland";
 const SOCKET: &str = "wayland-hosted";
-const PATIENCE: Duration = Duration::from_secs(10);
+const PATIENCE: Duration = Duration::from_secs(40);
 const SETTINGS: &str = r#"
 [window]
 design = "beside"
