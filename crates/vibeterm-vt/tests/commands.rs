@@ -115,3 +115,15 @@ fn a_link_covers_what_is_written_until_it_ends() {
 
     assert_eq!(linked, [false, true, true, true, false]);
 }
+
+#[test]
+fn a_link_with_an_endless_name_is_a_link_without_one() {
+    let terminal = fed(
+        10,
+        2,
+        &format!("\x1b]8;id={};http://a\x1b\\x", "n".repeat(1000)),
+    );
+    let link = terminal.grid().whole_row(0).more(0).unwrap().link.clone();
+
+    assert_eq!(link.unwrap().id, None);
+}

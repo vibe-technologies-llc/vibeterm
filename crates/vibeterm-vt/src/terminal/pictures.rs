@@ -55,10 +55,15 @@ impl Terminal {
             Action::Transmit | Action::TransmitAndPlace | Action::Query
         );
 
-        if is_sent || self.pictures.is_receiving() {
+        let goes_on_sending = self.pictures.is_receiving()
+            && !matches!(command.action, Action::Place | Action::Delete);
+
+        if is_sent || goes_on_sending {
             self.job = self.pictures.arrived(command);
             return;
         }
+
+        self.pictures.give_up_what_arrives();
 
         match command.action {
             Action::Place => {

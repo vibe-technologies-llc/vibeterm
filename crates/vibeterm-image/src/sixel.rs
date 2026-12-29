@@ -200,7 +200,7 @@ fn numbers(left: &mut &[u8]) -> Vec<u32> {
 fn by_hue(hue: u32, light: u32, full: u32) -> [u8; 4] {
     const BLUE_IS_FIRST: u32 = 240;
 
-    let hue = ((hue + BLUE_IS_FIRST) % 360) as f32 / 60.0;
+    let hue = ((hue % 360 + BLUE_IS_FIRST) % 360) as f32 / 60.0;
     let light = light.min(100) as f32 / 100.0;
     let full = full.min(100) as f32 / 100.0;
 

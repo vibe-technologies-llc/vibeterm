@@ -349,3 +349,19 @@ fn what_one_window_looked_at_is_whole_in_the_next_and_in_the_first_again() {
     assert_eq!(first.rows[1].row.text_in(0..4), "twox");
     assert_eq!(second.rows[1].row.text_in(0..4), "twox");
 }
+
+#[test]
+fn a_line_that_fills_the_last_row_below_the_region_is_whole() {
+    let mut terminal = fed(10, 4, "\x1b[1;3r\x1b[4;1Habcdefghijkl");
+
+    terminal.select(
+        By::Word,
+        Point {
+            line: 3,
+            column: 5,
+            is_past_the_middle: false,
+        },
+    );
+
+    assert_eq!(terminal.selected_text().as_deref(), Some("klcdefghij"));
+}

@@ -1,7 +1,7 @@
 use vibeterm_core::Position;
 use vibeterm_vt::{Scroll, Shown, Terminal, View};
 
-use crate::{CELL, answered, fed, feed, sized};
+use crate::{CELL, answered, fed, feed, sized, terminal};
 
 const FOUR_BY_TWO: &str = "f=32,s=4,v=2;AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 const A_PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -186,4 +186,17 @@ fn a_picture_sent_as_iterm_does_keeps_its_shape_in_the_room_it_is_given() {
 
     assert_eq!(in_parts.len(), 1);
     assert_eq!((in_parts[0].on.width, in_parts[0].on.height), (20.0, 20.0));
+}
+
+#[test]
+fn a_picture_shown_after_one_that_never_arrived_whole_is_shown() {
+    let mut terminal = terminal(10, 4);
+
+    answered(&mut terminal, "\x1b_Ga=t,f=32,s=1,v=1,i=7;AAAAAA==\x1b\\");
+    answered(&mut terminal, "\x1b_Ga=t,f=32,s=9,v=9,i=9,m=1;AAAA\x1b\\");
+
+    assert_eq!(
+        answered(&mut terminal, "\x1b_Ga=p,i=7\x1b\\"),
+        "\x1b_Gi=7;OK\x1b\\"
+    );
 }

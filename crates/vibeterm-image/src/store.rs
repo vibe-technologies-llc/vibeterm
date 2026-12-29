@@ -1,4 +1,10 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use vibeterm_core::PixelSize;
 
@@ -10,7 +16,10 @@ use crate::{
 
 const MOST_BYTES_HELD: usize = 320 << 20;
 const MOST_BYTES_SENT: usize = 550 << 20;
+const MOST_PICTURES: usize = 4096;
 const FIRST_NOT_NAMED: u32 = 1 << 31;
+
+static SERIALS: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug)]
 pub struct Stored {
@@ -31,7 +40,7 @@ pub struct Store {
     pictures: BTreeMap<u32, Stored>,
     arriving: Option<Command>,
     held: usize,
-    serials: u64,
+    unnamed: u32,
     sights: u64,
 }
 
@@ -63,6 +72,10 @@ impl Store {
         self.arriving.is_some()
     }
 
+    pub fn give_up_what_arrives(&mut self) {
+        self.arriving = None;
+    }
+
     pub fn keep(&mut self, command: &Command, picture: Picture) -> u32 {
         let id = match (command.picture, command.number) {
             (0, _) => self.free_id(),
@@ -70,13 +83,12 @@ impl Store {
         };
 
         self.drop(id);
-        self.serials += 1;
         self.sights += 1;
         self.held += picture.rgba().len();
         self.pictures.insert(
             id,
             Stored {
-                serial: self.serials,
+                serial: SERIALS.fetch_add(1, Ordering::Relaxed),
                 number: command.number,
                 picture: Arc::new(picture),
                 seen: self.sights,
@@ -133,14 +145,20 @@ impl Store {
         Some(Job { command })
     }
 
-    fn free_id(&self) -> u32 {
-        (FIRST_NOT_NAMED..=u32::MAX)
-            .find(|id| !self.pictures.contains_key(id))
-            .unwrap_or(u32::MAX)
+    fn free_id(&mut self) -> u32 {
+        loop {
+            let id = FIRST_NOT_NAMED | self.unnamed;
+
+            self.unnamed = (self.unnamed + 1) % FIRST_NOT_NAMED;
+
+            if !self.pictures.contains_key(&id) {
+                return id;
+            }
+        }
     }
 
     fn drop_what_is_over(&mut self, kept: u32) {
-        while self.held > MOST_BYTES_HELD {
+        while self.held > MOST_BYTES_HELD || self.pictures.len() > MOST_PICTURES {
             let longest_unseen = self
                 .pictures
                 .iter()

@@ -140,6 +140,7 @@ impl Terminal {
         view.is_new = false;
         self.seen_in = view.id;
         view.is_inverse = self.modes.inverse_screen;
+        view.is_alternate = self.is_alternate();
         view.shift = shift;
         view.rows_above = rows_above;
         view.first_line = top;
@@ -573,7 +574,9 @@ impl Terminal {
         let mut next = first;
 
         loop {
-            let row = self.row_of(next)?;
+            let Some(row) = self.row_of(next) else {
+                return (next > first).then_some(WholeLine { letters });
+            };
 
             for (column, cell) in (0..).zip(row.cells()) {
                 if matches!(cell.span, Span::One | Span::Two) {
@@ -734,6 +737,11 @@ impl Terminal {
         }
 
         self.match_shown
+    }
+
+    pub fn has_nothing_to_show(&self) -> bool {
+        self.lines_kept() == 0
+            && (0..self.settings.size.rows.get()).all(|row| self.grid().whole_row(row).is_blank())
     }
 
     pub fn stop_searching(&mut self) {

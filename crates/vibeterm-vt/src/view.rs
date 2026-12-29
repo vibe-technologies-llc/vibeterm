@@ -62,6 +62,7 @@ pub struct View {
     pub cursor: Option<CursorSeen>,
     pub colours: Colours,
     pub is_inverse: bool,
+    pub is_alternate: bool,
     pub pictures: Vec<Shown>,
     pub lines_above: f32,
     pub lines_kept: usize,
@@ -73,7 +74,7 @@ pub struct View {
     pub(crate) glide: Glide,
     pub(crate) rows_above: u64,
     pub(crate) is_new: bool,
-    pub(crate) id: u64,
+    pub id: u64,
     pub(crate) stands_in: Range<usize>,
 }
 
@@ -129,6 +130,7 @@ impl View {
             cursor: None,
             colours: Colours::default(),
             is_inverse: false,
+            is_alternate: false,
             pictures: Vec::new(),
             lines_above: 0.0,
             lines_kept: 0,

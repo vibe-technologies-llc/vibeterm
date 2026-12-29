@@ -294,12 +294,14 @@ impl Terminal {
     }
 
     fn wrap(&mut self) {
+        let last = self.settings.size.rows.get() - 1;
+        let bottom = self.margins.bottom;
         let is_whole = self.has_whole_rows();
         let left = self.left_edge();
         let screen = self.screen_mut();
         let row = screen.cursor.at.row;
 
-        if is_whole {
+        if is_whole && (row < last || row == bottom) {
             screen.grid.row_mut(row).goes_on = true;
         }
 

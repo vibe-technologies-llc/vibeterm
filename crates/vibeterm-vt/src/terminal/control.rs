@@ -602,9 +602,7 @@ impl Terminal {
 
         let most = u16::try_from(self.settings.size.cells()).unwrap_or(u16::MAX);
 
-        for _ in 0..count.min(most) {
-            self.write_letter(letter);
-        }
+        self.write(&letter.to_string().repeat(usize::from(count.min(most))));
     }
 
     fn save_cursor(&mut self) {
@@ -729,6 +727,7 @@ impl Terminal {
         self.is_alternate = to_alternate;
         self.screen_mut().cursor = cursor;
         self.offset = 0;
+        self.settle();
         self.selection = None;
         self.marker = None;
         self.matches.clear();

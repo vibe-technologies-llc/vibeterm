@@ -11,6 +11,7 @@ use crate::{
 const LONGEST_TITLE: usize = 1024;
 const LONGEST_NOTIFICATION: usize = 8192;
 const LONGEST_ADDRESS: usize = 4096;
+const LONGEST_ID_OF_A_LINK: usize = 256;
 const CONEMU_COMMANDS: std::ops::RangeInclusive<u8> = 1..=12;
 const WHAT_NOTIFICATIONS_CAN: &str =
     "a=focus,report:c=1:o=always,unfocused,invisible:p=title,body,close,?:u=0,1,2";
@@ -218,6 +219,7 @@ impl Terminal {
         let id = parameters
             .split(':')
             .find_map(|parameter| parameter.strip_prefix("id="))
+            .filter(|id| id.len() <= LONGEST_ID_OF_A_LINK)
             .map(str::to_owned);
 
         self.screen_mut().cursor.pen.link = is_one.then(|| {
