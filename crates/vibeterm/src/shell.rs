@@ -309,7 +309,7 @@ impl Shell {
     }
 
     pub fn hides_what_is_typed(&self) -> bool {
-        self.session.hides_what_is_typed()
+        self.session.takes_whole_lines() && self.session.hides_what_is_typed()
     }
 
     fn read_all(&self) {
@@ -443,7 +443,7 @@ impl Shell {
     }
 
     fn look_if_input_is_hidden(&self) {
-        let hides = self.session.hides_what_is_typed();
+        let hides = self.hides_what_is_typed();
 
         if self.hides_input.swap(hides, Ordering::AcqRel) != hides {
             self.home.lock().herald.tell(News::HidesInput(self.pane));
