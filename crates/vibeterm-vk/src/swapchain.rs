@@ -34,7 +34,7 @@ pub(crate) struct Swapchain {
     pub extent: vk::Extent2D,
     pub is_see_through: bool,
     device: Arc<Device>,
-    pub surface: Arc<Surface>,
+    _surface: Arc<Surface>,
 }
 
 impl Swapchain {
@@ -125,7 +125,7 @@ impl Swapchain {
             extent,
             is_see_through,
             device: Arc::clone(device),
-            surface: Arc::clone(surface),
+            _surface: Arc::clone(surface),
         };
 
         swapchain.fill(format.format)?;

@@ -83,8 +83,16 @@ struct Held {
 }
 
 enum Target {
-    Window(Swapchain),
-    Offscreen { image: Image, read: Mapped },
+    Window {
+        surface: Arc<Surface>,
+        swapchain: Option<Swapchain>,
+        extent: vk::Extent2D,
+        is_see_through: bool,
+    },
+    Offscreen {
+        image: Image,
+        read: Mapped,
+    },
 }
 
 pub struct Painter {
@@ -145,8 +153,14 @@ impl Painter {
         } = primed;
 
         let swapchain = Swapchain::of(&device, &surface, extent(size), None)?;
+        let target = Target::Window {
+            surface,
+            extent: swapchain.extent,
+            is_see_through: swapchain.is_see_through,
+            swapchain: Some(swapchain),
+        };
 
-        Self::of(device, Target::Window(swapchain), pipeline)
+        Self::of(device, target, pipeline)
     }
 
     pub fn off_screen(instance: Instance, size: (u32, u32), wanted: &Wanted) -> Result<Self> {
@@ -234,14 +248,14 @@ impl Painter {
 
     pub fn size(&self) -> (u32, u32) {
         match &self.target {
-            Target::Window(swapchain) => (swapchain.extent.width, swapchain.extent.height),
+            Target::Window { extent, .. } => (extent.width, extent.height),
             Target::Offscreen { image, .. } => (image.shape.width, image.shape.height),
         }
     }
 
     pub fn is_see_through(&self) -> bool {
         match &self.target {
-            Target::Window(swapchain) => swapchain.is_see_through,
+            Target::Window { is_see_through, .. } => *is_see_through,
             Target::Offscreen { .. } => true,
         }
     }
@@ -249,26 +263,46 @@ impl Painter {
     pub fn resize(&mut self, size: (u32, u32)) -> Result<()> {
         self.wait()?;
 
-        #[cfg(feature = "faults")]
-        {
-            take_fault(&mut self.fault, Op::CreatingTheSwapchain)?;
+        match &mut self.target {
+            Target::Window {
+                surface,
+                swapchain,
+                extent: current,
+                is_see_through,
+            } => {
+                #[cfg(feature = "faults")]
+                if let Err(error) = take_fault(&mut self.fault, Op::CreatingTheSwapchain) {
+                    *swapchain = None;
+                    return Err(error);
+                }
 
-            if matches!(self.target, Target::Offscreen { .. }) {
-                take_fault(&mut self.fault, Op::CreatingAPicture)?;
-                take_fault(&mut self.fault, Op::CreatingABuffer)?;
-                take_fault(&mut self.fault, Op::Allocating)?;
+                match Swapchain::of(&self.device, surface, extent(size), swapchain.as_ref()) {
+                    Ok(made) => {
+                        *current = made.extent;
+                        *is_see_through = made.is_see_through;
+                        *swapchain = Some(made);
+                    }
+
+                    Err(error) => {
+                        *swapchain = None;
+                        return Err(error);
+                    }
+                }
+            }
+
+            Target::Offscreen { .. } => {
+                #[cfg(feature = "faults")]
+                {
+                    take_fault(&mut self.fault, Op::CreatingTheSwapchain)?;
+                    take_fault(&mut self.fault, Op::CreatingAPicture)?;
+                    take_fault(&mut self.fault, Op::CreatingABuffer)?;
+                    take_fault(&mut self.fault, Op::Allocating)?;
+                }
+
+                self.target = offscreen(&self.device, extent(size))?;
             }
         }
 
-        self.target = match &self.target {
-            Target::Window(before) => Target::Window(Swapchain::of(
-                &self.device,
-                &before.surface,
-                extent(size),
-                Some(before),
-            )?),
-            Target::Offscreen { .. } => offscreen(&self.device, extent(size))?,
-        };
         Ok(())
     }
 
@@ -438,21 +472,37 @@ impl Painter {
     pub fn paint(&mut self, look: &Look, batches: &[Batch]) -> Result<Painted> {
         self.wait()?;
 
+        if matches!(
+            self.target,
+            Target::Window {
+                swapchain: None,
+                ..
+            }
+        ) {
+            return Ok(Painted::NotShown);
+        }
+
+        self.send_what_is_staged()?;
+
         #[cfg(feature = "faults")]
         take_fault(&mut self.fault, Op::TakingAnImage)?;
 
         let taken = match &self.target {
-            Target::Window(swapchain) => match swapchain.take(self.taken)? {
+            Target::Window {
+                swapchain: Some(swapchain),
+                ..
+            } => match swapchain.take(self.taken)? {
                 Some(taken) => Some(taken),
                 None => return Ok(Painted::NotShown),
             },
+            Target::Window {
+                swapchain: None, ..
+            } => return Ok(Painted::NotShown),
             Target::Offscreen { .. } => None,
         };
 
-        self.send_what_is_staged()?;
-
         let (image, view, extent) = match (&self.target, &taken) {
-            (Target::Window(swapchain), Some(taken)) => (taken.image, taken.view, swapchain.extent),
+            (Target::Window { extent, .. }, Some(taken)) => (taken.image, taken.view, *extent),
             (Target::Offscreen { image, .. }, _) => (
                 image.raw,
                 image.view,
@@ -461,7 +511,7 @@ impl Painter {
                     height: image.shape.height,
                 },
             ),
-            (Target::Window(_), None) => return Ok(Painted::NotShown),
+            (Target::Window { .. }, None) => return Ok(Painted::NotShown),
         };
 
         #[cfg(feature = "faults")]
@@ -507,7 +557,13 @@ impl Painter {
         take_fault(&mut self.fault, Op::Presenting)?;
 
         match (&self.target, taken) {
-            (Target::Window(swapchain), Some(taken)) => {
+            (
+                Target::Window {
+                    swapchain: Some(swapchain),
+                    ..
+                },
+                Some(taken),
+            ) => {
                 let is_stale = swapchain.present(taken.index, taken.finished)?;
 
                 Ok(if is_stale || taken.is_stale {
@@ -525,7 +581,7 @@ impl Painter {
         self.wait()?;
 
         Ok(match &self.target {
-            Target::Window(_) => Vec::new(),
+            Target::Window { .. } => Vec::new(),
             Target::Offscreen { read, .. } => read.bytes().to_vec(),
         })
     }
@@ -860,7 +916,7 @@ impl Painter {
         };
 
         match &self.target {
-            Target::Window(_) => self.turn(&[turned(image, whole(1, 1), drawn)]),
+            Target::Window { .. } => self.turn(&[turned(image, whole(1, 1), drawn)]),
 
             Target::Offscreen { read, .. } => {
                 self.turn(&[turned(
