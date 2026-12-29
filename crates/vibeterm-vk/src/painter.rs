@@ -317,6 +317,17 @@ impl Painter {
         });
     }
 
+    pub fn forget_what_was_put(&mut self, sheet: Sheet, page: u32) {
+        let into = match sheet {
+            Sheet::Coverage => self.coverage.raw,
+            Sheet::Coloured => self.coloured.raw,
+        };
+
+        self.copies.retain(|copy| {
+            copy.into != into || copy.region.image_subresource.base_array_layer != page
+        });
+    }
+
     pub fn add_picture(&mut self, size: (u32, u32), rgba: &[u8]) -> Result<Option<PictureId>> {
         let (width, height) = size;
 
@@ -1156,6 +1167,48 @@ mod tests {
         assert_eq!(at(&pixels, 2, 1), [0; 4]);
         assert_eq!(at(&pixels, 1, 3), [255, 0, 0, 255]);
         assert_eq!(at(&pixels, 2, 3), [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn what_was_put_on_a_page_that_is_emptied_is_not_copied_there() {
+        let Some(mut painter) = painter() else {
+            return;
+        };
+        let patch = |page, x| Patch {
+            sheet: Sheet::Coverage,
+            page,
+            x,
+            y: 7,
+            width: 2,
+            height: 1,
+        };
+        let quad = |page: u8, at: [f32; 2]| Quad {
+            at,
+            size: [4.0, 1.0],
+            from: [5.0, 7.0, f32::from(page), 0.0],
+            colour: WHITE,
+            paint: Paint::Coverage,
+            ..Quad::default()
+        };
+
+        let before = painter.copies.len();
+
+        painter.put(patch(0, 5), &[255, 255]);
+        painter.put(patch(1, 5), &[255, 255]);
+        painter.put(patch(1, 7), &[255, 255]);
+        painter.forget_what_was_put(Sheet::Coverage, 1);
+        painter.put(patch(1, 5), &[0, 255]);
+
+        assert_eq!(painter.copies.len(), before + 2);
+
+        let quads = [quad(0, [1.0, 1.0]), quad(1, [1.0, 3.0])];
+        let pixels = painted(&mut painter, &quads, &[all(2)]);
+
+        assert_eq!(at(&pixels, 1, 1), WHITE);
+        assert_eq!(
+            [1, 2, 3].map(|x| at(&pixels, x, 3)),
+            [[0; 4], WHITE, [0; 4]]
+        );
     }
 
     #[test]

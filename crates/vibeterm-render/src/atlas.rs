@@ -101,8 +101,9 @@ impl Atlas {
         std::mem::take(&mut self.dropped)
     }
 
-    pub fn empty(&mut self, sheet: Sheet, page: u32) {
+    pub fn empty(&mut self, sheet: Sheet, page: u32, painter: &mut Painter) {
         self.pages(sheet)[page as usize] = Page::default();
+        painter.forget_what_was_put(sheet, page);
     }
 
     pub fn has_dropped(&self) -> bool {
@@ -118,7 +119,12 @@ impl Atlas {
     ) -> Option<Slot> {
         let (width, height) = size;
 
+        let dropped = self.dropped.len();
         let (page, (x, y)) = self.room_for(sheet, width, height)?;
+
+        if self.dropped.len() > dropped {
+            painter.forget_what_was_put(sheet, page);
+        }
 
         let slot = Slot {
             sheet,

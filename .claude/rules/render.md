@@ -46,7 +46,8 @@ paths:
   monospace and has digits, for its keycaps, so neither alone is believed. Every family fontconfig
   prefers is tried, in its order.
 - **`Atlas`** holds glyphs rasterized by `swash`, keyed by letter, manner and room. Coverage and colour (emoji)
-  are pages apart. A full one drops the page least lately used.
+  are pages apart. A full one drops the page least lately used, and with it the copies to it still waiting
+  (`forget_what_was_put`), since those of one frame have no order between them.
 - **A `Typeface` is all that is chosen of a font**: its family, others for bold and italic (`Styles`), the weights, the
   features and what to fall back on first. With a feature asked for, a letter alone is shaped too, since that is where `zero` and
   its like show.

@@ -308,7 +308,7 @@ impl Renderer {
             }
 
             for (sheet, page) in self.atlas.take_dropped() {
-                self.atlas.empty(sheet, page);
+                self.atlas.empty(sheet, page, &mut self.painter);
                 self.cells.forget_page(sheet, page);
 
                 for glyphs in &mut self.interface {
