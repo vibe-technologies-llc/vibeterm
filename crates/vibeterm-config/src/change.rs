@@ -1,8 +1,12 @@
-use std::{fs, io, path::Path, process};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    process,
+};
 
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value};
 
-use crate::{Error, Result};
+use crate::{Error, Result, Settings};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Said {
@@ -96,7 +100,7 @@ impl Change {
     }
 
     pub fn written_to(&self, path: &Path) -> Result<()> {
-        let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let real = behind_links(path);
         let write_error = |source| Error::Write {
             path: real.clone(),
             source,
@@ -108,6 +112,8 @@ impl Change {
             Err(source) => return Err(Error::Read { path: real, source }),
         };
         let after = self.made_to(&before)?;
+
+        Settings::parsed(&after)?;
 
         if let Some(folder) = real.parent() {
             fs::create_dir_all(folder).map_err(write_error)?;
@@ -127,6 +133,21 @@ impl Change {
                 write_error(source)
             })
     }
+}
+
+fn behind_links(path: &Path) -> PathBuf {
+    const MOST_LINKS: usize = 40;
+
+    let mut real = path.to_path_buf();
+
+    for _ in 0..MOST_LINKS {
+        match fs::read_link(&real) {
+            Ok(target) => real = real.parent().unwrap_or(Path::new("/")).join(target),
+            Err(_) => break,
+        }
+    }
+
+    real
 }
 
 #[cfg(test)]
@@ -218,5 +239,41 @@ copy = \"ctrl+c\"
 
         assert!(is_a_link);
         assert_eq!(Settings::parsed(&written).unwrap().config.window.padding, 3);
+    }
+
+    #[test]
+    fn a_link_to_a_file_not_yet_made_makes_that_file() {
+        let folder = env::temp_dir().join(format!("vibeterm-dangling-{}", process::id()));
+        let link = folder.join("config.toml");
+
+        fs::create_dir_all(&folder).unwrap();
+        symlink("dotfiles.toml", &link).unwrap();
+
+        Change::of("window.padding", Said::Number(3))
+            .written_to(&link)
+            .unwrap();
+
+        let is_a_link = link.symlink_metadata().unwrap().is_symlink();
+        let is_made = folder.join("dotfiles.toml").is_file();
+
+        fs::remove_dir_all(&folder).unwrap();
+
+        assert!(is_a_link && is_made);
+    }
+
+    #[test]
+    fn a_change_that_could_not_be_read_back_leaves_the_file_as_it_was() {
+        let path = env::temp_dir().join(format!("vibeterm-refused-{}.toml", process::id()));
+        let wrong = Change::of("font.features", Said::Text("liga=off".to_owned()));
+        let right = Change::of("window.padding", Said::Number(3));
+
+        for (text, change) in [(WRITTEN, wrong), ("version = 9\n", right)] {
+            fs::write(&path, text).unwrap();
+
+            assert!(change.written_to(&path).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
+
+        fs::remove_file(&path).unwrap();
     }
 }
