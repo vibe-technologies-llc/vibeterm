@@ -398,3 +398,38 @@ fn a_card_keeps_its_round_corners_around_a_program_that_paints_them() {
     assert_eq!(at(&pixels, width - 1, 0), wear.floor);
     assert_eq!(at(&pixels, 4, 4), PAPER);
 }
+
+#[test]
+fn composed_text_longer_than_the_row_paints_nothing_outside_the_cells() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+    let width = stand.size.0 as usize;
+    let height = stand.cell.height.get() as usize;
+    let inset = crate::INSET as usize;
+
+    let cells_end = inset + usize::from(crate::COLUMNS) * stand.cell.width.get() as usize;
+
+    let bare = stand.draw(&[]);
+
+    stand.composing = "e\u{0301}あ".repeat(30);
+
+    let composed = stand.draw(&[]);
+    let differs = |x: usize, y: usize| composed[y * width + x] != bare[y * width + x];
+    let inside = (inset..inset + height)
+        .flat_map(|y| (inset..cells_end).map(move |x| (x, y)))
+        .filter(|(x, y)| differs(*x, *y))
+        .count();
+    let outside_right = (inset..inset + height)
+        .flat_map(|y| (cells_end..width).map(move |x| (x, y)))
+        .filter(|(x, y)| differs(*x, *y))
+        .count();
+    let outside_left = (inset..inset + height)
+        .flat_map(|y| (0..inset).map(move |x| (x, y)))
+        .filter(|(x, y)| differs(*x, *y))
+        .count();
+
+    assert!(inside > 0);
+    assert_eq!(outside_right, 0);
+    assert_eq!(outside_left, 0);
+}

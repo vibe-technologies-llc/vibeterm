@@ -1,5 +1,7 @@
 use std::{collections::HashMap, sync::Arc};
 
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 use vibeterm_core::Rgb;
 use vibeterm_font::{
     Fonts, Hinting, Lettering, Line, Manner, Metrics, Prose, Sign as Letterform, Typeface,
@@ -954,39 +956,50 @@ impl Renderer {
         screen: &Screen<'_>,
         scene: &Scene<'_>,
     ) {
+        let composing = lay_out_composing(
+            screen.composing,
+            usize::from(cursor.at.column),
+            laid.columns,
+        );
+
+        if composing.taken == 0 {
+            return;
+        }
+
         let metrics = self.metrics();
         let width = metrics.cell.width.get() as f32;
         let height = metrics.cell.height.get() as f32;
-        let taken: usize = screen.composing.chars().map(columns).sum();
-        let last = laid.columns.saturating_sub(taken);
-        let first = usize::from(cursor.at.column).min(last);
-
-        let mut x = screen.on.x + first as f32 * width;
+        let start_x = screen.on.x + composing.start as f32 * width;
         let y = laid.at.1 + f32::from(cursor.at.row) * height;
         let behind = scene.wear.raised;
 
         self.loose.push(Quad {
-            at: [x, y],
-            size: [taken as f32 * width, height],
+            at: [start_x, y],
+            size: [composing.taken as f32 * width, height],
             colour: packed(behind, 255),
             ..Quad::default()
         });
         self.loose.push(Quad {
-            at: [x, y + metrics.underline as f32],
-            size: [taken as f32 * width, metrics.line as f32],
+            at: [start_x, y + metrics.underline as f32],
+            size: [composing.taken as f32 * width, metrics.line as f32],
             colour: packed(scene.wear.accent, 255),
             ..Quad::default()
         });
 
-        for letter in screen.composing.chars() {
-            let cells = columns(letter);
+        for Composed {
+            cluster,
+            column,
+            cells,
+        } in composing.clusters
+        {
+            let mut letters = cluster.chars();
 
-            if cells == 0 {
+            let Some(first) = letters.next() else {
                 continue;
-            }
-
-            let slot = self.cells.letter(
-                letter,
+            };
+            let slot = self.cells.cluster(
+                first,
+                letters.as_str(),
                 Manner::Plain,
                 Room::of(cells),
                 &mut Setting {
@@ -996,11 +1009,11 @@ impl Renderer {
             );
 
             if let Some(slot) = slot {
+                let x = screen.on.x + column as f32 * width;
+
                 self.loose
                     .push(glyph_quad(&slot, x, y, scene.wear.text, behind, 255));
             }
-
-            x += cells as f32 * width;
         }
     }
 
@@ -1447,5 +1460,115 @@ fn clip_of(rect: Rect) -> Clip {
         y: rect.y.floor() as i32,
         width: rect.width.ceil() as u32,
         height: rect.height.ceil() as u32,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Composed<'a> {
+    cluster: &'a str,
+    column: usize,
+    cells: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Composing<'a> {
+    start: usize,
+    taken: usize,
+    clusters: Vec<Composed<'a>>,
+}
+
+fn lay_out_composing(text: &str, cursor: usize, columns: usize) -> Composing<'_> {
+    let items: Vec<(&str, usize)> = text
+        .graphemes(true)
+        .filter_map(|cluster| {
+            let cells = cluster.width().min(2);
+
+            (cells > 0).then_some((cluster, cells))
+        })
+        .collect();
+    let total: usize = items.iter().map(|(_, cells)| *cells).sum();
+    let start = cursor.min(columns.saturating_sub(total));
+
+    let mut column = start;
+    let mut clusters = Vec::with_capacity(items.len());
+
+    for (cluster, cells) in items {
+        if column + cells > columns {
+            break;
+        }
+
+        clusters.push(Composed {
+            cluster,
+            column,
+            cells,
+        });
+        column += cells;
+    }
+
+    Composing {
+        start,
+        taken: column - start,
+        clusters,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Composed, lay_out_composing};
+
+    #[test]
+    fn composed_text_keeps_clusters_whole_and_moves_left_where_it_fits() {
+        let laid = lay_out_composing("e\u{0301}👩\u{200d}🚀a", 8, 10);
+
+        assert_eq!(laid.start, 6);
+        assert_eq!(laid.taken, 4);
+        assert_eq!(
+            laid.clusters,
+            vec![
+                Composed {
+                    cluster: "e\u{0301}",
+                    column: 6,
+                    cells: 1,
+                },
+                Composed {
+                    cluster: "👩\u{200d}🚀",
+                    column: 7,
+                    cells: 2,
+                },
+                Composed {
+                    cluster: "a",
+                    column: 9,
+                    cells: 1,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn composed_text_stops_before_a_cluster_that_does_not_fit_whole() {
+        let laid = lay_out_composing("あいうx", 3, 5);
+
+        assert_eq!(laid.start, 0);
+        assert_eq!(laid.taken, 4);
+        assert_eq!(
+            laid.clusters,
+            vec![
+                Composed {
+                    cluster: "あ",
+                    column: 0,
+                    cells: 2,
+                },
+                Composed {
+                    cluster: "い",
+                    column: 2,
+                    cells: 2,
+                },
+            ]
+        );
+
+        let too_narrow = lay_out_composing("あ", 0, 1);
+
+        assert_eq!(too_narrow.taken, 0);
+        assert!(too_narrow.clusters.is_empty());
     }
 }

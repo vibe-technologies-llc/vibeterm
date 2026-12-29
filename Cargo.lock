@@ -1605,6 +1605,8 @@ name = "vibeterm-render"
 version = "0.1.0"
 dependencies = [
  "thiserror",
+ "unicode-segmentation",
+ "unicode-width",
  "vibeterm-core",
  "vibeterm-font",
  "vibeterm-theme",

@@ -33,6 +33,7 @@ struct Stand {
     veil: f32,
     lit: f32,
     carded: f32,
+    composing: String,
 }
 
 impl Stand {
@@ -103,6 +104,7 @@ impl Stand {
             veil: 0.0,
             lit: 0.0,
             carded: 0.0,
+            composing: String::new(),
             size: (
                 pixels.width + 2 * INSET as u32,
                 pixels.height + 2 * INSET as u32,
@@ -151,7 +153,7 @@ impl Stand {
                     cursor: CursorLook::Solid,
                     cursor_path: self.cursor_path,
                     marks: Some(Marks { margin: INSET }),
-                    composing: "",
+                    composing: &self.composing,
                 }],
                 shapes,
             })
