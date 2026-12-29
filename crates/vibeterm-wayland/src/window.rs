@@ -17,7 +17,6 @@ use wayland_client::{
         wl_compositor::WlCompositor,
         wl_data_device_manager::{DndAction, WlDataDeviceManager},
         wl_seat::WlSeat,
-        wl_shm::WlShm,
         wl_surface::WlSurface,
     },
 };
@@ -49,7 +48,7 @@ use crate::{
     carrying::{OfATab, kind_of_a_tab},
     clerk::{Addressee, Clerk},
     keyboard::SetTo,
-    pointer::{Pointer, scale_factor_of},
+    pointer::{Pointer, Themes, scale_factor_of},
     state::State,
 };
 
@@ -135,6 +134,7 @@ pub struct Wire {
     connection: Connection,
     set_to: SetTo,
     clerk: Clerk,
+    themes: Themes,
 }
 
 #[derive(Debug, Default)]
@@ -150,6 +150,7 @@ impl Wire {
         Connection::connect_to_env()
             .map(|connection| Self {
                 clerk: Clerk::at(&connection),
+                themes: Themes::at(&connection),
                 connection,
                 set_to,
             })
@@ -166,6 +167,7 @@ pub struct Window {
     data_manager: WlDataDeviceManager,
     mailed: Receiver<Event>,
     primary: Option<ZwpPrimarySelectionDeviceManagerV1>,
+    themes: Themes,
     pointer: Option<Pointer>,
     pointer_shape: Option<(PointerShape, u32, u32)>,
     arriving: Receiver<Arrived>,
@@ -202,16 +204,8 @@ impl Window {
             .bind::<WpCursorShapeManagerV1, _, _>(&handle, 1..=1, ())
             .ok();
 
-        let pointer = state
-            .shapes
-            .is_none()
-            .then(|| {
-                globals
-                    .bind::<WlShm, _, _>(&handle, 1..=2, ())
-                    .ok()
-                    .map(|shm| Pointer::new(shm, compositor.create_surface(&handle, ())))
-            })
-            .flatten();
+        let pointer = (state.shapes.is_none() && wire.themes.prepare(&globals))
+            .then(|| Pointer::new(wire.themes.clone(), compositor.create_surface(&handle, ())));
 
         let seat: WlSeat = globals
             .bind(&handle, 5..=9, ())
@@ -338,6 +332,7 @@ impl Window {
             data_manager,
             mailed,
             primary,
+            themes: wire.themes.clone(),
             pointer,
             pointer_shape: None,
             arriving,
@@ -356,6 +351,7 @@ impl Window {
             connection: self.connection.clone(),
             set_to: self.state.keys.set_to,
             clerk: self.state.clerk.clone(),
+            themes: self.themes.clone(),
         }
     }
 

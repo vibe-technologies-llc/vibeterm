@@ -21,7 +21,6 @@ use wayland_client::{
         wl_region::WlRegion,
         wl_registry::{self, WlRegistry},
         wl_seat::{self, WlSeat},
-        wl_shm::WlShm,
         wl_surface::{self, WlSurface},
     },
 };
@@ -787,7 +786,6 @@ delegate_noop!(State: ignore WpPresentation);
 delegate_noop!(State: ignore ZwpLinuxDmabufV1);
 delegate_noop!(State: ignore WlBuffer);
 delegate_noop!(State: ignore WlOutput);
-delegate_noop!(State: ignore WlShm);
 
 fn numbers(bytes: &[u8]) -> impl Iterator<Item = u32> {
     bytes

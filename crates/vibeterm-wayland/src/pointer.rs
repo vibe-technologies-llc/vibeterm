@@ -1,7 +1,9 @@
-use std::env;
+use std::{collections::HashMap, env, sync::Arc};
 
+use parking_lot::Mutex;
 use wayland_client::{
-    Connection, Proxy,
+    Connection, EventQueue, delegate_noop,
+    globals::GlobalList,
     protocol::{wl_pointer::WlPointer, wl_shm::WlShm, wl_surface::WlSurface},
 };
 use wayland_cursor::{CursorImageBuffer, CursorTheme};
@@ -13,26 +15,76 @@ const DEFAULT_THEME: &str = "default";
 const DEFAULT_SIZE: u32 = 24;
 
 #[derive(Debug)]
-enum Theme {
-    Unread,
-    Loaded { theme: CursorTheme, scale: u32 },
-    Unavailable,
+struct Shm;
+
+delegate_noop!(Shm: ignore WlShm);
+
+#[derive(Debug)]
+struct Shelf {
+    queue: EventQueue<Shm>,
+    shm: Option<WlShm>,
+    by_scale: HashMap<u32, Option<CursorTheme>>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Themes {
+    shelf: Arc<Mutex<Shelf>>,
+}
+
+impl Themes {
+    pub fn at(connection: &Connection) -> Self {
+        Self {
+            shelf: Arc::new(Mutex::new(Shelf {
+                queue: connection.new_event_queue(),
+                shm: None,
+                by_scale: HashMap::new(),
+            })),
+        }
+    }
+
+    pub fn prepare(&self, globals: &GlobalList) -> bool {
+        let mut shelf = self.shelf.lock();
+
+        if shelf.shm.is_none() {
+            shelf.shm = globals
+                .bind::<WlShm, _, _>(&shelf.queue.handle(), 1..=2, ())
+                .ok();
+        }
+
+        shelf.shm.is_some()
+    }
+
+    fn image(
+        &self,
+        connection: &Connection,
+        shape: Shape,
+        scale: u32,
+    ) -> Option<CursorImageBuffer> {
+        let mut shelf = self.shelf.lock();
+
+        let _ = shelf.queue.dispatch_pending(&mut Shm);
+
+        let shm = shelf.shm.clone()?;
+        let theme = shelf.by_scale.entry(scale).or_insert_with(|| {
+            let (name, size) = configured_theme();
+            let scaled = size.saturating_mul(scale).max(1);
+
+            CursorTheme::load_from_name(connection, shm, &name, scaled).ok()
+        });
+
+        first_image(theme.as_mut()?, shape)
+    }
 }
 
 #[derive(Debug)]
 pub(crate) struct Pointer {
-    shm: WlShm,
+    themes: Themes,
     surface: WlSurface,
-    theme: Theme,
 }
 
 impl Pointer {
-    pub fn new(shm: WlShm, surface: WlSurface) -> Self {
-        Self {
-            shm,
-            surface,
-            theme: Theme::Unread,
-        }
+    pub fn new(themes: Themes, surface: WlSurface) -> Self {
+        Self { themes, surface }
     }
 
     pub fn show(
@@ -43,10 +95,7 @@ impl Pointer {
         shape: Shape,
         scale: u32,
     ) {
-        let Some(theme) = self.theme_at(connection, scale) else {
-            return;
-        };
-        let Some(image) = first_image(theme, shape) else {
+        let Some(image) = self.themes.image(connection, shape, scale) else {
             return;
         };
         let Some((buffer_scale, hotspot_x, hotspot_y)) =
@@ -66,37 +115,6 @@ impl Pointer {
 
     pub fn release(self) {
         self.surface.destroy();
-
-        if self.shm.version() >= 2 {
-            self.shm.release();
-        }
-    }
-
-    fn theme_at(&mut self, connection: &Connection, scale: u32) -> Option<&mut CursorTheme> {
-        let needs_load = match &self.theme {
-            Theme::Unread => true,
-            Theme::Loaded { scale: loaded, .. } => *loaded != scale,
-            Theme::Unavailable => return None,
-        };
-
-        if needs_load {
-            let (name, size) = configured_theme();
-            let scaled = size.saturating_mul(scale).max(1);
-
-            match CursorTheme::load_from_name(connection, self.shm.clone(), &name, scaled) {
-                Ok(theme) => self.theme = Theme::Loaded { theme, scale },
-
-                Err(_) => {
-                    self.theme = Theme::Unavailable;
-                    return None;
-                }
-            }
-        }
-
-        match &mut self.theme {
-            Theme::Loaded { theme, .. } => Some(theme),
-            Theme::Unread | Theme::Unavailable => None,
-        }
     }
 }
 
