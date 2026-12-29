@@ -1,0 +1,146 @@
+name: packages
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  debian:
+    runs-on: ubuntu-24.04
+    container: debian:bookworm
+    timeout-minutes: 60
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: What the build needs
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends build-essential ca-certificates curl \
+            dpkg-dev git libwayland-dev lintian pkg-config
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust and Slang
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
+            sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+          .github/install-slang.sh
+      - name: The package and the tarball
+        run: |
+          packaging/deb/build.sh "$PWD/assets"
+          packaging/tarball.sh "$PWD/assets"
+      - name: Lint
+        run: lintian --fail-on error --suppress-tags no-changelog,maintainer-address-missing assets/*.deb
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vibeterm-debian
+          path: assets/*
+          if-no-files-found: error
+
+  fedora:
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    timeout-minutes: 60
+    steps:
+      - name: What the build needs
+        run: >-
+          dnf install -y curl gcc git pkgconf-pkg-config rpm-build rpmlint tar wayland-devel
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust and Slang
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
+            sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+          .github/install-slang.sh
+      - name: The package
+        run: |
+          version=$(sed -n 's/^Version:[[:space:]]*//p' packaging/vibeterm.spec)
+          mkdir -p "$HOME/rpmbuild/SOURCES" assets
+          git -c safe.directory="$PWD" archive --format=tar.gz --prefix="vibeterm-$version/" \
+            --output "$HOME/rpmbuild/SOURCES/vibeterm-$version.tar.gz" HEAD
+          rpmbuild -bb packaging/vibeterm.spec
+          cp "$HOME"/rpmbuild/RPMS/x86_64/*.rpm assets/
+      - name: Lint
+        run: rpmlint assets/*.rpm || true
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vibeterm-fedora
+          path: assets/*
+          if-no-files-found: error
+
+  arch:
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    timeout-minutes: 60
+    env:
+      VIBETERM_CPU: x86-64-v3
+    steps:
+      - name: What the build needs
+        run: >-
+          pacman -Syu --noconfirm --needed base-devel git hicolor-icon-theme namcap noto-fonts
+          rustup shader-slang
+          vulkan-icd-loader vulkan-swrast wayland
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: The package
+        run: |
+          version=$(sed -n 's/^_version=//p' packaging/release/PKGBUILD)
+          useradd --create-home builder
+          git -c safe.directory="$PWD" archive --format=tar.gz --prefix="vibeterm-$version/" \
+            --output "packaging/release/vibeterm-$version.tar.gz" HEAD
+          cp -r packaging/release /home/builder/release
+          chown -R builder:builder /home/builder/release
+          runuser -u builder -- rustup toolchain install stable --profile minimal
+          (cd /home/builder/release && runuser -u builder -- env VIBETERM_CPU="$VIBETERM_CPU" makepkg --noconfirm)
+          mkdir -p assets
+          cp /home/builder/release/*.pkg.tar.zst assets/
+      - name: Lint
+        run: |
+          namcap packaging/PKGBUILD packaging/release/PKGBUILD packaging/release/bin/PKGBUILD
+          namcap assets/*.pkg.tar.zst
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vibeterm-arch
+          path: assets/*
+          if-no-files-found: error
+
+  installed:
+    needs: [debian, fedora, arch]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: debian:bookworm-slim
+            artifact: vibeterm-debian
+            install: apt-get update && apt-get install --yes --no-install-recommends /packages/*.deb
+          - image: ubuntu:24.04
+            artifact: vibeterm-debian
+            install: apt-get update && apt-get install --yes --no-install-recommends /packages/*.deb
+          - image: fedora:45
+            artifact: vibeterm-fedora
+            install: dnf install -y /packages/*.rpm
+          - image: archlinux:latest
+            artifact: vibeterm-arch
+            install: pacman -Syu --noconfirm noto-fonts vulkan-swrast && pacman -U --noconfirm /packages/*.pkg.tar.zst
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: packages
+      - name: In a clean container
+        run: >-
+          docker run --rm --volume "$PWD/packages:/packages:ro" ${{ matrix.image }}
+          sh -c '${{ matrix.install }} && vibeterm --version && vibeterm themes'

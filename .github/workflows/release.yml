@@ -1,0 +1,57 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  declared:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag is the version the workspace says
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          test "$GITHUB_REF_NAME" = "v$version"
+
+  packages:
+    needs: declared
+    uses: ./.github/workflows/packages.yml
+
+  draft:
+    needs: packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Checksums and the recipes that carry them
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          source=vibeterm-$version.tar.gz
+          curl --fail --silent --show-error --location --output "$source" \
+            "https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$GITHUB_REF_NAME.tar.gz"
+          of_source=$(sha256sum "$source" | cut -d ' ' -f 1)
+          of_built=$(sha256sum "assets/vibeterm-$version-x86_64_v3.tar.gz" | cut -d ' ' -f 1)
+          sed "s/^sha256sums=.*/sha256sums=('$of_source')/" packaging/release/PKGBUILD >assets/PKGBUILD-vibeterm
+          sed "s/^sha256sums=.*/sha256sums=('$of_built')/" packaging/release/bin/PKGBUILD >assets/PKGBUILD-vibeterm-bin
+          (cd assets && sha256sum -- * >SHA256SUMS)
+      - name: Draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes
+          --title "$GITHUB_REF_NAME" assets/*
