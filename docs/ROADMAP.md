@@ -18,12 +18,6 @@ The milestones are in order, and so are the items within each.
 
 Faults read in the code, each still to be seen failing in a test of its own before it is mended.
 
-- [S] A question answered only by keys without Ctrl, Alt or Super. `Question::typed` looks at no modifier, so Ctrl+Y says yes
-  to a paste that was asked about.
-- [S] An accent the font lacks found in another font with its letter. `Typesetter::set` asks only for the first letter of
-  a cluster, and the mark is dropped without a word.
-- [S] What an input method composes drawn by cluster, and cut at the end of the row. `draw_composing` leaves out
-  every mark that joins, and a text longer than the row runs on past the terminal.
 - [S] The pointer without `wp_cursor_shape_manager_v1`: it is neither given a shape nor hidden while typing.
 - [M] A GPU out of memory costs a frame, not the window. Only a picture is passed over for want of it; a buffer for
   what is drawn or sent ends the render thread, and the window's sessions with it.
