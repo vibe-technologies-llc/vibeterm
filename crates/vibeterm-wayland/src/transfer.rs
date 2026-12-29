@@ -3,12 +3,13 @@ use std::{
     io::{self, Read, Write},
     os::fd::{AsFd, OwnedFd},
     sync::{Arc, mpsc::Sender},
-    thread,
+    thread::{self, JoinHandle},
     time::Duration,
 };
 
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
+    fs::{OFlags, fcntl_getfl, fcntl_setfl},
     pipe::{PipeFlags, pipe_with},
 };
 
@@ -25,6 +26,21 @@ pub(crate) const TEXT: [&str; 5] = [
     "STRING",
     "TEXT",
 ];
+
+#[derive(Clone, Copy, Debug)]
+struct Bounds {
+    most_bytes: usize,
+    longest_silence: Duration,
+}
+
+impl Default for Bounds {
+    fn default() -> Self {
+        Self {
+            most_bytes: MOST_BYTES,
+            longest_silence: LONGEST_SILENCE,
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Arrived {
@@ -58,18 +74,30 @@ pub(crate) fn pipe() -> Option<(OwnedFd, OwnedFd)> {
 }
 
 pub(crate) fn send(text: Arc<str>, into: OwnedFd) {
+    send_within(text, into, Bounds::default());
+}
+
+fn send_within(text: Arc<str>, into: OwnedFd, bounds: Bounds) -> JoinHandle<()> {
     thread::spawn(move || {
         let mut left = text.as_bytes();
         let mut file = File::from(into);
 
-        while !left.is_empty() && is_ready(&file, PollFlags::OUT) {
+        if let Ok(flags) = fcntl_getfl(&file) {
+            let _ = fcntl_setfl(&file, flags | OFlags::NONBLOCK);
+        }
+
+        while !left.is_empty() && is_ready(&file, PollFlags::OUT, bounds.longest_silence) {
             match file.write(&left[..left.len().min(PIECE)]) {
                 Ok(written) => left = &left[written..],
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                    ) => {}
                 Err(_) => return,
             }
         }
-    });
+    })
 }
 
 pub(crate) fn receive(
@@ -80,8 +108,28 @@ pub(crate) fn receive(
     waker: Waker,
     once_read: impl FnOnce(bool) + Send + 'static,
 ) {
+    receive_within(
+        from,
+        are_files,
+        source,
+        arrived,
+        waker,
+        Bounds::default(),
+        once_read,
+    );
+}
+
+fn receive_within(
+    from: OwnedFd,
+    are_files: bool,
+    source: Source,
+    arrived: Sender<Arrived>,
+    waker: Waker,
+    bounds: Bounds,
+    once_read: impl FnOnce(bool) + Send + 'static,
+) -> JoinHandle<()> {
     thread::spawn(move || {
-        let bytes = all_of(from);
+        let bytes = all_of(from, bounds);
 
         once_read(bytes.is_ok());
 
@@ -97,36 +145,40 @@ pub(crate) fn receive(
         }
 
         waker.wake();
-    });
+    })
 }
 
-fn all_of(from: OwnedFd) -> io::Result<Vec<u8>> {
+fn all_of(from: OwnedFd, bounds: Bounds) -> io::Result<Vec<u8>> {
     let mut file = File::from(from);
     let mut bytes = Vec::new();
     let mut piece = vec![0; PIECE];
 
     loop {
-        if !is_ready(&file, PollFlags::IN) {
+        if !is_ready(&file, PollFlags::IN, bounds.longest_silence) {
             return Err(io::ErrorKind::TimedOut.into());
-        }
-
-        if bytes.len() > MOST_BYTES {
-            return Err(io::ErrorKind::FileTooLarge.into());
         }
 
         match file.read(&mut piece) {
             Ok(0) => return Ok(bytes),
-            Ok(length) => bytes.extend_from_slice(&piece[..length]),
+
+            Ok(length) => {
+                bytes.extend_from_slice(&piece[..length]);
+
+                if bytes.len() > bounds.most_bytes {
+                    return Err(io::ErrorKind::FileTooLarge.into());
+                }
+            }
+
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(error) => return Err(error),
         }
     }
 }
 
-fn is_ready(file: &File, wanted: PollFlags) -> bool {
+fn is_ready(file: &File, wanted: PollFlags, longest_silence: Duration) -> bool {
     let longest = Timespec {
-        tv_sec: LONGEST_SILENCE.as_secs() as i64,
-        tv_nsec: 0,
+        tv_sec: i64::try_from(longest_silence.as_secs()).unwrap_or(i64::MAX),
+        tv_nsec: longest_silence.subsec_nanos().into(),
     };
 
     poll(
@@ -195,12 +247,37 @@ fn quoted(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use std::{
+        fs::File,
+        io::{Read, Write},
         sync::{Arc, mpsc::channel},
-        time::Duration,
+        time::{Duration, Instant},
     };
 
-    use super::{Arrived, Source, paths_in, pipe, preferred, receive, send};
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+    use super::{
+        Arrived, Bounds, Source, paths_in, pipe, preferred, receive, receive_within, send,
+        send_within,
+    };
     use crate::{Clipboard, Waker};
+
+    const SHORT: Bounds = Bounds {
+        most_bytes: 128,
+        longest_silence: Duration::from_millis(50),
+    };
+
+    fn is_woken(waker: &Waker) -> bool {
+        let now = Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+
+        poll(
+            &mut [PollFd::from_borrowed_fd(waker.fd(), PollFlags::IN)],
+            Some(&now),
+        )
+        .is_ok_and(|ready| ready > 0)
+    }
 
     #[test]
     fn text_goes_through_a_pipe_whole_though_it_does_not_fit_in_it() {
@@ -273,5 +350,174 @@ mod tests {
             Some("text/plain;charset=utf-8")
         );
         assert_eq!(preferred(&offered(&["image/png"])), None);
+    }
+
+    #[test]
+    fn a_peer_that_falls_silent_pastes_nothing_half_sent_and_wakes_the_window() {
+        let (from, into) = pipe().unwrap();
+        let (arrived, arriving) = channel();
+        let (read, is_read) = channel();
+        let waker = Waker::new().unwrap();
+        let mut peer = File::from(into);
+
+        peer.write_all(b"half sent").unwrap();
+
+        let worker = receive_within(
+            from,
+            false,
+            Source::Pasted(Clipboard::Clipboard),
+            arrived,
+            waker.clone(),
+            SHORT,
+            move |is_whole| {
+                read.send(is_whole).unwrap();
+            },
+        );
+
+        worker.join().unwrap();
+        drop(peer);
+
+        assert!(arriving.try_recv().is_err());
+        assert_eq!(is_read.try_recv(), Ok(false));
+        assert!(is_woken(&waker));
+    }
+
+    #[test]
+    fn a_peer_that_sends_more_than_the_limit_is_refused_and_wakes_the_window() {
+        let (from, into) = pipe().unwrap();
+        let (arrived, arriving) = channel();
+        let (read, is_read) = channel();
+        let waker = Waker::new().unwrap();
+        let mut peer = File::from(into);
+
+        peer.write_all(&[b'a'; SHORT.most_bytes + 1]).unwrap();
+
+        let worker = receive_within(
+            from,
+            false,
+            Source::Pasted(Clipboard::Clipboard),
+            arrived,
+            waker.clone(),
+            SHORT,
+            move |is_whole| {
+                read.send(is_whole).unwrap();
+            },
+        );
+
+        worker.join().unwrap();
+        drop(peer);
+
+        assert!(arriving.try_recv().is_err());
+        assert_eq!(is_read.try_recv(), Ok(false));
+        assert!(is_woken(&waker));
+    }
+
+    #[test]
+    fn a_peer_that_hangs_up_at_once_pastes_nothing_and_wakes_the_window() {
+        let (from, into) = pipe().unwrap();
+        let (arrived, arriving) = channel();
+        let (read, is_read) = channel();
+        let waker = Waker::new().unwrap();
+
+        drop(into);
+
+        let worker = receive_within(
+            from,
+            false,
+            Source::Pasted(Clipboard::Clipboard),
+            arrived,
+            waker.clone(),
+            SHORT,
+            move |is_whole| {
+                read.send(is_whole).unwrap();
+            },
+        );
+
+        worker.join().unwrap();
+
+        assert!(arriving.try_recv().is_err());
+        assert_eq!(is_read.try_recv(), Ok(true));
+        assert!(is_woken(&waker));
+    }
+
+    #[test]
+    fn a_peer_that_hangs_up_half_way_leaves_what_arrived_and_ends_cleanly() {
+        let (from, into) = pipe().unwrap();
+        let (arrived, arriving) = channel();
+        let (read, is_read) = channel();
+        let waker = Waker::new().unwrap();
+        let source = Source::Pasted(Clipboard::Clipboard);
+        let mut peer = File::from(into);
+
+        peer.write_all(b"half").unwrap();
+        drop(peer);
+
+        let worker = receive_within(
+            from,
+            false,
+            source,
+            arrived,
+            waker.clone(),
+            SHORT,
+            move |is_whole| {
+                read.send(is_whole).unwrap();
+            },
+        );
+
+        worker.join().unwrap();
+
+        assert_eq!(
+            arriving.try_recv(),
+            Ok(Arrived {
+                from: source,
+                text: "half".to_owned(),
+            })
+        );
+        assert_eq!(is_read.try_recv(), Ok(true));
+        assert!(is_woken(&waker));
+    }
+
+    #[test]
+    fn sending_to_a_peer_that_never_reads_gives_up_instead_of_hanging() {
+        let (from, into) = pipe().unwrap();
+        let payload: Arc<str> = Arc::from("x".repeat(256 << 10));
+        let started = Instant::now();
+
+        let worker = send_within(payload, into, SHORT);
+
+        worker.join().unwrap();
+        drop(from);
+
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn sending_to_a_peer_that_reads_a_little_and_stops_gives_up_instead_of_hanging() {
+        let (from, into) = pipe().unwrap();
+        let payload: Arc<str> = Arc::from("x".repeat(256 << 10));
+        let mut reader = File::from(from);
+        let started = Instant::now();
+
+        let worker = send_within(payload, into, SHORT);
+        let mut tiny = [0_u8; 64];
+
+        let _ = reader.read(&mut tiny);
+
+        worker.join().unwrap();
+        drop(reader);
+
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn sending_to_a_peer_that_closes_ends_the_thread() {
+        let (from, into) = pipe().unwrap();
+        let payload: Arc<str> = Arc::from("x".repeat(256 << 10));
+
+        drop(from);
+
+        let worker = send_within(payload, into, SHORT);
+
+        worker.join().unwrap();
     }
 }
