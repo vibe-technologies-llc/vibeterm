@@ -92,6 +92,7 @@ vibeterm-vk = { version = "0.1.0", path = "crates/vibeterm-vk" }
 vibeterm-vt = { version = "0.1.0", path = "crates/vibeterm-vt" }
 vibeterm-wayland = { version = "0.1.0", path = "crates/vibeterm-wayland" }
 wayland-client = { version = "0.31.15", default-features = false, features = ["system"] }
+wayland-cursor = { version = "0.31.14", default-features = false }
 wayland-protocols = {
     version = "0.32.13",
     default-features = false,

@@ -36,7 +36,8 @@ paths:
   not ours, whatever we asked for.
 - **A configure is acknowledged once** (`Canvas`): compositors built on wlroots end a client that says it twice.
 - **Fingers that leave a touchpad are told of** (`Pointed::Lifted`), and only fingers: a wheel has no end to tell.
-- **The pointer is hidden while typing**, and is the theme's by the cursor-shape protocol.
+- **The pointer is hidden while typing**, and is the theme's by the cursor-shape protocol, or loaded from
+  the desktop's cursor theme over `wl_shm` where the protocol is absent (`Pointer`).
 - **The renderer is dropped before the `Window`**, whose surface it draws on.
 - **Every window shares one connection** (`Wire`) and has a queue and a seat of its own; the clipboard is the
   process's (`Clerk`). The

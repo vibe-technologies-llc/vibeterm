@@ -17,6 +17,7 @@ use wayland_client::{
         wl_compositor::WlCompositor,
         wl_data_device_manager::{DndAction, WlDataDeviceManager},
         wl_seat::WlSeat,
+        wl_shm::WlShm,
         wl_surface::WlSurface,
     },
 };
@@ -48,6 +49,7 @@ use crate::{
     carrying::{OfATab, kind_of_a_tab},
     clerk::{Addressee, Clerk},
     keyboard::SetTo,
+    pointer::{Pointer, scale_factor_of},
     state::State,
 };
 
@@ -105,7 +107,7 @@ impl PointerShape {
         }))
     }
 
-    fn shape(self) -> Option<Shape> {
+    pub(crate) fn shape(self) -> Option<Shape> {
         Some(match self {
             Self::Hidden => return None,
             Self::Arrow => Shape::Default,
@@ -164,7 +166,8 @@ pub struct Window {
     data_manager: WlDataDeviceManager,
     mailed: Receiver<Event>,
     primary: Option<ZwpPrimarySelectionDeviceManagerV1>,
-    pointer_shape: Option<(PointerShape, u32)>,
+    pointer: Option<Pointer>,
+    pointer_shape: Option<(PointerShape, u32, u32)>,
     arriving: Receiver<Arrived>,
     connection: Connection,
     carriers: Option<XdgToplevelDragManagerV1>,
@@ -198,6 +201,17 @@ impl Window {
         state.shapes = globals
             .bind::<WpCursorShapeManagerV1, _, _>(&handle, 1..=1, ())
             .ok();
+
+        let pointer = state
+            .shapes
+            .is_none()
+            .then(|| {
+                globals
+                    .bind::<WlShm, _, _>(&handle, 1..=2, ())
+                    .ok()
+                    .map(|shm| Pointer::new(shm, compositor.create_surface(&handle, ())))
+            })
+            .flatten();
 
         let seat: WlSeat = globals
             .bind(&handle, 5..=9, ())
@@ -324,6 +338,7 @@ impl Window {
             data_manager,
             mailed,
             primary,
+            pointer,
             pointer_shape: None,
             arriving,
             connection,
@@ -362,6 +377,15 @@ impl Window {
         if self.state.events.is_empty() {
             self.sleep(until)?;
             self.dispatch()?;
+        }
+
+        if let Some((shape, entered, factor)) = self.pointer_shape
+            && self.state.shape.is_none()
+            && self.state.is_pointed_at
+            && entered == self.state.entered
+            && factor != scale_factor_of(self.state.scale)
+        {
+            self.point_with(shape);
         }
 
         let now = Instant::now();
@@ -542,16 +566,24 @@ impl Window {
 
     pub fn point_with(&mut self, shape: PointerShape) {
         let entered = self.state.entered;
+        let factor = scale_factor_of(self.state.scale);
 
-        if self.pointer_shape == Some((shape, entered)) {
+        if self.pointer_shape == Some((shape, entered, factor)) {
             return;
         }
 
-        self.pointer_shape = Some((shape, entered));
+        self.pointer_shape = Some((shape, entered, factor));
 
         match (shape.shape(), &self.state.shape, &self.state.pointer) {
+            (None, _, Some(pointer)) => pointer.set_cursor(entered, None, 0, 0),
             (Some(shape), Some(device), _) => device.set_shape(entered, shape),
-            (None, Some(_), Some(pointer)) => pointer.set_cursor(entered, None, 0, 0),
+
+            (Some(shape), None, Some(pointer)) => {
+                if let Some(fallback) = &mut self.pointer {
+                    fallback.show(&self.connection, pointer, entered, shape, factor);
+                }
+            }
+
             _ => {}
         }
     }
@@ -625,6 +657,10 @@ impl Drop for Window {
 
         if let Some(carriers) = &self.carriers {
             carriers.destroy();
+        }
+
+        if let Some(pointer) = self.pointer.take() {
+            pointer.release();
         }
 
         self.top.destroy();

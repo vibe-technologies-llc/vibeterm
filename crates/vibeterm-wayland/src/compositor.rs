@@ -38,15 +38,16 @@ const fn welcome(interface: &'static str, gives: &'static str) -> Protocol {
 }
 
 impl Protocol {
-    pub const SPOKEN: [Self; 14] = [
+    pub const SPOKEN: [Self; 15] = [
         required("wl_compositor", "a surface to draw on"),
         required("xdg_wm_base", "a window"),
         required("wl_seat", "keyboard and pointer"),
         required("wl_data_device_manager", "the clipboard and drops"),
+        welcome("wl_shm", "the theme's pointer without cursor-shape"),
         welcome("wp_fractional_scale_manager_v1", "sharp text at 125 %"),
         welcome("wp_viewporter", "sharp text at 125 %"),
         welcome("wp_presentation", "when a frame was seen"),
-        welcome("wp_cursor_shape_manager_v1", "the theme's pointer"),
+        welcome("wp_cursor_shape_manager_v1", "the compositor's own pointer"),
         welcome("zwp_text_input_manager_v3", "input methods"),
         welcome(
             "zwp_primary_selection_device_manager_v1",

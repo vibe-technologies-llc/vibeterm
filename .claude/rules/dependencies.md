@@ -44,6 +44,8 @@ Choices, each with what was passed over:
 - **`clap`** for the command line. **`toml`** for settings and themes.
 
 - **`kbvm`** reads keymaps and compose files in pure Rust; `xkbcommon` binds the C library.
+- **`wayland-cursor`** reads the desktop's cursor theme in pure Rust where `wp_cursor_shape_manager_v1` is
+  absent, rather than linking libwayland-cursor.
 - **`accesskit`** and **`accesskit_unix`** speak to screen readers in pure Rust, and work only while one listens. They
   bring a `zbus` of an older major version beside ours, whose helper crates the audit calls unmaintained,
   since they went into the newer one; speaking AT-SPI ourselves would be a few thousand lines.

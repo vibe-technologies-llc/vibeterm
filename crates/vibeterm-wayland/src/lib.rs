@@ -5,6 +5,7 @@ mod compositor;
 mod error;
 mod event;
 mod keyboard;
+mod pointer;
 mod state;
 mod transfer;
 mod wake;

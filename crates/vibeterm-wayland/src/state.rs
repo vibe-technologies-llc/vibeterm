@@ -21,6 +21,7 @@ use wayland_client::{
         wl_region::WlRegion,
         wl_registry::{self, WlRegistry},
         wl_seat::{self, WlSeat},
+        wl_shm::WlShm,
         wl_surface::{self, WlSurface},
     },
 };
@@ -114,6 +115,7 @@ pub struct State {
     pub(crate) shape: Option<WpCursorShapeDeviceV1>,
     pub(crate) entered: u32,
     pub(crate) serial: u32,
+    pub(crate) scale: u32,
     pub(crate) has_fractional_scale: bool,
     pub(crate) is_configured: bool,
     pub(crate) main_device: Option<u64>,
@@ -126,7 +128,7 @@ pub struct State {
     pub(crate) carrier: Option<Carrier>,
     pub(crate) has_dropped: bool,
     is_wanted: bool,
-    is_pointed_at: bool,
+    pub(crate) is_pointed_at: bool,
     has_the_keys: bool,
 }
 
@@ -146,6 +148,7 @@ impl State {
             shape: None,
             entered: 0,
             serial: 0,
+            scale: SCALE_ONE,
             has_fractional_scale: false,
             is_configured: false,
             main_device: None,
@@ -306,18 +309,20 @@ impl Dispatch<XdgToplevel, ()> for State {
 impl Dispatch<WlSurface, ()> for State {
     fn event(
         state: &mut Self,
-        _: &WlSurface,
+        surface: &WlSurface,
         event: wl_surface::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         if let wl_surface::Event::PreferredBufferScale { factor } = event
+            && state.is_ours(surface)
             && !state.has_fractional_scale
         {
-            state
-                .events
-                .push(Event::Scaled(factor.max(1) as u32 * SCALE_ONE));
+            let scale = factor.max(1) as u32 * SCALE_ONE;
+
+            state.scale = scale;
+            state.events.push(Event::Scaled(scale));
         }
     }
 }
@@ -332,6 +337,7 @@ impl Dispatch<WpFractionalScaleV1, ()> for State {
         _: &QueueHandle<Self>,
     ) {
         if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            state.scale = scale;
             state.events.push(Event::Scaled(scale));
         }
     }
@@ -781,6 +787,7 @@ delegate_noop!(State: ignore WpPresentation);
 delegate_noop!(State: ignore ZwpLinuxDmabufV1);
 delegate_noop!(State: ignore WlBuffer);
 delegate_noop!(State: ignore WlOutput);
+delegate_noop!(State: ignore WlShm);
 
 fn numbers(bytes: &[u8]) -> impl Iterator<Item = u32> {
     bytes
