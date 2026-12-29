@@ -1,0 +1,15 @@
+[package]
+name = "vibeterm-image"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+thiserror.workspace = true
+vibeterm-core.workspace = true
+
+[lints]
+workspace = true

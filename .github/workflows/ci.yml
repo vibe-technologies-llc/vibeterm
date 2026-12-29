@@ -1,0 +1,68 @@
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUSTFLAGS: -C target-cpu=x86-64-v2
+
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Nightly rustfmt
+        run: rustup toolchain install nightly --profile minimal --component rustfmt
+      - uses: Swatinem/rust-cache@v2.9.3
+      - name: rust-formatter
+        run: cargo install --locked --git https://github.com/vibe-technologies-llc/rust-formatter rust-formatter
+      - name: Format
+        run: rust-formatter --check
+
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: taiki-e/install-action@v2.91.12
+        with:
+          tool: cargo-audit
+      - name: Advisories
+        run: cargo xtask audit
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VIBETERM_FONT_TESTS: required
+      VIBETERM_VULKAN_TESTS: required
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            pkg-config libwayland-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+      - uses: taiki-e/install-action@v2.91.12
+        with:
+          tool: cargo-nextest
+      - uses: Swatinem/rust-cache@v2.9.3
+      - name: Lint
+        run: cargo xtask lint
+      - name: Test
+        run: cargo xtask test
+      - name: The program starts
+        run: cargo run --locked -- themes

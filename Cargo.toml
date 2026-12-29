@@ -1,0 +1,85 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/vibeterm",
+    "crates/vibeterm-config",
+    "crates/vibeterm-core",
+    "crates/vibeterm-font",
+    "crates/vibeterm-image",
+    "crates/vibeterm-pty",
+    "crates/vibeterm-render",
+    "crates/vibeterm-theme",
+    "crates/vibeterm-ui",
+    "crates/vibeterm-vk",
+    "crates/vibeterm-vt",
+    "crates/vibeterm-wayland",
+    "crates/xtask"
+]
+default-members = ["crates/vibeterm"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+result_large_err = "deny"
+disallowed_types = "deny"
+
+[workspace.dependencies]
+ash = { version = "0.38.0", default-features = false, features = ["loaded", "std"] }
+clap = {
+    version = "4.6.10",
+    default-features = false,
+    features = ["derive", "error-context", "help", "std", "suggestions", "usage"]
+}
+fontdb = { version = "0.24.0", default-features = false, features = ["fontconfig", "fs", "std"] }
+pty-process = { version = "0.5.4", default-features = false }
+rustix = { version = "1.1.7", default-features = false, features = ["std"] }
+serde = { version = "1.0.230", default-features = false, features = ["derive", "std"] }
+swash = { version = "0.2.11", default-features = false, features = ["std"] }
+thiserror = { version = "2.0.27", default-features = false, features = ["std"] }
+toml = {
+    version = "1.2.3",
+    default-features = false,
+    features = ["display", "parse", "serde", "std"]
+}
+tracing = { version = "0.1.45", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["ansi", "fmt"] }
+vibeterm-config = { version = "0.1.0", path = "crates/vibeterm-config" }
+vibeterm-core = { version = "0.1.0", path = "crates/vibeterm-core" }
+vibeterm-font = { version = "0.1.0", path = "crates/vibeterm-font" }
+vibeterm-pty = { version = "0.1.0", path = "crates/vibeterm-pty" }
+vibeterm-theme = { version = "0.1.0", path = "crates/vibeterm-theme" }
+vibeterm-vk = { version = "0.1.0", path = "crates/vibeterm-vk" }
+vibeterm-vt = { version = "0.1.0", path = "crates/vibeterm-vt" }
+vibeterm-wayland = { version = "0.1.0", path = "crates/vibeterm-wayland" }
+wayland-client = { version = "0.31.15", default-features = false, features = ["system"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.vibeterm-image]
+opt-level = 1
+
+[profile.dev.package.vibeterm-vt]
+opt-level = 1
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "fat"
+strip = "symbols"
+panic = "abort"
+trim-paths = "all"
+
+[profile.profiling]
+inherits = "release"
+strip = false
+debug = "line-tables-only"

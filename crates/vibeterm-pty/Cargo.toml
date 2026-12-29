@@ -1,0 +1,17 @@
+[package]
+name = "vibeterm-pty"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+pty-process.workspace = true
+rustix.workspace = true
+thiserror.workspace = true
+vibeterm-core.workspace = true
+
+[lints]
+workspace = true

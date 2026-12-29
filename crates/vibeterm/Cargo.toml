@@ -1,0 +1,22 @@
+[package]
+name = "vibeterm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+clap.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+vibeterm-config.workspace = true
+vibeterm-core.workspace = true
+vibeterm-font.workspace = true
+vibeterm-pty.workspace = true
+vibeterm-theme.workspace = true
+vibeterm-vk.workspace = true
+vibeterm-wayland.workspace = true
+
+[lints]
+workspace = true
