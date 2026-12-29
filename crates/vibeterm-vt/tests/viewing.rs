@@ -219,7 +219,7 @@ fn a_match_over_a_cut_in_a_long_wrapped_line_is_found_without_overlap() {
 }
 
 #[test]
-fn output_between_pieces_keeps_the_search_whole_and_drops_gone_lines() {
+fn a_search_ends_where_the_screen_did_when_it_began_and_drops_the_lines_gone_since() {
     let mut terminal = Terminal::new(
         vibeterm_vt::Settings {
             size: sized(8, 3),
@@ -243,12 +243,32 @@ fn output_between_pieces_keeps_the_search_whole_and_drops_gone_lines() {
 
     terminal.take_matches(searching);
 
-    let got = terminal.matches().to_vec();
+    let got: Vec<u64> = terminal
+        .matches()
+        .iter()
+        .map(|found| found.from.line)
+        .collect();
 
-    terminal.search("needle");
+    assert_eq!(got, [3]);
+    assert_eq!(terminal.search("needle"), 2);
+}
 
-    assert_eq!(got, terminal.matches());
-    assert_eq!(got.len(), 2);
+#[test]
+fn a_search_ends_though_lines_come_faster_than_it_reads() {
+    const MOST_PIECES: usize = 100;
+
+    let mut terminal = fed(8, 3, &["needle"; 20].join("\r\n"));
+    let mut searching = Searching::new("needle");
+    let mut pieces = 0;
+
+    while terminal.search_up_to(&mut searching, 8) {
+        feed(&mut terminal, "\r\nneedle\r\nneedle\r\nneedle");
+        pieces += 1;
+
+        assert!(pieces < MOST_PIECES);
+    }
+
+    assert_eq!(terminal.take_matches(searching), 20);
 }
 
 #[test]

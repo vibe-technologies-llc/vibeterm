@@ -19,6 +19,7 @@ pub struct Searching {
     minds_case: bool,
     era: Option<u64>,
     next_line: u64,
+    end: u64,
     carry: Vec<Letter>,
     matches: Vec<Match>,
 }
@@ -36,6 +37,7 @@ impl Searching {
             minds_case,
             era: None,
             next_line: 0,
+            end: 0,
             carry: Vec::new(),
             matches: Vec::new(),
         }
@@ -103,11 +105,11 @@ impl Terminal {
 
         let cells = cells.max(1);
         let first = self.first_line_kept();
-        let end = self.first_line_on_screen() + u64::from(self.settings.size.rows.get());
 
         if searching.era != Some(self.lines_era) {
             searching.era = Some(self.lines_era);
             searching.next_line = first;
+            searching.end = self.line_past_the_screen();
             searching.matches.clear();
             searching.carry.clear();
         } else if searching.next_line < first {
@@ -116,6 +118,8 @@ impl Terminal {
         } else {
             searching.carry.retain(|letter| letter.at.line >= first);
         }
+
+        let end = searching.end;
 
         if searching.next_line >= end {
             return false;
@@ -178,7 +182,7 @@ impl Terminal {
         }
 
         let first = self.first_line_kept();
-        let end = self.first_line_on_screen() + u64::from(self.settings.size.rows.get());
+        let end = self.line_past_the_screen();
 
         searching
             .matches
@@ -232,6 +236,10 @@ impl Terminal {
         let offset = self.first_line_on_screen().saturating_sub(wanted_top);
 
         self.scroll(Scroll::To(offset as usize));
+    }
+
+    fn line_past_the_screen(&self) -> u64 {
+        self.first_line_on_screen() + u64::from(self.settings.size.rows.get())
     }
 
     fn first_line_kept(&self) -> u64 {
