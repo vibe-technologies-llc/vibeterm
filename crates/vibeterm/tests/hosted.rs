@@ -69,6 +69,15 @@ impl Hosted {
         Some(hosted)
     }
 
+    pub fn with_settings(extra_settings: &str) -> Option<Self> {
+        let mut hosted = Self::empty()?;
+        let settings = format!("{SETTINGS}\n{extra_settings}\n");
+
+        fs::write(hosted.path("vibeterm/config.toml"), settings).unwrap();
+        hosted.open(&[]);
+        Some(hosted)
+    }
+
     pub fn with_editor(extra_settings: &str, editor: &Path) -> Option<Self> {
         let mut hosted = Self::empty()?;
         let settings = format!("{SETTINGS}\n{extra_settings}\n");

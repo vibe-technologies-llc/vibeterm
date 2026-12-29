@@ -425,6 +425,50 @@ blink = false
 }
 
 #[test]
+fn typing_in_all_sends_to_both_panes_and_leaves_out_a_hidden_password_both_ways() {
+    let Some(mut hosted) = Hosted::with_settings("[keys]\ntype-in-all = \"f10\"") else {
+        return;
+    };
+
+    hosted
+        .hands
+        .say("pane=one; secret123() { echo leaked > $OUT/leaked; }; echo up > $OUT/one-up\n");
+    hosted.wait_for("one-up", |text| text == "up\n");
+
+    hosted.hands.strike("ctrl+shift+d");
+    hosted.hands.say("pane=two; echo up > $OUT/two-up\n");
+    hosted.wait_for("two-up", |text| text == "up\n");
+
+    hosted.hands.strike("f10");
+    hosted.hands.say("echo both > $OUT/both-$pane\n");
+    hosted.wait_for("both-one", |text| text == "both\n");
+    hosted.wait_for("both-two", |text| text == "both\n");
+
+    hosted.hands.strike("f10");
+    hosted.hands.say(
+        "stty -echo; printf ready > $OUT/pw-ready; IFS= read -r pw; stty echo; printf '%s\\n' \"$pw\" > $OUT/pw\n",
+    );
+    hosted.wait_for("pw-ready", |text| text == "ready");
+
+    hosted.hands.strike("f10");
+    hosted.hands.strike("ctrl+alt+left");
+    hosted.hands.say("echo only-one > $OUT/only-one\n");
+    hosted.wait_for("only-one", |text| text == "only-one\n");
+
+    assert!(!hosted.path("pw").exists());
+
+    hosted.hands.strike("ctrl+alt+right");
+    hosted.hands.say("secret123\n");
+    hosted.wait_for("pw", |text| text == "secret123\n");
+
+    hosted.hands.say("echo after > $OUT/after-$pane\n");
+    hosted.wait_for("after-one", |text| text == "after\n");
+    hosted.wait_for("after-two", |text| text == "after\n");
+
+    assert!(!hosted.path("leaked").exists());
+}
+
+#[test]
 fn a_tab_dragged_out_is_a_window_and_dragged_back_a_tab_again() {
     const SECOND_TAB: (i32, i32) = (160, 22);
     const FIRST_TAB: (i32, i32) = (40, 22);
