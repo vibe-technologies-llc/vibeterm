@@ -97,14 +97,14 @@ The recipes go in `packaging/`, laid out as Resonate's are, and all install the 
 - [S] `vibeterm -e PROGRAM ARGS` and `--working-directory`, which desktops, file managers and
   `xdg-terminal-exec` start a terminal with, said in the desktop entry too.
 - [S] Arch, from `master`: a `vibeterm-git` PKGBUILD that builds with the locked dependencies, runs the
-  tests and depends on `wayland` and `vulkan-icd-loader`, with a Vulkan driver and fonts for it to find.
+  tests, adds `-C target-cpu=native` to `makepkg`'s `RUSTFLAGS` (`build.md`), and depends on `wayland` and `vulkan-icd-loader`, with a Vulkan driver and fonts for it to find.
   The loader is opened while running, so no tool that reads the program's links will name it.
 - [S] Man pages for the command and for the settings file, and completions for bash, zsh and fish, written
   from the command line's own grammar so no package keeps a second list.
 - [S] The terminfo question: stay with `xterm-256color`, or ship an entry of vibeterm's own and an answer for
   hosts that lack it. Staying is the recommendation, since it works over `ssh` everywhere.
-- [M] Arch, from a release: a `vibeterm` PKGBUILD on the tagged source and a `vibeterm-bin` one on the
-  built package, both for the AUR, with their checksums filled in by the release.
+- [M] Arch, from a release: a `vibeterm` PKGBUILD on the tagged source, built `native` as above, and a
+  `vibeterm-bin` one on the `x86-64-v3` package, both for the AUR, with their checksums filled in by the release.
 - [M] Fedora: an RPM spec, built in a Fedora container.
 - [M] Debian and Ubuntu: a `.deb`, built on the oldest release supported so that its libc is old enough.
 - [S] A tarball of the program and its files, for any other distribution.

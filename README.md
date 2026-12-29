@@ -27,6 +27,12 @@ cargo run -- themes    # the themes, the one in effect marked
 cargo run -- config    # the settings in effect
 ```
 
+To install it for yourself, built for the processor you have:
+
+```sh
+cargo install --locked --path crates/vibeterm
+```
+
 ## Settings
 
 `~/.config/vibeterm/config.toml`. Whatever it leaves out keeps its default.

@@ -19,7 +19,8 @@ stops the gate from building. `check` runs the format check, the advisories, cli
 the quickest to the slowest, and never rewrites what it checks. A missing tool is named before any
 step runs. A new step goes in `task.rs`, `USAGE` and `.github/workflows/ci.yml`.
 
-What reads the tree runs as tests of its `suite`: `comments`, `manifests`, `layering` and `rules`. A
+What reads the tree runs as tests of its `suite`: `comments`, `manifests`, `layering`,
+`processor` and `rules`. A
 rule a machine can check becomes one of these: a library function returning findings, a test over the
 tree, and tests over inputs that break it.
 
@@ -38,6 +39,18 @@ with Mesa's software Vulkan. Actions are pinned to a whole version. Stable Rust 
 the runner's is often a release behind and the manifests are written for the current one. It builds for
 `x86-64-v2` through `RUSTFLAGS`, which overrides the `target-cpu=native` of `.cargo/config.toml`: a cached
 build must run on whatever machine the next run gets.
+
+## The processor
+
+**What is built or installed on a machine is built for that machine**, `target-cpu=native`; only what is
+handed to others is built for a baseline.
+
+- `cargo build`, `cargo run` and `cargo install --path crates/vibeterm` take it from `.cargo/config.toml`,
+  held by `what_is_built_here_is_built_for_the_processor_here`.
+- **`RUSTFLAGS` in the environment replaces that file's flags, never adds to them**, and `makepkg` exports
+  its own. So a recipe a person builds from adds `-C target-cpu=native` to `RUSTFLAGS` itself.
+  `cargo install --git` reads no configuration of ours either, and is not offered.
+- A program built so may not start on another machine: it is never uploaded or cached for one.
 
 ## Profiles
 

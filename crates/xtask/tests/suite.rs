@@ -1,6 +1,7 @@
 mod comments;
 mod layering;
 mod manifests;
+mod processor;
 mod rules;
 
 use std::{
