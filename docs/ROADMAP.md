@@ -21,8 +21,6 @@ Faults read in the code, each still to be seen failing in a test of its own befo
 - [S] The pointer without `wp_cursor_shape_manager_v1`: it is neither given a shape nor hidden while typing.
 - [M] A GPU out of memory costs a frame, not the window. Only a picture is passed over for want of it; a buffer for
   what is drawn or sent ends the render thread, and the window's sessions with it.
-- [M] The search off the window thread. For each letter typed it goes through the whole scrollback there, holding the
-  terminal's lock, and a line that wraps without end has no bound to it.
 - [S] The manual and the README put right: the settings are at version 2 and not 1, and the example for `open-tab` takes
   the chord of `fill-the-tab`.
 
