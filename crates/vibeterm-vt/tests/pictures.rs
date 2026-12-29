@@ -200,3 +200,36 @@ fn a_picture_shown_after_one_that_never_arrived_whole_is_shown() {
         "\x1b_Gi=7;OK\x1b\\"
     );
 }
+
+#[test]
+fn an_unfinished_kitty_picture_gives_way_to_a_sixel_or_iterm_picture() {
+    let begun = "\x1b_Ga=T,i=9,f=32,s=4,v=2,m=1;AAAA\x1b\\";
+    let rest = "\x1b_Gm=0;AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\x1b\\";
+    let sixel = "\x1bPq#1;2;100;0;0#1!30~-!30~-!30~-!30~\x1b\\";
+    let whole_iterm = format!("\x1b]1337;File=inline=1;width=6;height=2:{A_PIXEL}\x07");
+    let parted_iterm = format!(
+        "\x1b]1337;MultipartFile=inline=1;height=20px\x07\x1b]1337;FilePart={A_PIXEL}\x07\x1b]1337;FileEnd\x07"
+    );
+
+    for (picture, expected_size) in [
+        (sixel, (30.0, 24.0)),
+        (whole_iterm.as_str(), (40.0, 40.0)),
+        (parted_iterm.as_str(), (20.0, 20.0)),
+    ] {
+        let mut terminal = fed(20, 6, "");
+
+        feed(&mut terminal, begun);
+        feed(&mut terminal, picture);
+        feed(&mut terminal, rest);
+
+        let pictures = shown(&mut terminal);
+
+        assert_eq!(pictures.len(), 1, "{picture:?}");
+        assert_eq!(
+            (pictures[0].on.width, pictures[0].on.height),
+            expected_size,
+            "{picture:?}"
+        );
+        assert!(answered(&mut terminal, "\x1b_Ga=p,i=9\x1b\\").contains("ENOENT"));
+    }
+}

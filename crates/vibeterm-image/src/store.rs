@@ -68,6 +68,11 @@ impl Store {
         self.begun(whole)
     }
 
+    pub fn arrived_whole(&mut self, command: Command) -> Job {
+        self.arriving = None;
+        Job { command }
+    }
+
     pub fn is_receiving(&self) -> bool {
         self.arriving.is_some()
     }
@@ -180,7 +185,10 @@ mod tests {
     use vibeterm_core::PixelSize;
 
     use super::{MOST_BYTES_HELD, Store};
-    use crate::{Picture, kitty::Command};
+    use crate::{
+        Picture,
+        kitty::{Command, Format},
+    };
 
     fn sent(text: &[u8]) -> Command {
         Command::read(text).unwrap()
@@ -207,6 +215,30 @@ mod tests {
         assert_eq!(job.command.payload, b"AAAABBBBCC==");
         assert_eq!(job.command.picture, 3);
         assert!(!store.is_receiving());
+    }
+
+    #[test]
+    fn a_whole_picture_drops_what_was_arriving_and_a_stray_piece_after_does_not_end_it() {
+        let mut store = Store::default();
+
+        assert_eq!(store.arrived(sent(b"Ga=T,i=3,f=100,m=1;AAAA")), None);
+        assert!(store.is_receiving());
+
+        let whole = store.arrived_whole(Command {
+            format: Format::Sixel,
+            payload: b"sixel".to_vec(),
+            ..Command::default()
+        });
+
+        assert!(!store.is_receiving());
+        assert_eq!(whole.command.format, Format::Sixel);
+        assert_eq!(whole.command.payload, b"sixel");
+
+        let stray = store.arrived(sent(b"Gm=0;CC==")).unwrap();
+
+        assert_eq!(stray.command.picture, 0);
+        assert_eq!(stray.command.payload, b"CC==");
+        assert!(stray.done().picture.is_err());
     }
 
     #[test]

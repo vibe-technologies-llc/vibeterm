@@ -42,7 +42,7 @@ impl Side {
 
 impl Terminal {
     pub(super) fn take_a_sixel(&mut self, data: &[u8]) {
-        self.job = self.pictures.arrived(Command {
+        self.job = Some(self.pictures.arrived_whole(Command {
             action: Action::TransmitAndPlace,
             format: Format::Sixel,
             medium: Medium::Raw,
@@ -50,7 +50,7 @@ impl Terminal {
             cursor_returns: true,
             payload: data.to_vec(),
             ..Command::default()
-        });
+        }));
     }
 
     pub(super) fn take_a_file(&mut self, file: &[u8]) {
@@ -59,10 +59,10 @@ impl Terminal {
         };
 
         if let Some(command) = self.file_said(&file[..place]) {
-            self.job = self.pictures.arrived(Command {
+            self.job = Some(self.pictures.arrived_whole(Command {
                 payload: file[place + 1..].to_vec(),
                 ..command
-            });
+            }));
         }
     }
 
@@ -87,7 +87,7 @@ impl Terminal {
 
     pub(super) fn end_the_file(&mut self) {
         if let Some(Awaited(command)) = self.file.take() {
-            self.job = self.pictures.arrived(command);
+            self.job = Some(self.pictures.arrived_whole(command));
         }
     }
 
