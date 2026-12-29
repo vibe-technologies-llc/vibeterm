@@ -1,5 +1,6 @@
 use std::{fmt, fs};
 
+use skrifa::{MetadataProvider, instance::Size};
 use swash::{CacheKey, FontRef, Setting, tag_from_bytes};
 
 use crate::{Error, Result, fonts::Installed};
@@ -115,6 +116,21 @@ impl Face {
         skrifa::FontRef::from_index(&self.data, self.index).ok()
     }
 
+    pub(crate) fn capital_at(&self, pixels: f32) -> Option<f32> {
+        const A_CAPITAL: char = 'H';
+
+        let font = self.outlines()?;
+        let location = font
+            .axes()
+            .location(self.weight.map(|weight| ("wght", weight)));
+        let letter = font.charmap().map(A_CAPITAL)?;
+
+        font.glyph_metrics(Size::new(pixels), &location)
+            .bounds(letter)
+            .map(|bounds| bounds.y_max)
+            .filter(|height| *height > 0.0)
+    }
+
     pub(crate) fn variations(&self) -> impl Iterator<Item = Setting<f32>> + Clone + use<> {
         self.weight.into_iter().map(|weight| Setting {
             tag: tag_from_bytes(b"wght"),
@@ -124,5 +140,47 @@ impl Face {
 
     pub(crate) fn has(&self, letter: char) -> bool {
         self.font().charmap().map(letter) != 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use swash::tag_from_bytes;
+
+    use super::{Face, Manner};
+    use crate::{Fonts, Lettering, typesetter::measured};
+
+    const PIXELS: f32 = 40.0;
+
+    fn without_a_capital_said(face: &Face) -> Option<Face> {
+        const VERSION_BEFORE_CAPITALS_WERE_SAID: [u8; 2] = [0, 1];
+
+        let table = face.font().table(tag_from_bytes(b"OS/2"))?;
+        let start = table.as_ptr().addr() - face.data.as_ptr().addr();
+        let mut data = face.data.to_vec();
+
+        data[start..start + 2].copy_from_slice(&VERSION_BEFORE_CAPITALS_WERE_SAID);
+
+        Some(Face { data, ..*face })
+    }
+
+    #[test]
+    fn capitals_are_as_tall_as_they_are_drawn_whatever_the_font_says_of_them() {
+        let fonts = Fonts::installed();
+
+        for typeface in [fonts.interface(), fonts.monospace().ok()]
+            .into_iter()
+            .flatten()
+        {
+            let face = typeface.face(Manner::Plain);
+            let Some(silent) = without_a_capital_said(face) else {
+                continue;
+            };
+            let capital = |face| measured(face, Lettering::of(PIXELS)).capital;
+
+            assert_eq!(silent.font().metrics(&[]).cap_height, 0.0);
+            assert_eq!(capital(&silent), capital(face));
+            assert!((20..=36).contains(&capital(face)), "{}", capital(face));
+        }
     }
 }

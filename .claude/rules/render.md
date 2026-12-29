@@ -29,7 +29,8 @@ paths:
 
 - **A cell is as wide as the font's `0` and as tall as its line** (`Metrics`), in whole pixels, so every glyph
   of a size falls on the same place of the pixel grid. Ascent and descent are each rounded up, and the
-  spacing of the settings added, which gives the cells Alacritty has at the same size.
+  spacing of the settings added, which gives the cells Alacritty has at the same size. How tall capitals are is
+  measured on the letter itself (`capital_at`): old fonts such as DejaVu do not say, and text was centred by it.
 - **Letters look as the desktop asks, and so as they do in Alacritty.** Fontconfig's `hinting` and `hintstyle`
   give `Hinting::None` or `Hinting::Slight`, which draw what FreeType does unhinted and by its light target. A
   default sharper than that made the same font look foreign beside every other program.

@@ -457,10 +457,11 @@ pub(crate) fn measured(face: &Face, lettering: Lettering) -> Metrics {
     let baseline = (baseline as u32).min(height.get());
     let line = whole_pixels(lines.stroke_size.round()).get();
     let below = whole_pixels(-lines.underline_offset.round()).get();
+    let capital = face.capital_at(pixels).unwrap_or(lines.cap_height);
     let struck = if lines.strikeout_offset > 0.0 {
         lines.strikeout_offset
     } else {
-        lines.x_height / 2.0
+        capital / 3.0
     };
 
     Metrics {
@@ -470,7 +471,7 @@ pub(crate) fn measured(face: &Face, lettering: Lettering) -> Metrics {
         },
         aside: letter_spacing.div_euclid(2),
         baseline,
-        capital: (lines.cap_height.round() as u32).clamp(1, baseline.max(1)),
+        capital: (capital.round() as u32).clamp(1, baseline.max(1)),
         underline: (baseline + below).min(height.get().saturating_sub(line)),
         strike: baseline.saturating_sub(struck.round() as u32),
         line,
