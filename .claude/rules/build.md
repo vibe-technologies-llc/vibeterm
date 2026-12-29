@@ -71,7 +71,7 @@ handed to others is built for a baseline.
   environment, and needs the permission that takes. So it is a way to install vibeterm and no sandbox around a
   shell. The host makes the terminal the program's own, which a program that already has one could not be given. What
   runs in it cannot be looked up, so the folder and the title are those the shell says.
-- **The version is said once**, in the root manifest. A test holds the recipes to it, and a tag that disagrees
+- **The version is said once**, in the root manifest. A test holds the recipes and the AppStream metainfo to it, and a tag that disagrees
   is refused.
 - `packages.yml` builds each, lints it, installs it in a clean container and runs it. `release.yml` does the
   same for a `v*` tag and drafts a release with the checksums and the recipes that carry them.

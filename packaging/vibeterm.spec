@@ -25,8 +25,9 @@ Recommends:     google-noto-color-emoji-fonts
 Recommends:     xdg-utils
 
 %description
-vibeterm is a terminal emulator for Wayland. It draws with Vulkan, shows a key pressed at the next
-refresh, and has the pictures, keys and notifications that coding harnesses ask for.
+vibeterm is a terminal emulator for Wayland. It draws with Vulkan, shows a key
+pressed at the next refresh, and has the pictures, keys and notifications that
+coding harnesses ask for.
 
 %prep
 %autosetup

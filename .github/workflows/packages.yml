@@ -71,7 +71,7 @@ jobs:
           rpmbuild -bb packaging/vibeterm.spec
           cp "$HOME"/rpmbuild/RPMS/x86_64/*.rpm assets/
       - name: Lint
-        run: rpmlint assets/*.rpm || true
+        run: rpmlint assets/*.rpm
       - uses: actions/upload-artifact@v7
         with:
           name: vibeterm-fedora
