@@ -456,6 +456,7 @@ impl Mover {
             reach,
             fades,
             is_held,
+            is_there,
         } = *coming;
         let come_back = self
             .leaving
@@ -470,7 +471,10 @@ impl Mover {
         let group = self.groups.entry(who).or_insert_with(|| Group {
             x: Spring::resting(at.0),
             y: Spring::resting(at.1),
-            presence: come_back.map_or(Spring::resting(0.0), |(presence, _)| presence),
+            presence: come_back.map_or(
+                Spring::resting(f32::from(u8::from(is_there))),
+                |(presence, _)| presence,
+            ),
             width: width.map(|_| {
                 come_back
                     .and_then(|(_, width)| width)
@@ -1282,6 +1286,30 @@ mod tests {
 
             assert!((fills[0].0.x - fills[1].0.x).abs() <= 1.0, "{fills:?}");
         }
+    }
+
+    #[test]
+    fn what_is_there_already_is_whole_from_its_first_frame() {
+        let mut watched = Watched::new();
+        let row = |is_there: bool| {
+            within(
+                Coming {
+                    is_there,
+                    ..Coming::from(Entrance::Row(4), (0.0, -6.0))
+                },
+                vec![fill(0.0, 32.0)],
+            )
+        };
+
+        let (whole, moves) = watched.at(1, &row(true));
+
+        assert_eq!((whole[0].0.y, whole[0].1, moves), (32.0, 1.0, false));
+
+        let mut watched = Watched::new();
+
+        let (coming, moves) = watched.at(1, &row(false));
+
+        assert!(coming[0].1 < 1.0 && moves);
     }
 
     #[test]

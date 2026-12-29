@@ -111,6 +111,7 @@ pub struct Coming {
     pub reach: f32,
     pub fades: bool,
     pub is_held: bool,
+    pub is_there: bool,
 }
 
 impl Coming {
@@ -124,6 +125,7 @@ impl Coming {
             reach: f32::MAX,
             fades: true,
             is_held: false,
+            is_there: false,
         }
     }
 

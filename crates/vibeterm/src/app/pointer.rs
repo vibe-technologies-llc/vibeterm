@@ -1204,25 +1204,20 @@ impl App {
             return;
         }
 
+        let (x, y) = (self.pointer.x, self.pointer.y);
+        let by = down as f32 * self.measure.plain.height;
+
         if let Some(palette) = &mut self.palette {
-            palette.fit(&self.layout.room, &self.measure);
-
-            let rows = if is_smooth {
-                let pixels = down * PIXELS_A_LINE * f64::from(self.extent.factor());
-                let a_row = f64::from(palette.height_of_a_row(&self.measure));
-
-                whole(&mut self.pointer.unscrolled.1, pixels / a_row, 1.0)
+            let by = if is_smooth {
+                (down * PIXELS_A_LINE * f64::from(self.extent.factor())) as f32
             } else {
-                down.signum() as i32
+                by
             };
 
-            palette.scroll(rows);
+            palette.scroll(by, (x, y), is_smooth, &self.layout.room, &self.measure);
             self.is_stale = true;
             return;
         }
-
-        let (x, y) = (self.pointer.x, self.pointer.y);
-        let by = down as f32 * self.measure.plain.height;
 
         let is_scrolled = self.with_the_panel(|panel, around| {
             let is_on_the_panel = panel.holds(x, y, around);

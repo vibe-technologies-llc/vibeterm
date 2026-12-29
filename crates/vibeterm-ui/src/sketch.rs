@@ -3,7 +3,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use vibeterm_core::Rgb;
 
 use crate::{
-    Along, Coming, Entrance, Glider, Icon, Measure, Moving, Rect, Shape, Size, Tint, Wear,
+    Along, Coming, Entrance, Glider, Icon, Measure, Moving, Rect, Shape, Size, Tint, Wear, mixed,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,6 +222,30 @@ impl<'a> Sketch<'a> {
             tint: Tint::solid(colour),
             radius,
             is_held: false,
+        });
+    }
+
+    pub fn scrolled(&mut self, who: &str, view: Rect, (scrolled, most): (f32, f32), is_held: bool) {
+        if most <= 0.0 {
+            return;
+        }
+
+        let width = self.of(4.0);
+        let height = (view.height * view.height / (view.height + most)).max(self.of(24.0));
+        let top = view.y + (view.height - height) * scrolled / most;
+
+        self.moving(Moving::Gliding {
+            who: Glider::Of(named(("scrolled", who))),
+            along: Along::Down,
+            rect: Rect::new(
+                view.right() - width - self.of(2.0),
+                top.round(),
+                width,
+                height.round(),
+            ),
+            tint: Tint::solid(mixed(self.wear.ground, self.wear.text, 0.3)),
+            radius: width / 2.0,
+            is_held,
         });
     }
 

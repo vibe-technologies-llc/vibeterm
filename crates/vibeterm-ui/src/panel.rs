@@ -15,10 +15,7 @@ use vibeterm_config::{Change, Chord, Config, Said, Themes};
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
 use vibeterm_theme::Theme;
 
-use crate::{
-    Along, Glider, Lettered, Measure, Moving, Rect, Room, Sketch, TextField, Tint, mixed,
-    sketch::named,
-};
+use crate::{Lettered, Measure, Rect, Room, Sketch, TextField};
 
 const A_PAGE: usize = 9;
 
@@ -1324,11 +1321,11 @@ impl Panel {
             wear,
             on,
         );
-        self.draw_scrolled(
+        on.scrolled(
             "listed",
             listed.rows.within,
             (listed.rows.scrolled, listed.rows.most),
-            on,
+            self.is_scrolled_by_hand,
         );
         on.entered();
     }
@@ -1360,36 +1357,6 @@ impl Panel {
             &open,
             around.measure,
         ))
-    }
-
-    fn draw_scrolled(
-        &self,
-        who: &str,
-        view: Rect,
-        (scrolled, most): (f32, f32),
-        on: &mut Sketch<'_>,
-    ) {
-        if most <= 0.0 {
-            return;
-        }
-
-        let width = on.of(4.0);
-        let height = (view.height * view.height / (view.height + most)).max(on.of(24.0));
-        let top = view.y + (view.height - height) * scrolled / most;
-
-        on.moving(Moving::Gliding {
-            who: Glider::Of(named(("scrolled", who))),
-            along: Along::Down,
-            rect: Rect::new(
-                view.right() - width - on.of(2.0),
-                top.round(),
-                width,
-                height.round(),
-            ),
-            tint: Tint::solid(mixed(on.wear.ground, on.wear.text, 0.3)),
-            radius: width / 2.0,
-            is_held: self.is_scrolled_by_hand,
-        });
     }
 
     fn show_the_listed(&mut self, around: &Around<'_>) {

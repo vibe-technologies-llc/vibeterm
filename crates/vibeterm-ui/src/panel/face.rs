@@ -52,8 +52,12 @@ impl Face<'_> {
 
         on.entered();
         self.draw_the_families(on);
-        self.panel
-            .draw_scrolled("page", page.view, (page.scrolled, page.most), on);
+        on.scrolled(
+            "page",
+            page.view,
+            (page.scrolled, page.most),
+            self.panel.is_scrolled_by_hand,
+        );
         on.clip_to(None);
         on.entered();
     }
@@ -424,11 +428,11 @@ impl Face<'_> {
             wear,
             on,
         );
-        self.panel.draw_scrolled(
+        on.scrolled(
             "families",
             families.within,
             (families.scrolled, families.most),
-            on,
+            self.panel.is_scrolled_by_hand,
         );
     }
 

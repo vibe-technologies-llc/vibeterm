@@ -33,15 +33,16 @@ pub enum Picked<T> {
     Nothing,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Palette<T> {
     pub field: TextField,
     entries: Vec<Entry<T>>,
     shown: Vec<usize>,
     chosen: usize,
-    first: usize,
+    scrolled: f32,
     rows: usize,
     is_opening: bool,
+    is_at_once: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,6 +52,8 @@ struct Laid {
     icon: Rect,
     list: Rect,
     row: f32,
+    scrolled: f32,
+    most: f32,
 }
 
 impl<T: Clone> Palette<T> {
@@ -60,9 +63,10 @@ impl<T: Clone> Palette<T> {
             shown: (0..entries.len()).collect(),
             entries,
             chosen: 0,
-            first: 0,
+            scrolled: 0.0,
             rows: MOST_ROWS,
             is_opening: true,
+            is_at_once: false,
         }
     }
 
@@ -80,10 +84,6 @@ impl<T: Clone> Palette<T> {
 
     pub fn fit(&mut self, room: &Room, measure: &Measure) {
         self.rows = rows_in(room, measure);
-    }
-
-    pub fn height_of_a_row(&self, measure: &Measure) -> f32 {
-        height_of_a_row(measure)
     }
 
     pub fn typed(&mut self, event: &KeyEvent) -> Picked<T> {
@@ -145,20 +145,43 @@ impl<T: Clone> Palette<T> {
 
         found.sort_by_key(|(distance, _)| *distance);
         self.is_opening = false;
+        self.is_at_once = true;
         self.shown = found.into_iter().map(|(_, place)| place).collect();
         self.chosen = 0;
-        self.first = 0;
+        self.scrolled = 0.0;
     }
 
     fn step(&mut self, to: usize) {
+        let least = (to + 1).saturating_sub(self.rows) as f32;
+
+        self.is_at_once = to.abs_diff(self.chosen) > self.rows;
         self.chosen = to;
-        self.first = self.first.clamp((to + 1).saturating_sub(self.rows), to);
+        self.scroll_to(self.scrolled.clamp(least, to as f32));
     }
 
-    pub fn scroll(&mut self, down: i32) {
-        let most = self.shown.len().saturating_sub(self.rows);
+    fn scroll_to(&mut self, scrolled: f32) {
+        if scrolled != self.scrolled {
+            self.is_opening = false;
+            self.scrolled = scrolled;
+        }
+    }
 
-        self.first = self.first.saturating_add_signed(down as isize).min(most);
+    pub fn scroll(
+        &mut self,
+        by: f32,
+        (x, y): (f32, f32),
+        is_by_hand: bool,
+        room: &Room,
+        measure: &Measure,
+    ) {
+        let laid = self.laid_out(room, measure);
+
+        self.is_at_once = is_by_hand;
+        self.scroll_to((self.scrolled * laid.row + by).clamp(0.0, laid.most) / laid.row);
+
+        if let Some(row) = self.row_at(x, y, room, measure) {
+            self.chosen = row;
+        }
     }
 
     pub fn holds(&self, x: f32, y: f32, room: &Room, measure: &Measure) -> bool {
@@ -167,7 +190,7 @@ impl<T: Clone> Palette<T> {
 
     fn row_at(&self, x: f32, y: f32, room: &Room, measure: &Measure) -> Option<usize> {
         let laid = self.laid_out(room, measure);
-        let row = self.first + ((y - laid.list.y) / laid.row) as usize;
+        let row = ((y - laid.list.y + laid.scrolled) / laid.row) as usize;
 
         (laid.list.holds(x, y) && row < self.shown.len()).then_some(row)
     }
@@ -175,6 +198,7 @@ impl<T: Clone> Palette<T> {
     pub fn point(&mut self, x: f32, y: f32, room: &Room, measure: &Measure) -> bool {
         match self.row_at(x, y, room, measure) {
             Some(row) if row != self.chosen => {
+                self.is_at_once = false;
                 self.chosen = row;
                 true
             }
@@ -202,11 +226,13 @@ impl<T: Clone> Palette<T> {
 
     fn laid_out(&self, room: &Room, measure: &Measure) -> Laid {
         let head = measure.of(HEAD);
-        let row = self.height_of_a_row(measure);
+        let row = height_of_a_row(measure);
         let foot = measure.of(FOOT);
 
-        let rows = self.shown.len().clamp(1, rows_in(room, measure)) as f32;
-        let height = head + rows * row + foot;
+        let rows = self.shown.len().clamp(1, rows_in(room, measure));
+        let most = self.shown.len().saturating_sub(rows) as f32 * row;
+        let tall = rows as f32 * row;
+        let height = head + tall + foot;
 
         let card = room.palette(WIDTH, height, measure);
         let aside = measure.of(ASIDE);
@@ -218,8 +244,10 @@ impl<T: Clone> Palette<T> {
             card,
             icon,
             field: Rect::new(left, card.y, (card.right() - aside - left).max(0.0), head),
-            list: Rect::new(card.x, card.y + head, card.width, rows * row),
+            list: Rect::new(card.x, card.y + head, card.width, tall),
             row,
+            scrolled: (self.scrolled * row).round().min(most),
+            most,
         }
     }
 
@@ -262,37 +290,64 @@ impl<T: Clone> Palette<T> {
             );
         }
 
-        let rows = (laid.list.height / laid.row).round() as usize;
-        let within = |row: usize| {
-            Rect::new(
-                laid.list.x,
-                laid.list.y + laid.row * (row - self.first) as f32,
-                laid.list.width,
-                laid.row,
-            )
+        self.draw_the_rows(&laid, on);
+        on.scrolled(
+            "palette",
+            laid.list,
+            (laid.scrolled, laid.most),
+            self.is_at_once,
+        );
+        on.entered();
+    }
+
+    fn draw_the_rows(&self, laid: &Laid, on: &mut Sketch<'_>) {
+        let beyond = laid.list.height;
+        let first = ((laid.scrolled - beyond) / laid.row).max(0.0) as usize;
+        let last = ((laid.scrolled + 2.0 * beyond) / laid.row).ceil() as usize;
+
+        let seen = first..last.min(self.shown.len());
+        let within = |row: usize| Rect {
+            y: laid.list.y - laid.scrolled + laid.row * row as f32,
+            height: laid.row,
+            ..laid.list
         };
-        let is_in_sight = (self.first..self.first + rows).contains(&self.chosen);
+        let outer = on.clip_within(laid.list);
 
-        if is_in_sight && !self.shown.is_empty() {
-            let row = within(self.chosen).inset(on.of(3.0));
+        on.come(Coming {
+            reach: beyond,
+            fades: false,
+            is_held: self.is_at_once,
+            is_there: true,
+            ..Coming::from(Entrance::List, (0.0, 0.0)).at((0.0, -laid.scrolled))
+        });
 
-            on.gliding(Glider::Picked, Along::Down, row, wear.lifted, on.of(7.0));
+        if seen.contains(&self.chosen) {
+            on.moving(Moving::Gliding {
+                who: Glider::Picked,
+                along: Along::Down,
+                rect: within(self.chosen).inset(on.of(3.0)),
+                tint: Tint::solid(on.wear.lifted),
+                radius: on.of(7.0),
+                is_held: self.is_at_once,
+            });
         }
 
-        for (row, place) in self.shown.iter().enumerate().skip(self.first).take(rows) {
-            let rect = within(row);
-            let waits = A_ROW_AFTER_ANOTHER * (row - self.first) as f32;
+        for row in seen {
+            let place = self.shown[row];
 
-            on.come(
-                Coming::from(Entrance::Row(*place as u64), (0.0, -on.of(6.0)))
-                    .at((rect.x, rect.y))
-                    .after(if self.is_opening { waits } else { 0.0 }),
-            );
-            self.entries[*place].draw(rect, row == self.chosen, on);
+            on.come(Coming {
+                fades: false,
+                is_held: !self.is_opening,
+                is_there: !self.is_opening,
+                ..Coming::from(Entrance::Row(place as u64), (0.0, -on.of(6.0)))
+                    .after(A_ROW_AFTER_ANOTHER * row as f32)
+            });
+            self.entries[place].draw(within(row), row == self.chosen, on);
             on.entered();
         }
 
         on.entered();
+        on.clip_to(outer);
     }
 }
 
@@ -392,7 +447,7 @@ mod tests {
 
     use super::{Entry, Palette, Picked};
     use crate::{
-        Icon, Rect, Room, Shape, Sketch, Tabs, Wear,
+        Entrance, Icon, Moving, Rect, Room, Shape, Sketch, Tabs, Wear,
         overlay::tests::{WINDOW, measure, room},
     };
 
@@ -472,15 +527,85 @@ mod tests {
             palette.typed(&press(Key::Down));
         }
 
-        assert_eq!((palette.chosen, palette.first), (12, 4));
+        assert_eq!((palette.chosen, palette.scrolled), (12, 4.0));
 
         palette.typed(&press(Key::Up));
 
-        assert_eq!((palette.chosen, palette.first), (11, 4));
+        assert_eq!((palette.chosen, palette.scrolled), (11, 4.0));
 
-        palette.scroll(90);
+        let room = room(&Tabs::with_one("one".to_owned()), None);
 
-        assert_eq!(palette.first, 31);
+        palette.scroll(9000.0, (0.0, 0.0), false, &room, &measure());
+
+        assert_eq!((palette.chosen, palette.scrolled), (11, 31.0));
+    }
+
+    #[test]
+    fn the_wheel_moves_the_list_by_pixels_and_chooses_what_is_under_the_pointer() {
+        let entries = (0..40)
+            .map(|number| entry(&number.to_string(), ""))
+            .collect();
+        let mut palette = Palette::of(entries);
+        let room = room(&Tabs::with_one("one".to_owned()), None);
+        let measure = measure();
+
+        let laid = palette.laid_out(&room, &measure);
+        let at = (laid.list.x + 40.0, laid.list.y + 1.5 * laid.row);
+
+        for _ in 0..8 {
+            palette.scroll(0.25 * laid.row, at, true, &room, &measure);
+        }
+
+        assert_eq!((palette.chosen, palette.scrolled), (3, 2.0));
+
+        for _ in 0..10 {
+            palette.scroll(0.4, at, true, &room, &measure);
+        }
+
+        assert_eq!(
+            palette.laid_out(&room, &measure).scrolled,
+            2.0 * laid.row + 4.0
+        );
+    }
+
+    #[test]
+    fn a_row_scrolled_to_is_there_at_once_and_only_an_opening_brings_them_in() {
+        let entries = (0..40)
+            .map(|number| entry(&number.to_string(), ""))
+            .collect();
+        let mut palette = Palette::of(entries);
+        let catalog = Catalog::shipped();
+        let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
+        let room = room(&Tabs::with_one("one".to_owned()), None);
+        let measure = measure();
+
+        let rows = |palette: &Palette<String>| {
+            let mut sketch = Sketch::new(&wear, &measure);
+
+            palette.draw(&room, &mut sketch);
+            sketch
+                .shapes
+                .iter()
+                .filter_map(|shape| match shape {
+                    Shape::Moving(Moving::Enter(coming))
+                        if matches!(coming.who, Entrance::Row(_)) =>
+                    {
+                        Some((coming.is_there, coming.fades))
+                    }
+
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        assert!(rows(&palette).iter().all(|row| *row == (false, false)));
+
+        palette.scroll(40.0, (0.0, 0.0), false, &room, &measure);
+
+        let scrolled = rows(&palette);
+
+        assert!(scrolled.len() > palette.rows);
+        assert!(scrolled.iter().all(|row| *row == (true, false)));
     }
 
     #[test]
@@ -508,11 +633,11 @@ mod tests {
         let rows = (laid.list.height / laid.row).round() as usize;
 
         assert!(rows < 8);
-        assert!((palette.first..palette.first + rows).contains(&palette.chosen));
+        assert_eq!(palette.scrolled, (palette.chosen + 1 - rows) as f32);
 
-        palette.scroll(90);
+        palette.scroll(9000.0, (0.0, 0.0), false, &low, &measure());
 
-        assert_eq!(palette.first, 30 - rows);
+        assert_eq!(palette.scrolled, (30 - rows) as f32);
     }
 
     #[test]
