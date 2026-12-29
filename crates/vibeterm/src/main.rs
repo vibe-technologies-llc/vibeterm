@@ -168,14 +168,12 @@ fn live(places: Places, door: Option<PathBuf>, first: Opening) -> Result<()> {
         ..first
     });
 
-    if let Some(door) = door.clone() {
-        joining::answer_at(door, Arc::clone(&house));
-    }
+    let door = door.and_then(|door| joining::answer_at(door, Arc::clone(&house)));
 
     let ended = house.wait_until_empty();
 
     if let Some(door) = door {
-        let _ = std::fs::remove_file(door);
+        door.close();
     }
 
     ended

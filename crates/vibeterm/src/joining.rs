@@ -40,6 +40,11 @@ pub struct Launch {
     pub environment: Vec<(OsString, OsString)>,
 }
 
+pub struct Door {
+    path: PathBuf,
+    made: (u64, u64),
+}
+
 impl Launch {
     pub fn here(folder: Option<PathBuf>, execute: Vec<OsString>) -> Self {
         Self {
@@ -178,6 +183,26 @@ fn asked(stream: &mut UnixStream, launch: &Launch) -> io::Result<()> {
     stream.read_exact(&mut answer)
 }
 
+impl Door {
+    fn at(path: PathBuf) -> Option<Self> {
+        let made = made_at(&path)?;
+
+        Some(Self { path, made })
+    }
+
+    pub fn close(self) {
+        if made_at(&self.path) == Some(self.made) {
+            let _ = fs::remove_file(self.path);
+        }
+    }
+}
+
+fn made_at(path: &Path) -> Option<(u64, u64)> {
+    fs::symlink_metadata(path)
+        .ok()
+        .map(|made| (made.dev(), made.ino()))
+}
+
 fn is_a_door(path: &Path) -> bool {
     let name = path.file_name().and_then(OsStr::to_str);
 
@@ -202,14 +227,12 @@ fn clear_doors_no_one_answers_at(folder: &Path) {
     }
 }
 
-pub fn answer_at(door: PathBuf, house: Arc<House>) {
-    if let Some(folder) = door.parent() {
+pub fn answer_at(path: PathBuf, house: Arc<House>) -> Option<Door> {
+    if let Some(folder) = path.parent() {
         clear_doors_no_one_answers_at(folder);
     }
 
-    let _ = fs::remove_file(&door);
-
-    let listener = match UnixListener::bind(&door) {
+    let listener = match UnixListener::bind(&path) {
         Ok(listener) => listener,
 
         Err(error) => {
@@ -217,9 +240,10 @@ pub fn answer_at(door: PathBuf, house: Arc<House>) {
                 error = &error as &dyn std::error::Error,
                 "later launches will not join this one"
             );
-            return;
+            return None;
         }
     };
+    let door = Door::at(path);
 
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
@@ -235,6 +259,8 @@ pub fn answer_at(door: PathBuf, house: Arc<House>) {
             });
         }
     });
+
+    door
 }
 
 fn let_in(mut stream: UnixStream, house: &Arc<House>) -> io::Result<()> {
@@ -262,7 +288,7 @@ fn let_in(mut stream: UnixStream, house: &Arc<House>) -> io::Result<()> {
 mod tests {
     use std::{fs, os::unix::net::UnixListener, path::PathBuf, process};
 
-    use super::{Launch, clear_doors_no_one_answers_at};
+    use super::{Door, Launch, clear_doors_no_one_answers_at};
 
     #[test]
     fn only_a_door_no_one_answers_at_is_cleared() {
@@ -283,6 +309,27 @@ mod tests {
 
         drop(answering);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_door_is_closed_only_by_who_made_it() {
+        let path = std::env::temp_dir().join(format!("vibeterm-{}.door", process::id()));
+        let first = UnixListener::bind(&path).unwrap();
+        let door = Door::at(path.clone()).unwrap();
+
+        fs::remove_file(&path).unwrap();
+
+        let second = UnixListener::bind(&path).unwrap();
+
+        door.close();
+
+        assert!(path.exists());
+
+        Door::at(path.clone()).unwrap().close();
+
+        assert!(!path.exists());
+
+        drop((first, second));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use std::{
     collections::BTreeSet,
-    io,
+    fs, io,
     mem::MaybeUninit,
     path::{Path, PathBuf},
     time::Duration,
@@ -37,6 +37,7 @@ fn watch(places: &Places, tell: &impl Fn(&Loaded)) -> io::Result<()> {
         for folder in folders(places) {
             let wanted = inotify::WatchFlags::CLOSE_WRITE
                 | inotify::WatchFlags::MOVED_TO
+                | inotify::WatchFlags::MOVED_FROM
                 | inotify::WatchFlags::DELETE
                 | inotify::WatchFlags::CREATE;
 
@@ -90,7 +91,16 @@ fn wait_for_a_change(
 
 fn folders(places: &Places) -> BTreeSet<PathBuf> {
     let real = places.config.canonicalize().ok();
-    let files = [Some(places.config.clone()), real].into_iter().flatten();
+    let themes = fs::read_dir(&places.themes)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|theme| theme.path().canonicalize().ok());
+
+    let files = [Some(places.config.clone()), real]
+        .into_iter()
+        .flatten()
+        .chain(themes);
     let mut folders: BTreeSet<PathBuf> = files
         .filter_map(|file| file.parent().map(PathBuf::from))
         .map(|folder| {

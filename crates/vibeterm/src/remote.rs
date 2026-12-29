@@ -300,7 +300,8 @@ fn read_hosts(file: &Path, folder: &Path, home: &Path, depth: usize, hosts: &mut
     for line in text.lines() {
         let mut words = line
             .split(|letter: char| letter.is_whitespace() || matches!(letter, '=' | '"'))
-            .filter(|word| !word.is_empty());
+            .filter(|word| !word.is_empty())
+            .take_while(|word| !word.starts_with('#'));
 
         let Some(key) = words.next() else {
             continue;
@@ -494,7 +495,7 @@ mod tests {
         fs::create_dir_all(&more).unwrap();
         fs::write(
             home.join(".ssh/config"),
-            "Include more/*.conf\nHost one two\n  HostName x\nHost *.org !three -evil a;b\nHost=four one\nInclude config\n",
+            "Include more/*.conf\nHost one two\n  HostName x\nHost *.org !three -evil a;b\nHost=four one # the old\nInclude config\n",
         )
         .unwrap();
         fs::write(more.join("a.conf"), "host five\n").unwrap();
