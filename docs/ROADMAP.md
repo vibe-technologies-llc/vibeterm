@@ -18,12 +18,6 @@ The milestones are in order, and so are the items within each.
 
 Faults read in the code, each still to be seen failing in a test of its own before it is mended.
 
-- [S] F3 as xterm sends it, `SS3 R` and `CSI 1 ; n R` with a modifier, where the Kitty protocol is not asked for. Now it
-  is `CSI 13 ~` in both, which the entry of `xterm-256color` does not know.
-- [S] A folder with `#` or `?` in its name told whole by the bash and zsh we set up: they escape only `%` in OSC 7, and
-  `file_in` cuts the path at either, so a new tab opens in another folder.
-- [S] A Kitty picture never sent to its end gives way to a Sixel or iTerm2 one. Now `Store::arrived` adds the bytes of the
-  other to it, and both are lost.
 - [S] A question answered only by keys without Ctrl, Alt or Super. `Question::typed` looks at no modifier, so Ctrl+Y says yes
   to a paste that was asked about.
 - [S] An accent the font lacks found in another font with its letter. `Typesetter::set` asks only for the first letter of
