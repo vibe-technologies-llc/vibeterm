@@ -124,6 +124,7 @@ enum Matcher {
     Regex {
         pattern: Regex,
         line: RegexLine,
+        unmatched: Vec<RegexLine>,
     },
 }
 
@@ -156,6 +157,7 @@ impl Searching {
                 .map_or(Matcher::Invalid, |pattern| Matcher::Regex {
                     pattern,
                     line: RegexLine::default(),
+                    unmatched: Vec::new(),
                 })
         } else {
             let minds_case = options.minds_case || wanted.chars().any(char::is_uppercase);
@@ -186,6 +188,29 @@ impl Searching {
         !matches!(self.matcher, Matcher::Invalid)
     }
 
+    pub fn has_unmatched_lines(&self) -> bool {
+        matches!(&self.matcher, Matcher::Regex { unmatched, .. } if !unmatched.is_empty())
+    }
+
+    pub fn match_lines(&mut self, is_wanted: impl Fn() -> bool) {
+        let Matcher::Regex {
+            pattern, unmatched, ..
+        } = &mut self.matcher
+        else {
+            return;
+        };
+
+        for line in mem::take(unmatched) {
+            find_regex(
+                pattern,
+                &line,
+                self.whole_words,
+                &is_wanted,
+                &mut self.matches,
+            );
+        }
+    }
+
     fn reset_carry(&mut self) {
         match &mut self.matcher {
             Matcher::Plain {
@@ -197,7 +222,13 @@ impl Searching {
                 *prev_was_word = false;
             }
 
-            Matcher::Regex { line, .. } => line.clear(),
+            Matcher::Regex {
+                line, unmatched, ..
+            } => {
+                line.clear();
+                unmatched.clear();
+            }
+
             Matcher::Empty | Matcher::Invalid => {}
         }
     }
@@ -246,10 +277,9 @@ impl Searching {
                 *prev_was_word = false;
             }
 
-            Matcher::Regex { pattern, line } => {
-                find_regex(pattern, line, self.whole_words, &mut self.matches);
-                line.clear();
-            }
+            Matcher::Regex {
+                line, unmatched, ..
+            } => set_aside(line, unmatched),
 
             Matcher::Empty | Matcher::Invalid => {}
         }
@@ -319,10 +349,11 @@ impl Searching {
                 }
             }
 
-            Matcher::Regex { pattern, line } => {
+            Matcher::Regex {
+                line, unmatched, ..
+            } => {
                 if at_end {
-                    find_regex(pattern, line, self.whole_words, &mut self.matches);
-                    line.clear();
+                    set_aside(line, unmatched);
                 }
             }
 
@@ -350,7 +381,9 @@ impl Terminal {
             return None;
         }
 
-        while self.search_a_piece(&mut searching) {}
+        while self.search_a_piece(&mut searching) {
+            searching.match_lines(|| true);
+        }
 
         Some(self.take_matches(searching))
     }
@@ -414,6 +447,8 @@ impl Terminal {
     }
 
     pub fn take_matches(&mut self, mut searching: Searching) -> usize {
+        searching.match_lines(|| true);
+
         if matches!(searching.matcher, Matcher::Empty | Matcher::Invalid)
             || searching.era != Some(self.lines_era)
         {
@@ -552,12 +587,22 @@ fn find_plain(
     place
 }
 
-fn find_regex(pattern: &Regex, line: &RegexLine, whole_words: bool, matches: &mut Vec<Match>) {
-    if line.spans.is_empty() {
-        return;
-    }
+fn set_aside(line: &mut RegexLine, unmatched: &mut Vec<RegexLine>) {
+    let whole = mem::take(line);
 
-    for found in pattern.find_iter(&line.text) {
+    if !whole.spans.is_empty() {
+        unmatched.push(whole);
+    }
+}
+
+fn find_regex(
+    pattern: &Regex,
+    line: &RegexLine,
+    whole_words: bool,
+    is_wanted: &impl Fn() -> bool,
+    matches: &mut Vec<Match>,
+) {
+    for found in pattern.find_iter(&line.text).take_while(|_| is_wanted()) {
         if found.is_empty() {
             continue;
         }

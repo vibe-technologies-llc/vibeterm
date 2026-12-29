@@ -121,7 +121,7 @@ fn search_loop<T>(
                 break;
             }
 
-            if !step(&terminal, &mut searching) {
+            if !step(&terminal, &mut searching) && !searching.has_unmatched_lines() {
                 let done = (latest.load(Ordering::SeqCst) == ask.serial)
                     .then(|| terminal.take_matches(searching));
 
@@ -135,6 +135,7 @@ fn search_loop<T>(
             }
 
             MutexGuard::unlock_fair(terminal);
+            searching.match_lines(|| latest.load(Ordering::SeqCst) == ask.serial);
         }
     }
 }
@@ -350,6 +351,48 @@ mod tests {
 
         assert!(results.try_iter().next().is_none());
         assert!(terminal.lock().matches().is_empty());
+    }
+
+    #[test]
+    fn a_pattern_is_matched_while_the_terminal_is_free() {
+        let pane = PaneId::another();
+        let terminal = terminal_with(&"a1\r\n".repeat(40));
+        let latest = Arc::new(AtomicU64::new(1));
+        let (asks, wants) = channel::<Ask<Arc<Mutex<Terminal>>>>();
+        let (done, results) = channel();
+        let seen = Arc::clone(&latest);
+
+        asks.send(Ask {
+            pane,
+            serial: 1,
+            text: r"[a-z]\d".to_owned(),
+            options: SearchOptions {
+                is_regex: true,
+                ..SearchOptions::default()
+            },
+            target: Arc::clone(&terminal),
+        })
+        .unwrap();
+        drop(asks);
+
+        search_loop(
+            &wants,
+            &seen,
+            |terminal: &Arc<Mutex<Terminal>>| terminal.lock(),
+            |terminal, searching| {
+                assert!(!searching.has_unmatched_lines());
+
+                terminal.search_up_to(searching, 80)
+            },
+            move |pane, serial, found| {
+                let _ = done.send((pane, serial, found));
+            },
+        );
+
+        let got: Vec<_> = results.iter().collect();
+
+        assert_eq!(got, [(pane, 1, Some(40))]);
+        assert_eq!(terminal.lock().matches().len(), 40);
     }
 
     #[test]

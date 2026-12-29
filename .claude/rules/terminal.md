@@ -70,7 +70,8 @@ paths:
   its place while more is written.
 - **Search (`Searching`, `SearchOptions`)** runs in pieces with switches for case, whole words and regular
   expressions. A regular expression runs on one joined line at a time and cuts a wrapped line after 64 Ki cells;
-  plain text has no such cut. An invalid or oversized pattern clears matches without raising an error.
+  plain text has no such cut. A pattern can take seconds on one line, so lines are gathered under the terminal's lock and
+  matched outside it (`match_lines`). An invalid or oversized pattern clears matches without raising an error.
 - **What is never answered**, since the answer is typed into the shell: the window's title, the clipboard
   (OSC 52 writes, and reading is passed over), and the checksum of a rectangle, which reads the screen.
 - **A paste is stripped of control characters**, the end of a bracketed paste above all. `Pasting` says before that whether
