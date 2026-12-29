@@ -49,8 +49,6 @@ built and installed in a container by hand; the workflows that do it have not ru
 
 What people coming from kitty, Ghostty, WezTerm, foot or Konsole will look for and not find, the most used first.
 
-- [S] A tab given a name of one's own, which no title replaces.
-- [M] The scrollback, or the last command's output, opened in the editor or written to a file.
 - [L] Windows, tabs, splits and folders brought back at the next start, where the settings ask.
 - [L] A running vibeterm told what to do from the command line: open a tab, split, send text, go to a tab, list them.
   The socket of `joining` takes only a launch now. What a program inside the terminal may ask is to be decided first.
