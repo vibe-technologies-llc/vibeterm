@@ -18,8 +18,6 @@ The milestones are in order, and so are the items within each.
 
 What only use on real desktops shows. Done when nothing here is a guess any more.
 
-- [S] A click that moves the shell's cursor, which the settings offer and have on, never does: nothing sets
-  `may_move_the_cursor`, so it stays false. To be mended with a test of a whole window.
 - [S] Other compositors: Mutter, Hyprland, niri, and Sway beyond its input methods. Only KWin was tried, and so were tabs
   dragged between windows, which go another way where `xdg_toplevel_drag_manager_v1` is missing.
 - [S] Input methods with IBus; Fcitx was tried in KWin with Pinyin and Anthy, in the terminal and in the palette.
@@ -51,7 +49,6 @@ built and installed in a container by hand; the workflows that do it have not ru
 
 What people coming from kitty, Ghostty, WezTerm, foot or Konsole will look for and not find, the most used first.
 
-- [L] Windows, tabs, splits and folders brought back at the next start, where the settings ask.
 - [L] A running vibeterm told what to do from the command line: open a tab, split, send text, go to a tab, list them.
   The socket of `joining` takes only a launch now. What a program inside the terminal may ask is to be decided first.
 
