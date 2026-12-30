@@ -61,6 +61,7 @@ paths:
 - **`Atlas`** holds glyphs rasterized by `swash`, keyed by letter, manner and room. Coverage and colour (emoji)
   are pages apart. A full one drops the page least lately used, and with it the copies to it still waiting
   (`forget_what_was_put`), since those of one frame have no order between them.
+- **A picture is refused only where `MOST_PICTURES` are in sight**: what a frame does not show is let go of first.
 - **What a see-through window has under it is painted once.** The floor is cut out from under the cards, and padding
   of the theme's ground is left to the pane's, so it is as see-through as its cells.
 - **A letter's slot is found without hashing it**: ASCII in a table, others in a small one by place (`Recent`), behind which

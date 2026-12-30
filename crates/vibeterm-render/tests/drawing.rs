@@ -889,3 +889,48 @@ fn a_see_through_card_with_a_ground_of_its_own_is_painted_once() {
     assert_eq!(at(1, stand.size.1 / 2), floor);
     assert_eq!(at(4, 4), floor);
 }
+
+#[test]
+fn a_picture_past_the_most_is_drawn_once_those_no_longer_seen_are_let_go() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+
+    stand.write(b"\x1b[?25l");
+
+    for _ in 0..512 {
+        stand.write(b"\x1b_Ga=T,f=24,s=1,v=1,c=1,r=1,C=1;/wAA\x1b\\");
+    }
+
+    let _ = stand.draw(&[]);
+
+    stand.write(b"\x1b_Ga=d\x1b\\");
+    stand.write(b"\x1b_Ga=T,f=24,s=1,v=1,c=4,r=3,C=1;AP8A\x1b\\");
+
+    let pixels = stand.draw(&[]);
+
+    assert_eq!(stand.middle_of(&pixels, 2, 3), Rgb::new(0, 255, 0));
+}
+
+#[test]
+fn a_picture_in_sight_is_not_let_go_of_for_one_drawn_before_it() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+
+    stand.write(b"\x1b[?25l");
+
+    for _ in 0..511 {
+        stand.write(b"\x1b_Ga=T,f=24,s=1,v=1,c=1,r=1,C=1;/wAA\x1b\\");
+    }
+
+    stand.write(b"\x1b[6;6H\x1b_Ga=T,f=24,s=1,v=1,c=1,r=1,C=1;AP8A\x1b\\");
+
+    let _ = stand.draw(&[]);
+
+    stand.write(b"\x1b[9;9H\x1b_Ga=T,f=24,s=1,v=1,c=1,r=1,C=1,z=-1;AAD/\x1b\\");
+
+    let pixels = stand.draw(&[]);
+
+    assert_eq!(stand.middle_of(&pixels, 5, 5), Rgb::new(0, 255, 0));
+}

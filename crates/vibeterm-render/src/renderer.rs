@@ -388,6 +388,7 @@ impl Renderer {
         self.batches.clear();
 
         self.lay_out(scene.screens);
+        self.see_the_pictures(scene.screens);
         self.draw_ground(scene);
         self.set_all_rows(scene)?;
 
@@ -429,6 +430,14 @@ impl Renderer {
 
         for screen in screens {
             self.laid.push(Laid::of(screen, self.laid.last()));
+        }
+    }
+
+    fn see_the_pictures(&mut self, screens: &[Screen<'_>]) {
+        for shown in screens.iter().flat_map(|screen| &screen.view.pictures) {
+            if let Some(held) = self.pictures.get_mut(&shown.serial) {
+                held.seen = self.frame;
+            }
         }
     }
 
@@ -858,6 +867,10 @@ impl Renderer {
 
         if !self.pictures.contains_key(&shown.serial) {
             if self.pictures.len() == MOST_PICTURES {
+                self.drop_pictures_older_than(frame)?;
+            }
+
+            if self.pictures.len() == MOST_PICTURES {
                 return Ok(());
             }
 
@@ -880,11 +893,9 @@ impl Renderer {
             }
         }
 
-        let Some(held) = self.pictures.get_mut(&shown.serial) else {
+        let Some(held) = self.pictures.get(&shown.serial) else {
             return Ok(());
         };
-
-        held.seen = frame;
 
         let id = held.id;
         let start = self.loose.len();
