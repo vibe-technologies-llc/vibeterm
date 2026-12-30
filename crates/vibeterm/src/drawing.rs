@@ -306,6 +306,10 @@ impl Drawing {
             artist.stage.draw_again();
         }
 
+        if self.renderer.wants_another_frame() {
+            artist.stage.draw_again();
+        }
+
         Ok(())
     }
 

@@ -130,6 +130,11 @@ impl Stand {
         }
     }
 
+    fn write_in_a_larger_hand(&mut self, pixels: f32) {
+        self.hand.lettering = Lettering::of(pixels);
+        self.renderer.write_with(&self.fonts, &self.hand);
+    }
+
     fn try_draw(&mut self, shapes: &[Shape]) -> vibeterm_render::Result<Vec<[u8; 4]>> {
         self.terminal.look(&mut self.view, None);
 

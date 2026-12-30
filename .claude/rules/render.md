@@ -61,6 +61,9 @@ paths:
 - **`Atlas`** holds glyphs rasterized by `swash`, keyed by letter, manner and room. Coverage and colour (emoji)
   are pages apart. A full one drops the page least lately used, and with it the copies to it still waiting
   (`forget_what_was_put`), since those of one frame have no order between them.
+- **A frame that drops pages is set again**, up to `MOST_TRIES` times. The last try blanks what was set from a
+  dropped page and asks to be drawn again at once (`wants_another_frame`), at most `MOST_REDRAWS` times in a row, so
+  that a screen of more glyphs than the atlas holds does not spin.
 - **A picture is refused only where `MOST_PICTURES` are in sight**: what a frame does not show is let go of first.
 - **What a see-through window has under it is painted once.** The floor is cut out from under the cards, and padding
   of the theme's ground is left to the pane's, so it is as see-through as its cells.

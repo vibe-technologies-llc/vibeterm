@@ -10,7 +10,7 @@ use vibeterm_ui::{
     CARD_RADIUS, Icon, Lettered, Letters, Measure, Rect, Ruler, Shape, Size, Tint, Wear, Word,
     columns,
 };
-use vibeterm_vk::{Adapter, Batch, Clip, Look, Paint, Painted, Painter, PictureId, Quad};
+use vibeterm_vk::{Adapter, Batch, Clip, Look, Paint, Painted, Painter, PictureId, Quad, Sheet};
 use vibeterm_vt::{Attributes, Colours, CursorSeen, CursorShape, Shown, Span, View};
 
 use crate::{
@@ -27,6 +27,7 @@ use crate::{
 const LAYERS: usize = 3;
 const STILL: [f32; 2] = [0.0; 2];
 const MOST_TRIES: usize = 3;
+const MOST_REDRAWS: usize = 3;
 const FRAMES_UNSEEN: u64 = 600;
 const MOST_PICTURES: usize = 512;
 const MOST_PICTURE_BYTES: usize = 512 << 20;
@@ -254,6 +255,7 @@ pub struct Renderer {
     batches: Vec<Batch>,
     pictures: HashMap<u64, Held>,
     frame: u64,
+    unsettled_in_a_row: usize,
 }
 
 impl Renderer {
@@ -278,6 +280,7 @@ impl Renderer {
             batches: Vec::new(),
             pictures: HashMap::new(),
             frame: 0,
+            unsettled_in_a_row: 0,
         }
     }
 
@@ -302,6 +305,10 @@ impl Renderer {
         self.parts = hand.parts_of_a_pixel();
         self.scale = hand.scale;
         self.is_all_stale = true;
+    }
+
+    pub fn wants_another_frame(&self) -> bool {
+        (1..=MOST_REDRAWS).contains(&self.unsettled_in_a_row)
     }
 
     pub fn draw_all_again(&mut self) {
@@ -332,7 +339,7 @@ impl Renderer {
 
         let mut is_settled = false;
 
-        for _ in 0..MOST_TRIES {
+        for attempt in 1..=MOST_TRIES {
             if let Err(error) = self.compose(scene) {
                 self.clear_dropped_pages();
                 return Err(error);
@@ -341,6 +348,10 @@ impl Renderer {
             if !self.atlas.has_dropped() {
                 is_settled = true;
                 break;
+            }
+
+            if attempt == MOST_TRIES {
+                self.blank_what_was_dropped()?;
             }
 
             self.clear_dropped_pages();
@@ -357,10 +368,29 @@ impl Renderer {
         let painted = self.painter.paint(&look, &self.batches)?;
 
         self.is_all_stale = !is_settled;
+        self.unsettled_in_a_row = if is_settled {
+            0
+        } else {
+            self.unsettled_in_a_row.saturating_add(1)
+        };
         self.samples.end_a_frame();
         self.drop_pictures_unseen()?;
 
         Ok(painted)
+    }
+
+    fn blank_what_was_dropped(&mut self) -> Result<()> {
+        let count = self.first_loose() + self.loose.len();
+        let dropped = self.atlas.dropped();
+        let quads = self.painter.quads(count)?;
+
+        for quad in &mut quads[..count] {
+            if is_from_any(quad, dropped) {
+                *quad = Quad::NOTHING;
+            }
+        }
+
+        Ok(())
     }
 
     fn clear_dropped_pages(&mut self) {
@@ -1434,6 +1464,16 @@ fn outside(piece: Rect, hole: Rect) -> [Rect; 4] {
         Rect::new(piece.x, shared.y, before, shared.height),
         Rect::new(shared.right(), shared.y, after, shared.height),
     ]
+}
+
+fn is_from_any(quad: &Quad, pages: &[(Sheet, u32)]) -> bool {
+    let sheet = match quad.paint {
+        Paint::Coverage => Sheet::Coverage,
+        Paint::Coloured => Sheet::Coloured,
+        _ => return false,
+    };
+
+    pages.contains(&(sheet, quad.from[2] as u32))
 }
 
 fn write_prose(

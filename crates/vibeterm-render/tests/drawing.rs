@@ -891,6 +891,64 @@ fn a_see_through_card_with_a_ground_of_its_own_is_painted_once() {
 }
 
 #[test]
+fn a_scene_of_more_glyphs_than_the_atlas_holds_shows_no_wrong_letters_and_stops_asking() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+
+    let others: String = ('\u{410}'..='\u{45f}').collect();
+    let letters: String = ('!'..='~').chain('\u{c0}'..='\u{17f}').collect();
+
+    stand.write_in_a_larger_hand(300.0);
+    stand.write(b"\x1b[?25l");
+    stand.write(others.as_bytes());
+
+    let _ = stand.draw(&[]);
+
+    stand.write(b"\x1b[2J\x1b[H");
+    stand.write(letters.as_bytes());
+
+    let mut asked = Vec::new();
+    let mut crowded = Vec::new();
+
+    for _ in 0..8 {
+        crowded.push(stand.draw(&[]));
+        asked.push(stand.renderer.wants_another_frame());
+    }
+
+    stand.write(b"\x1b[2J\x1b[H");
+
+    let bare = stand.draw(&[]);
+    let asked_after_a_clearing = stand.renderer.wants_another_frame();
+
+    stand.write(&letters.as_bytes()[..3]);
+    stand.write_in_a_larger_hand(300.0);
+
+    let alone = stand.draw_whole(&[]);
+
+    stand.write(letters.as_bytes());
+
+    let _ = stand.draw(&[]);
+    let asked_of_another_crowd = stand.renderer.wants_another_frame();
+
+    for frame in &crowded {
+        let is_wrong = frame
+            .iter()
+            .zip(&alone)
+            .zip(&bare)
+            .any(|((pixel, alone), bare)| pixel != alone && pixel != bare);
+
+        assert!(!is_wrong);
+    }
+
+    assert!(alone != bare);
+    assert_eq!(asked[..2], [true, true]);
+    assert_eq!(asked[4..], [false; 4]);
+    assert!(!asked_after_a_clearing);
+    assert!(asked_of_another_crowd);
+}
+
+#[test]
 fn a_picture_past_the_most_is_drawn_once_those_no_longer_seen_are_let_go() {
     let Some(mut stand) = Stand::found() else {
         return;

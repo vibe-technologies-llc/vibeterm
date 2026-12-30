@@ -106,6 +106,10 @@ impl Atlas {
         painter.forget_what_was_put(sheet, page);
     }
 
+    pub fn dropped(&self) -> &[(Sheet, u32)] {
+        &self.dropped
+    }
+
     pub fn has_dropped(&self) -> bool {
         !self.dropped.is_empty()
     }
