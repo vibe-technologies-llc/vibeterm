@@ -15,7 +15,10 @@ paths:
 - **One pass, a handful of draws**: the ground, backgrounds, pictures below the text, glyphs, lines, pictures
   above it, the cursor, then the interface. Each `Batch` is instanced quads out of one storage buffer.
 - **Only the rows damaged are written again** into that buffer, which stays mapped. The whole frame is
-  drawn each time: at a terminal's cost that is cheaper than keeping old frames right.
+  drawn each time: at a terminal's cost that is cheaper than keeping old frames right. How many quads a row had is
+  remembered (`filled`), so what is past them is not blanked again: the buffer lies across the bus.
+- **A row is set only as far as it was written**, and what its cells wear is worked out once for a stretch that wears the
+  same (`Worn`).
 - **Text is blended in linear light** with a correction for its weight, so it is as heavy light on dark as
   dark on light; so a glyph's `Quad` says the colour behind it. Grey antialiasing only, since a compositor
   may scale or turn what we draw.
@@ -53,6 +56,8 @@ paths:
 - **`Atlas`** holds glyphs rasterized by `swash`, keyed by letter, manner and room. Coverage and colour (emoji)
   are pages apart. A full one drops the page least lately used, and with it the copies to it still waiting
   (`forget_what_was_put`), since those of one frame have no order between them.
+- **A letter's slot is found without hashing it**: ASCII in a table, others in a small one by place (`Recent`), behind which
+  stands the map whose hasher no program can play with.
 - **A `Typeface` is all that is chosen of a font**: its family, others for bold and italic (`Styles`), the weights, the
   features and what to fall back on first. With a feature asked for, a letter alone is shaped too, since that is where `zero` and
   its like show.

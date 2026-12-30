@@ -155,6 +155,10 @@ impl Row {
         &self.cells
     }
 
+    pub fn written(&self) -> &[Cell] {
+        &self.cells[..self.written]
+    }
+
     pub fn goes_on(&self) -> bool {
         self.goes_on
     }

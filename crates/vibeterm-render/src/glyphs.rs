@@ -17,13 +17,15 @@ const MANNERS: usize = 4;
 const NOT_A_LETTER: &str = "\u{fffd}";
 
 type Kept = Option<Slot>;
+type Lettered = (char, Manner, Room);
 type Joined = Option<Arc<[(u16, Kept)]>>;
 
 pub struct Glyphs {
     fonts: Arc<Fonts>,
     typesetter: Typesetter,
     ascii: Vec<Option<Kept>>,
-    letters: HashMap<(char, Manner, Room), Kept>,
+    letters: HashMap<Lettered, Kept>,
+    recent: Recent,
     signs: HashMap<(u16, Manner, u8), Kept>,
     clusters: HashMap<(Box<str>, Manner, Room), Kept>,
     icons: HashMap<(Icon, u32), Kept>,
@@ -52,6 +54,34 @@ impl Room {
     }
 }
 
+#[derive(Default)]
+struct Recent(Vec<Option<(Lettered, Kept)>>);
+
+impl Recent {
+    const PLACES: usize = 1 << 10;
+
+    fn place_of((letter, manner, room): Lettered) -> usize {
+        const APART: usize = 331;
+
+        (letter as usize + APART * (manner as usize * 3 + room as usize)) % Self::PLACES
+    }
+
+    fn get(&self, key: &Lettered) -> Option<Kept> {
+        self.0
+            .get(Self::place_of(*key))?
+            .filter(|(held, _)| held == key)
+            .map(|(_, kept)| kept)
+    }
+
+    fn keep(&mut self, key: Lettered, kept: Kept) {
+        if self.0.is_empty() {
+            self.0.resize(Self::PLACES, None);
+        }
+
+        self.0[Self::place_of(key)] = Some((key, kept));
+    }
+}
+
 pub struct Setting<'a> {
     pub atlas: &'a mut Atlas,
     pub painter: &'a mut Painter,
@@ -64,6 +94,7 @@ impl Glyphs {
             typesetter: Typesetter::new(typeface, lettering),
             ascii: vec![None; ASCII * MANNERS],
             letters: HashMap::new(),
+            recent: Recent::default(),
             signs: HashMap::new(),
             clusters: HashMap::new(),
             icons: HashMap::new(),
@@ -86,6 +117,7 @@ impl Glyphs {
             }
         }
 
+        self.recent = Recent::default();
         self.letters.retain(|_, kept| !is_there(kept));
         self.signs.retain(|_, kept| !is_there(kept));
         self.clusters.retain(|_, kept| !is_there(kept));
@@ -95,6 +127,19 @@ impl Glyphs {
                 .as_ref()
                 .is_none_or(|joined| !joined.iter().any(|(_, kept)| is_there(kept)))
         });
+    }
+
+    pub fn known_plain(
+        &self,
+        letter: char,
+        manner: Manner,
+        with: &mut Setting<'_>,
+    ) -> Option<Kept> {
+        if !letter.is_ascii() {
+            return None;
+        }
+
+        self.ascii[manner as usize * ASCII + letter as usize].map(|kept| touched(kept, with))
     }
 
     pub fn letter(
@@ -107,13 +152,19 @@ impl Glyphs {
         let place = letter
             .is_ascii()
             .then_some(manner as usize * ASCII + letter as usize);
-        let kept = match place {
+        let key = (letter, manner, room);
+        let recent = match place {
             Some(place) => self.ascii[place],
-            None => self.letters.get(&(letter, manner, room)).copied(),
+            None => self.recent.get(&key),
         };
 
-        if let Some(kept) = kept {
+        if let Some(kept) = recent {
             return touched(kept, with);
+        }
+
+        if let Some(kept) = self.letters.get(&key) {
+            self.recent.keep(key, *kept);
+            return touched(*kept, with);
         }
 
         let set = self.set(letter.encode_utf8(&mut [0; 4]), manner, room, with);
@@ -122,7 +173,7 @@ impl Glyphs {
             Some(place) => self.ascii[place] = Some(set),
 
             None => {
-                self.letters.insert((letter, manner, room), set);
+                self.letters.insert(key, set);
             }
         }
 

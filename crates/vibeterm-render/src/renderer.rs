@@ -233,6 +233,7 @@ pub struct Renderer {
     parts: f32,
     scale: f32,
     laid: Vec<Laid>,
+    filled: Vec<[usize; LAYERS]>,
     is_all_stale: bool,
     row: RowQuads,
     loose: Vec<Quad>,
@@ -256,6 +257,7 @@ impl Renderer {
             parts: hand.parts_of_a_pixel(),
             scale: hand.scale,
             laid: Vec::new(),
+            filled: Vec::new(),
             is_all_stale: true,
             row: RowQuads::default(),
             loose: Vec::new(),
@@ -424,8 +426,16 @@ impl Renderer {
     }
 
     fn set_all_rows(&mut self, scene: &Scene<'_>) -> Result<()> {
+        let rows = self.laid.iter().map(|laid| laid.rows).sum();
+        let mut first_row = 0;
+
+        self.filled.resize(rows, [0; LAYERS]);
+
         for (place, screen) in scene.screens.iter().enumerate() {
-            self.set_rows(self.laid[place], screen, scene)?;
+            let laid = self.laid[place];
+
+            self.set_rows(laid, first_row, screen, scene)?;
+            first_row += laid.rows;
         }
 
         Ok(())
@@ -480,7 +490,13 @@ impl Renderer {
         self.batch(start, None, None, STILL);
     }
 
-    fn set_rows(&mut self, laid: Laid, screen: &Screen<'_>, scene: &Scene<'_>) -> Result<()> {
+    fn set_rows(
+        &mut self,
+        laid: Laid,
+        first_row: usize,
+        screen: &Screen<'_>,
+        scene: &Scene<'_>,
+    ) -> Result<()> {
         let metrics = self.metrics();
         let height = metrics.cell.height.get() as f32;
         let columns = laid.columns;
@@ -511,6 +527,7 @@ impl Renderer {
                 .set(seen, screen.view, &at, &mut self.cells, &mut with);
 
             let quads = self.painter.quads(count)?;
+            let filled = &mut self.filled[first_row + row];
 
             for (layer, set) in [&self.row.backs, &self.row.glyphs, &self.row.lines]
                 .into_iter()
@@ -520,8 +537,11 @@ impl Renderer {
                 let place = &mut quads[start..start + columns];
                 let taken = set.len().min(columns);
 
+                let stale = if is_all { columns } else { filled[layer] };
+
                 place[..taken].copy_from_slice(&set[..taken]);
-                place[taken..].fill(Quad::NOTHING);
+                place[taken..stale.max(taken)].fill(Quad::NOTHING);
+                filled[layer] = taken;
             }
         }
 

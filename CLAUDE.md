@@ -80,7 +80,8 @@ What the layering protects:
 - `cargo run -- doctor` says what the compositor, the GPU and the fonts offer. An agent's shell does
   not inherit the desktop session: set `WAYLAND_DISPLAY` to the socket in `$XDG_RUNTIME_DIR` first.
 - `cargo run -- themes`, `cargo run -- config`: the themes, and the settings in effect.
-- `cargo run --release -- latency` times keys to their presentation; `cargo bench -p vibeterm-vt` the parser.
+- `cargo run --release -- latency` times keys to their presentation; `cargo bench -p vibeterm-vt` the parser
+  and the scrollback, `cargo bench -p vibeterm-render` a frame.
 - The build runs `slangc` (Arch's `shader-slang`); `SLANGC` names one that is not on the path.
 - **To try a change, never run it in the person's session**: `kwin_wayland --virtual --socket NAME` hosts one
   unseen. Give vibeterm an `XDG_CONFIG_HOME` that is absolute, or it writes to the real settings, and a

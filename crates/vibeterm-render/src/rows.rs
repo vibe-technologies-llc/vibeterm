@@ -2,7 +2,7 @@ use vibeterm_core::Rgb;
 use vibeterm_font::{Manner, Metrics};
 use vibeterm_ui::{Wear, contrast, mixed};
 use vibeterm_vk::{Paint, Quad, Sheet};
-use vibeterm_vt::{Attributes, Highlight, Reason, RowSeen, Span, Underline, View};
+use vibeterm_vt::{Attributes, Cell, Colour, Highlight, Reason, RowSeen, Span, Underline, View};
 
 use crate::{
     atlas::Slot,
@@ -32,6 +32,46 @@ pub struct Placing<'a> {
     pub selection: Rgb,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Worn {
+    foreground: Colour,
+    background: Colour,
+    attributes: Attributes,
+    ink: Ink,
+    manner: Manner,
+    has_lines: bool,
+    is_hidden: bool,
+}
+
+impl Worn {
+    fn by(cell: &Cell, view: &View) -> Self {
+        let Cell {
+            foreground,
+            background,
+            attributes,
+            ..
+        } = *cell;
+
+        Self {
+            foreground,
+            background,
+            attributes,
+            ink: inked(cell, &view.colours, view.is_inverse),
+            manner: manner_of(attributes),
+            has_lines: attributes.underline() != Underline::None
+                || attributes.has(Attributes::STRUCK)
+                || attributes.has(Attributes::OVERLINED),
+            is_hidden: attributes.has(Attributes::HIDDEN),
+        }
+    }
+
+    fn is_the_same_on(&self, cell: &Cell) -> bool {
+        self.foreground == cell.foreground
+            && self.background == cell.background
+            && self.attributes == cell.attributes
+    }
+}
+
 impl RowQuads {
     pub fn set(
         &mut self,
@@ -50,16 +90,27 @@ impl RowQuads {
 
         let ground = screen_ground(view);
         let joins = glyphs.joins();
+        let is_highlighted = !seen.highlights.is_empty();
+        let cells = if is_highlighted {
+            seen.row.cells()
+        } else {
+            seen.row.written()
+        };
+
+        let mut worn = Worn::by(&Cell::BLANK, view);
         let mut joined_until = 0;
         let mut apart_until = 0;
 
-        for (column, cell) in (0..).zip(seen.row.cells()) {
-            let (ink, is_pointed) = highlighted(
-                inked(cell, &view.colours, view.is_inverse),
-                column,
-                &seen.highlights,
-                at,
-            );
+        for (column, cell) in (0..).zip(cells) {
+            if !worn.is_the_same_on(cell) {
+                worn = Worn::by(cell, view);
+            }
+
+            let (ink, is_pointed) = if is_highlighted {
+                highlighted(worn.ink, column, &seen.highlights, at)
+            } else {
+                (worn.ink, false)
+            };
             let x = at.x + f32::from(column) * width;
 
             if ink.behind != ground {
@@ -68,20 +119,24 @@ impl RowQuads {
 
             let more = seen.row.more(column);
 
-            self.line(
-                cell.attributes,
-                more.map_or(ink.letter, |more| {
-                    view.colours.resolved(more.underline, ink.letter)
-                }),
-                is_pointed,
-                x,
-                at,
-            );
+            if worn.has_lines || is_pointed {
+                self.line(
+                    cell.attributes,
+                    more.map_or(ink.letter, |more| {
+                        view.colours.resolved(more.underline, ink.letter)
+                    }),
+                    is_pointed,
+                    x,
+                    at,
+                );
+            }
 
-            if is_blank(seen, column)
+            let joined = more.map_or("", |more| more.joined.as_str());
+
+            if cell.letter == ' ' && joined.is_empty()
                 || cell.letter == vibeterm_vt::PLACEHOLDER
                 || matches!(cell.span, Span::SecondHalf | Span::LeftForTheNextRow)
-                || cell.attributes.has(Attributes::HIDDEN)
+                || worn.is_hidden
                 || column < joined_until
             {
                 continue;
@@ -94,7 +149,7 @@ impl RowQuads {
             if let Some(run) = run {
                 let end = column + run.len() as u16;
 
-                if let Some(joined) = glyphs.joined(&run, manner_of(cell.attributes), with) {
+                if let Some(joined) = glyphs.joined(&run, worn.manner, with) {
                     joined_until = end;
 
                     for (place, slot) in joined.iter() {
@@ -112,17 +167,20 @@ impl RowQuads {
                 apart_until = end;
             }
 
-            let slot = glyphs.cluster(
-                cell.letter,
-                more.map_or("", |more| more.joined.as_str()),
-                manner_of(cell.attributes),
-                match cell.span {
+            let known = if joined.is_empty() {
+                glyphs.known_plain(cell.letter, worn.manner, with)
+            } else {
+                None
+            };
+            let slot = known.unwrap_or_else(|| {
+                let room = match cell.span {
                     Span::Two => Room::TwoCells,
                     _ if is_blank(seen, column + 1) => Room::OneCellAndABlankOne,
                     _ => Room::OneCell,
-                },
-                with,
-            );
+                };
+
+                glyphs.cluster(cell.letter, joined, worn.manner, room, with)
+            });
 
             if let Some(slot) = slot {
                 self.glyphs
