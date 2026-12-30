@@ -28,9 +28,6 @@ What a program or a file printed can do:
 
 What is left behind:
 
-- [S] A keyboard told not to repeat while a key is held (`RepeatInfo` with a rate of 0) forgets the key, or the window
-  thread spins until it is let go of.
-- [S] `WpViewporter` and `WpPresentation` are destroyed with their window, as all else is, since the connection outlives it.
 - [S] What is held is let go of when a touch is cancelled, the tab changes or the focus goes: the landing stays drawn, a
   slider's value is seen and never written, and a stepper or a selection past the edge runs on.
 - [S] A refused `hand_over` gives back the news it was given, or a tab dropped on a window just closing never hears that its
@@ -73,11 +70,6 @@ The interface, the settings and the desktop:
   shifted sign (`ctrl+shift+=` over `ctrl+plus`).
 - [S] The panel sets all that the file can (`font.size` to 144, more than 100 000 lines), and has a place for `[send]` and
   `[hosts]`. The test of `PLACES` passes over `send` only because it is empty.
-- [S] A chord with Ctrl, Alt or Super never goes through compose: a dead key eats it, and one struck before Ctrl+C makes a ć.
-- [S] What the compositor says of a drop's action is kept, and `finish` sent only after a copy or a move. Without one it is an
-  error of the protocol, which ends every window.
-- [S] A tab's drag forgets whether the one before it was wanted (`is_wanted`), and a seat that loses its pointer or its keyboard
-  forgets where they were.
 - [S] The socket of `joining` is trusted only in a folder that is ours and closed to others, as the copies of the scrollback
   are.
 
