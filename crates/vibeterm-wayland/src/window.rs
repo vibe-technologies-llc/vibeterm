@@ -229,7 +229,12 @@ impl Window {
         let viewport = globals
             .bind::<WpViewporter, _, _>(&handle, 1..=1, ())
             .ok()
-            .map(|viewporter| viewporter.get_viewport(&surface, &handle, ()));
+            .map(|viewporter| {
+                let viewport = viewporter.get_viewport(&surface, &handle, ());
+
+                viewporter.destroy();
+                viewport
+            });
 
         if viewport.is_some()
             && let Ok(scales) = globals.bind::<WpFractionalScaleManagerV1, _, _>(&handle, 1..=1, ())
@@ -655,6 +660,10 @@ impl Drop for Window {
 
         if let Some(viewport) = &self.canvas.viewport {
             viewport.destroy();
+        }
+
+        if let Some(presentation) = &self.canvas.presentation {
+            presentation.destroy();
         }
 
         if let Some(veil) = &self.canvas.veil {
