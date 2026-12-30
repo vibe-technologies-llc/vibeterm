@@ -3,10 +3,14 @@ use std::{
     ffi::{OsStr, OsString},
     fs, io,
     io::{Read, Write},
+    mem,
     os::fd::{AsFd, BorrowedFd, OwnedFd},
     path::{Path, PathBuf},
-    process::Child,
-    sync::atomic::{AtomicBool, Ordering},
+    process::{Child, ExitStatus},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -26,6 +30,7 @@ use vibeterm_core::{CellSize, GridSize};
 use crate::{
     Error, Result,
     front::process_file,
+    reap,
     sandbox::{is_sandboxed, start_on_the_host},
     signals,
 };
@@ -75,11 +80,17 @@ impl Program {
     }
 }
 
+enum Kept {
+    Live(Child),
+    Ended(ExitStatus),
+    Left,
+}
+
 pub struct Session {
     pty: Pty,
     leader: Pid,
-    child: Mutex<Child>,
-    exited: OwnedFd,
+    child: Mutex<Kept>,
+    exited: Arc<OwnedFd>,
     woken: OwnedFd,
     unwritten: Mutex<Vec<u8>>,
     is_hung_up: AtomicBool,
@@ -165,8 +176,8 @@ impl Session {
         Ok(Self {
             pty,
             leader,
-            child: Mutex::new(child),
-            exited: pidfd_open(leader, PidfdFlags::empty()).map_err(watch_error)?,
+            child: Mutex::new(Kept::Live(child)),
+            exited: Arc::new(pidfd_open(leader, PidfdFlags::empty()).map_err(watch_error)?),
             woken: eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)
                 .map_err(watch_error)?,
             unwritten: Mutex::new(Vec::new()),
@@ -180,8 +191,16 @@ impl Session {
             .map_err(|source| Error::Resize { source })
     }
 
+    pub fn is_hung_up(&self) -> bool {
+        self.is_hung_up.load(Ordering::Acquire)
+    }
+
     pub fn read(&self, into: &mut [u8]) -> Result<usize> {
         loop {
+            if self.is_hung_up() {
+                return Ok(0);
+            }
+
             match (&self.pty).read(into) {
                 Ok(length) => return Ok(length),
                 Err(error) if is_the_end(&error) => return Ok(0),
@@ -189,11 +208,15 @@ impl Session {
                 Err(source) => return Err(Error::Read { source }),
             }
 
-            if self.is_hung_up.load(Ordering::Acquire) {
+            if self.is_hung_up() {
                 return Ok(0);
             }
 
             if !self.wait_for_more()? {
+                if self.is_hung_up() {
+                    return Ok(0);
+                }
+
                 return match (&self.pty).read(into) {
                     Ok(length) => Ok(length),
                     Err(_) => Ok(0),
@@ -212,7 +235,7 @@ impl Session {
         let mut watched = [
             PollFd::new(&self.pty, wanted),
             PollFd::new(&self.woken, PollFlags::IN),
-            PollFd::new(&self.exited, PollFlags::IN),
+            PollFd::new(&*self.exited, PollFlags::IN),
         ];
 
         match poll(&mut watched, None) {
@@ -229,6 +252,10 @@ impl Session {
 
         if !woken.is_empty() {
             let _ = rustix::io::read(&self.woken, &mut [0_u8; 8]);
+        }
+
+        if self.is_hung_up() {
+            return Ok(false);
         }
 
         if pty.contains(PollFlags::OUT) {
@@ -336,21 +363,70 @@ impl Session {
     }
 
     pub fn bury(&self) {
-        let _ = self.child.lock().wait();
+        let left = {
+            let mut kept = self.child.lock();
+
+            match mem::replace(&mut *kept, Kept::Left) {
+                Kept::Live(mut child) => match child.try_wait() {
+                    Ok(Some(status)) => {
+                        *kept = Kept::Ended(status);
+                        None
+                    }
+
+                    Ok(None) => Some(child),
+                    Err(_) => None,
+                },
+
+                Kept::Ended(status) => {
+                    *kept = Kept::Ended(status);
+                    None
+                }
+
+                Kept::Left => None,
+            }
+        };
+
+        if let Some(child) = left {
+            reap::leave(child, Arc::clone(&self.exited));
+        }
     }
 
     pub fn code_it_ended_with(&self, within: Duration) -> Option<i32> {
-        let mut watched = [PollFd::new(&self.exited, PollFlags::IN)];
+        match &*self.child.lock() {
+            Kept::Ended(status) => return status.code(),
+            Kept::Left => return None,
+            Kept::Live(_) => {}
+        }
+
+        let mut watched = [PollFd::new(&*self.exited, PollFlags::IN)];
         let within = Timespec::try_from(within).ok()?;
 
-        match poll(&mut watched, Some(&within)) {
-            Ok(1..) => self.child.lock().try_wait().ok()??.code(),
-            _ => None,
+        if !matches!(poll(&mut watched, Some(&within)), Ok(1..)) {
+            return None;
         }
+
+        let mut kept = self.child.lock();
+
+        let Kept::Live(child) = &mut *kept else {
+            return match &*kept {
+                Kept::Ended(status) => status.code(),
+                Kept::Left | Kept::Live(_) => None,
+            };
+        };
+        let status = child.try_wait().ok()??;
+
+        *kept = Kept::Ended(status);
+        status.code()
     }
 
     fn wake(&self) {
         let _ = rustix::io::write(&self.woken, &1_u64.to_ne_bytes());
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.bury();
     }
 }
 
@@ -381,16 +457,18 @@ fn told(grid: GridSize, cell: CellSize) -> Size {
 mod tests {
     use std::{
         ffi::OsStr,
+        fs,
         num::NonZeroU32,
         path::PathBuf,
         thread,
         time::{Duration, Instant},
     };
 
+    use rustix::process::{Pid, Signal, kill_process};
     use vibeterm_core::{CellSize, GridSize};
 
     use super::{NO_DEVICE_SELECT, Program, Session, told_to_us_alone};
-    use crate::Error;
+    use crate::{Error, front::process_file};
 
     const CELL: CellSize = CellSize {
         width: NonZeroU32::new(9).unwrap(),
@@ -666,5 +744,139 @@ mod tests {
         while session.read(&mut greeting).unwrap() > 0 {}
 
         session.bury();
+    }
+
+    fn read_greeting(session: &Session, expected: &[u8]) {
+        let mut greeting = vec![0; expected.len()];
+        let mut read = 0;
+
+        while read < greeting.len() {
+            read += session.read(&mut greeting[read..]).unwrap();
+        }
+
+        assert_eq!(greeting, expected);
+    }
+
+    fn threads_of_this_process() -> usize {
+        fs::read_to_string("/proc/self/status")
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("Threads:"))
+            .and_then(|count| count.trim().parse().ok())
+            .unwrap()
+    }
+
+    fn state_of(process: Pid) -> Option<String> {
+        fs::read_to_string(process_file(process, "status"))
+            .ok()?
+            .lines()
+            .find_map(|line| line.strip_prefix("State:"))
+            .map(|state| state.trim().to_owned())
+    }
+
+    fn wait_until_gone(process: Pid, within: Duration) -> bool {
+        let begun = Instant::now();
+
+        while begun.elapsed() < within {
+            if !process_file(process, "status").exists() {
+                return true;
+            }
+
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        !process_file(process, "status").exists()
+    }
+
+    #[test]
+    fn reading_ends_promptly_after_hang_up_though_a_deaf_program_writes_for_ever() {
+        let session = started("trap '' HUP; echo ready; exec yes");
+        let leader = session.leader();
+
+        read_greeting(&session, b"ready\r\n");
+
+        let mut buffer = [0; 64];
+
+        assert!(session.read(&mut buffer).unwrap() > 0);
+
+        session.hang_up();
+
+        let after = session.read(&mut buffer).unwrap();
+
+        drop(session);
+
+        assert_eq!(after, 0, "read kept returning bytes after hang_up");
+        assert!(wait_until_gone(leader, Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn a_silent_deaf_child_is_neither_killed_nor_waited_for_and_is_reaped_when_it_ends_later() {
+        let session = started("trap '' HUP; echo ready; exec sleep 30");
+        let leader = session.leader();
+
+        read_greeting(&session, b"ready\r\n");
+
+        let begun = Instant::now();
+
+        session.hang_up();
+        session.bury();
+        drop(session);
+
+        assert!(begun.elapsed() < Duration::from_secs(5));
+
+        let state = state_of(leader);
+
+        assert!(
+            state
+                .as_deref()
+                .is_some_and(|state| !state.starts_with('Z')),
+            "state was {state:?}"
+        );
+
+        let _ = kill_process(leader, Signal::TERM);
+
+        assert!(wait_until_gone(leader, Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn many_deaf_children_share_one_reaper_thread_that_exits_when_idle() {
+        let before = threads_of_this_process();
+        let mut leaders = Vec::new();
+
+        for _ in 0..4 {
+            let session = started("trap '' HUP; echo ready; exec sleep 30");
+
+            read_greeting(&session, b"ready\r\n");
+            leaders.push(session.leader());
+            session.hang_up();
+            session.bury();
+        }
+
+        assert!(threads_of_this_process() <= before + 1);
+
+        for &leader in &leaders {
+            let state = state_of(leader);
+
+            assert!(
+                state
+                    .as_deref()
+                    .is_some_and(|state| !state.starts_with('Z')),
+                "state was {state:?}"
+            );
+
+            let _ = kill_process(leader, Signal::TERM);
+        }
+
+        for leader in leaders {
+            assert!(wait_until_gone(leader, Duration::from_secs(5)));
+        }
+
+        let begun = Instant::now();
+
+        while threads_of_this_process() > before && begun.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        assert_eq!(threads_of_this_process(), before);
     }
 }

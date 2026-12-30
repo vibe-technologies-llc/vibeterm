@@ -10,7 +10,9 @@ paths:
 
 - **`Session` is a child on a pseudo-terminal.** Its size is told before the child starts, in cells and
   pixels, so a program that asks at once is answered right. It ends when its child does, though something
-  else still holds the terminal.
+  else still holds the terminal. Once hung up, `Session::read` stops at once, and a child that lives on
+  is left to one shared reaper (`reap::leave`) that waits on its pidfd until it ends, so the pseudo-terminal
+  and the pane can be dropped without leaving a thread or a zombie behind.
 - **A child is told `TERM=xterm-256color`, `COLORTERM=truecolor` and its `TERM_PROGRAM`**, and inherits
   the rest but the activation token. That `TERM` has an entry on every host one can `ssh` to; what vibeterm
   does beyond it is found by asking the terminal. An entry of our own was weighed and passed over: it
@@ -22,7 +24,7 @@ paths:
   `give_none_ignored` puts one over each ignored signal.
 
 - **Who is in front is asked of the kernel** (`InFront`), never of the title or the output: the group that has the terminal
-  and its children, by `/proc`. A name can be taken by anyone, so a password's prompt is believed only of a process whose
+  and every thread's children, by `/proc`. A name can be taken by anyone, so a password's prompt is believed only of a process whose
   effective user is root (`who_may_ask_for_a_password`), with echo off and signals on. The owner of its folder in `/proc` proves
   nothing, since a process that forbids being dumped is shown as root's.
 - **Ctrl with Backspace or Delete deletes a word, of a path one piece** (`deletes_a_word_by`), since fish takes the whole

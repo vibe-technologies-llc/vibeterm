@@ -52,6 +52,8 @@ A pseudo-terminal alone carries some 590 MB a second, so nothing can come much f
   the other parses, at most half a MiB apart. What a key brings back is short, so it is parsed where it was read and
   waits for no other thread. The one that parses looks for more for a moment before it sleeps, and sleeps for good
   once the flood is over.
+- *One reaper when a hung-up child lives on* (`reap::leave`), started only while one does and gone once none is left:
+  waits on their pidfds with `poll` and no timer, so a closed pane keeps neither a thread nor its terminal and leaves no zombie.
 - *The render thread* (`Artist`) takes the lock, copies the damaged rows into its `View`, lets go, and then
   builds and presents.
 - *One seeker a window* (`Seeker`) looks at the file system for it: whether a path is there, what opens it, the hosts of ssh. A

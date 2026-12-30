@@ -1,6 +1,7 @@
 mod error;
 mod front;
 mod marks;
+mod reap;
 mod sandbox;
 mod session;
 mod signals;
