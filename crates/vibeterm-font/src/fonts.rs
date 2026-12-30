@@ -227,7 +227,8 @@ impl Fonts {
         before: &[String],
     ) -> Option<Arc<Face>> {
         let coverage = self.coverage.get_or_init(|| self.read_coverage());
-        let wants_colour = letters.contains('\u{fe0f}') || letters.chars().any(is_an_emoji);
+        let wants_colour = !letters.contains('\u{fe0e}')
+            && (letters.contains('\u{fe0f}') || letters.chars().any(is_an_emoji));
         let wanted: Vec<u32> = letters
             .chars()
             .filter(|letter| !is_ignorable(*letter))
@@ -685,9 +686,14 @@ mod tests {
         assert_ne!(super::spelled("Hack"), super::spelled("Hack Nerd Font"));
     }
 
-    use std::{env, fs, process, sync::Arc};
+    use std::{
+        env, fs,
+        path::PathBuf,
+        process,
+        sync::{Arc, OnceLock},
+    };
 
-    use super::{Fonts, Styles, Weights};
+    use super::{Coverage, Fonts, Installed, Styles, Weights};
     use crate::{Error, Manner};
 
     fn is_required() -> bool {
@@ -828,6 +834,91 @@ mod tests {
             assert!(Arc::ptr_eq(one.face(manner), other.face(manner)));
             assert!(other.has(one.face(manner)));
         }
+    }
+
+    fn a_font_found() -> Option<Vec<u8>> {
+        match Fonts::installed().monospace() {
+            Ok(typeface) => Some(typeface.face(Manner::Plain).data().to_vec()),
+
+            Err(_) => {
+                assert!(!is_required());
+                None
+            }
+        }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let folder = env::temp_dir().join(format!("vibeterm-{name}-{}", process::id()));
+
+        fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    fn installed_as(family: &str, path: PathBuf) -> Installed {
+        Installed {
+            path,
+            index: 0,
+            families: vec![family.to_owned()],
+            weight: 400,
+            is_slanted: false,
+            is_monospaced: true,
+        }
+    }
+
+    fn knowing(installed: Vec<Installed>, coverage: Vec<Coverage>) -> Fonts {
+        Fonts {
+            installed,
+            coverage: OnceLock::from(coverage),
+            ..Fonts::default()
+        }
+    }
+
+    fn covering_the_letters(is_coloured: bool) -> Coverage {
+        Coverage {
+            ranges: vec![(0x20, 0x2fff)],
+            is_coloured,
+        }
+    }
+
+    #[test]
+    fn a_letter_asked_for_without_colour_is_looked_for_in_a_font_without_it() {
+        let Some(font) = a_font_found() else {
+            return;
+        };
+        let folder = scratch("colourless");
+        let plain = folder.join("plain.ttf");
+        let coloured = folder.join("coloured.ttf");
+
+        fs::write(&plain, &font).unwrap();
+        fs::write(&coloured, &font).unwrap();
+
+        let taken = |letters: &str, is_there_a_plain_one: bool| {
+            let mut installed = vec![installed_as("Coloured", coloured.clone())];
+            let mut coverage = vec![covering_the_letters(true)];
+
+            if is_there_a_plain_one {
+                installed.push(installed_as("Plain", plain.clone()));
+                coverage.push(covering_the_letters(false));
+            }
+
+            let fonts = knowing(installed, coverage);
+
+            fonts.covering(letters, Manner::Plain, false, &[]).unwrap();
+
+            let place = fonts.read.lock().keys().next().unwrap().0;
+
+            fonts.installed[place].families[0].clone()
+        };
+
+        assert_eq!(taken("\u{26a1}", true), "Coloured");
+        assert_eq!(taken("\u{26a1}\u{fe0f}", true), "Coloured");
+        assert_eq!(taken("\u{26a1}\u{fe0e}", true), "Plain");
+        assert_eq!(taken("\u{a9}", true), "Plain");
+        assert_eq!(taken("\u{a9}\u{fe0f}", true), "Coloured");
+        assert_eq!(taken("\u{a9}\u{fe0e}", true), "Plain");
+        assert_eq!(taken("\u{26a1}\u{fe0e}", false), "Coloured");
+
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
