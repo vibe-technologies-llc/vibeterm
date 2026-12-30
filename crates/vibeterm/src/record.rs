@@ -1,7 +1,7 @@
 use std::{
     env,
     ffi::OsStr,
-    fs::{self, DirBuilder, File, OpenOptions},
+    fs::{self, DirBuilder, File, OpenOptions, TryLockError},
     io::{self, Read, Write},
     num::NonZeroU16,
     os::unix::{
@@ -30,6 +30,8 @@ pub const VERSION: u32 = 1;
 pub const KEPT_FOR: Duration = Duration::from_secs(10);
 
 const DEBOUNCE: Duration = Duration::from_secs(1);
+const LONGEST_WAIT_FOR_THE_HOLD: Duration = Duration::from_millis(100);
+const ASKS_FOR_THE_HOLD_EVERY: Duration = Duration::from_millis(5);
 
 const MOST_BYTES: u64 = 256 * 1024;
 const MOST_WINDOWS: usize = 32;
@@ -352,6 +354,39 @@ fn feed(hash: &mut u64, bytes: &[u8]) {
     *hash = hash.wrapping_mul(FNV_PRIME);
 }
 
+pub fn held(path: &Path) -> Option<File> {
+    let folder = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)?;
+
+    held_in(&folder, path)
+}
+
+fn held_in(folder: &Path, path: &Path) -> Option<File> {
+    let name = path.file_stem()?.to_str()?;
+    let hold = folder
+        .is_absolute()
+        .then(|| folder.join(format!("vibeterm-{name}.lock")))?;
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(FILE_MODE)
+        .open(hold)
+        .ok()?;
+    let until = Instant::now() + LONGEST_WAIT_FOR_THE_HOLD;
+
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Some(file),
+
+            Err(TryLockError::WouldBlock) if Instant::now() < until => {
+                thread::sleep(ASKS_FOR_THE_HOLD_EVERY);
+            }
+
+            Err(_) => return None,
+        }
+    }
+}
+
 pub fn read(path: &Path) -> Result<Option<Record>, Fault> {
     let file = match File::open(path) {
         Ok(file) => file,
@@ -580,10 +615,11 @@ struct Shared {
 pub struct Recorder {
     shared: Arc<(Mutex<Shared>, Condvar)>,
     writer: Mutex<Option<JoinHandle<()>>>,
+    hold: Mutex<Option<File>>,
 }
 
 impl Recorder {
-    pub fn start(path: PathBuf, enabled: bool) -> Self {
+    pub fn start(path: PathBuf, hold: File, enabled: bool) -> Self {
         let shared = Arc::new((
             Mutex::new(Shared {
                 enabled,
@@ -601,6 +637,7 @@ impl Recorder {
         Self {
             shared,
             writer: Mutex::new(Some(writer)),
+            hold: Mutex::new(Some(hold)),
         }
     }
 
@@ -664,6 +701,8 @@ impl Recorder {
         if let Some(writer) = self.writer.lock().take() {
             let _ = writer.join();
         }
+
+        self.hold.lock().take();
     }
 }
 
@@ -773,7 +812,7 @@ mod tests {
     use super::{
         DEEPEST_SPLIT, Direction, FILE_MODE, FOLDER_MODE, Fault, KEPT_FOR, MOST_BYTES, MOST_PANES,
         MOST_TABS, MOST_WINDOWS, Record, SavedSplit, SavedTab, SavedWindow, Tracker, VERSION,
-        path_for, read, write,
+        held_in, path_for, read, write,
     };
     use crate::house::WindowId;
 
@@ -1080,6 +1119,26 @@ kind = "one"
         tracker.close(second, None, now + Duration::from_secs(4));
 
         assert_eq!(tracker.snapshot().windows.len(), 2);
+    }
+
+    #[test]
+    fn only_one_process_at_a_time_holds_the_record() {
+        let folder = env::temp_dir().join(format!("vibeterm-hold-{}", process::id()));
+
+        fs::create_dir_all(&folder).unwrap();
+
+        let path = Path::new("/state/windows-1.toml");
+        let first = held_in(&folder, path);
+
+        assert!(first.is_some());
+        assert!(held_in(&folder, path).is_none());
+        assert!(held_in(&folder, Path::new("/state/windows-2.toml")).is_some());
+
+        drop(first);
+
+        assert!(held_in(&folder, path).is_some());
+
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

@@ -168,6 +168,7 @@ struct App {
     restored: Option<SavedWindow>,
     has_started: bool,
     record_dirty: bool,
+    records_at: Option<Instant>,
 
     extent: Extent,
     floating: (u32, u32),
@@ -539,6 +540,7 @@ impl App {
             restored,
             has_started,
             record_dirty: has_started,
+            records_at: None,
             carrying: None,
             guest: None,
             guest_at: None,
@@ -622,9 +624,8 @@ impl App {
                 }
             }
 
-            if self.record_dirty && self.has_started && !self.is_over {
-                self.record_dirty = false;
-                self.record_window();
+            if self.has_started && !self.is_over {
+                self.record_later();
             }
 
             if self.is_stale && self.serial.is_some() && !self.is_over {
@@ -670,6 +671,7 @@ impl App {
             self.first_to_go(),
             self.measuring.as_ref().map(Measuring::next_at),
             self.speaks_at,
+            self.records_at,
         ]
         .into_iter()
         .flatten()
@@ -695,6 +697,7 @@ impl App {
 
         self.let_go_of_what_is_shut(now);
         self.look_after_the_programs(now);
+        self.record_when_due(now);
         self.scroll_while_selecting(now);
         self.step_while_held(now);
         self.hold_touch(now);

@@ -1,4 +1,9 @@
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use vibeterm_core::GridSize;
 use vibeterm_pty::Program;
@@ -12,6 +17,8 @@ use crate::{
     record::{SavedSplit, SavedTab, SavedWindow},
     shell::Shell,
 };
+
+const RECORDS_AFTER: Duration = Duration::from_millis(500);
 
 struct RestoredTab {
     tab: Tab,
@@ -261,12 +268,29 @@ impl App {
         }
 
         open.shell
-            .folder_here(&self.host)
+            .folder_to_keep(&self.host)
             .and_then(|path| path.into_os_string().into_string().ok())
     }
 
+    fn is_recorded(&self) -> bool {
+        self.dress.config.window.restore && self.house.is_recording() && !self.open.is_empty()
+    }
+
+    pub(super) fn record_later(&mut self) {
+        if std::mem::take(&mut self.record_dirty) && self.is_recorded() {
+            self.records_at
+                .get_or_insert_with(|| Instant::now() + RECORDS_AFTER);
+        }
+    }
+
+    pub(super) fn record_when_due(&mut self, now: Instant) {
+        if self.records_at.take_if(|due| *due <= now).is_some() {
+            self.record_window();
+        }
+    }
+
     pub(super) fn record_window(&self) {
-        if !self.dress.config.window.restore || !self.house.is_recording() || self.open.is_empty() {
+        if !self.is_recorded() {
             return;
         }
 

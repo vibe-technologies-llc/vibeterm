@@ -275,6 +275,19 @@ impl Shell {
         self.session.connection()
     }
 
+    pub fn folder_to_keep(&self, host: &str) -> Option<PathBuf> {
+        let told = self.terminal.lock().folder().cloned();
+
+        if self.session.may_lead_elsewhere() {
+            return None;
+        }
+
+        match told {
+            Some(folder) => is_here(&folder.host, host).then_some(folder.path),
+            None => self.session.folder(),
+        }
+    }
+
     pub fn folder_here(&self, host: &str) -> Option<PathBuf> {
         let is_told_of_elsewhere = self
             .terminal
@@ -454,16 +467,21 @@ impl Shell {
     }
 
     fn look_for_a_folder(&self) {
-        let now = self
-            .terminal
-            .lock()
-            .folder()
-            .map(|folder| folder.path.clone());
-        let mut seen = self.folder_seen.lock();
+        let is_another = {
+            let terminal = self.terminal.lock();
+            let mut seen = self.folder_seen.lock();
+            let now = terminal.folder().map(|folder| &folder.path);
 
-        if *seen != now {
-            *seen = now;
-            drop(seen);
+            let is_another = seen.as_ref() != now;
+
+            if is_another {
+                *seen = now.cloned();
+            }
+
+            is_another
+        };
+
+        if is_another {
             self.home
                 .lock()
                 .herald

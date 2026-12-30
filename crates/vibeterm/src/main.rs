@@ -193,7 +193,10 @@ fn live(
 
     let mut restored_windows = Vec::new();
 
-    let recorder = if keeps_record && let Some(record_path) = record::path(&places) {
+    let recorder = if keeps_record
+        && let Some(record_path) = record::path(&places)
+        && let Some(hold) = record::held(&record_path)
+    {
         let restore_on = Settings::read(&places.config)
             .ok()
             .is_some_and(|settings| settings.config.window.restore);
@@ -212,7 +215,7 @@ fn live(
             }
         }
 
-        Some(Recorder::start(record_path, restore_on))
+        Some(Recorder::start(record_path, hold, restore_on))
     } else {
         None
     };

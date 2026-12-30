@@ -45,8 +45,9 @@ paths:
   beside and renamed whole) are kept only while `restore` under `[window]` is on, per display and
   settings file without the build. Kept: each window's size in cells and maximized or full-screen state,
   its tabs in order with any name given by hand and which is focused, each tab's splits with shares,
-  focused pane and whether one fills the tab, and each pane's local folder (`Shell::folder_here`). Never
+  focused pane and whether one fills the tab, and each pane's local folder (`Shell::folder_to_keep`). Never
   kept: what was on screen, commands, environments, program titles or ssh connections. A closed window
   stays ten seconds (`KEPT_FOR`); the last window closed leaves the record as it was, and turning the
-  setting off removes the file. Only a plain launch that starts the host process reads it; `--alone`
+  setting off removes the file. One process at a time reads and writes it (`record::held`), so that a launch
+  after an update never opens a copy of what the older one still shows. Only a plain launch that starts the host process reads it; `--alone`
   neither reads nor writes it.
