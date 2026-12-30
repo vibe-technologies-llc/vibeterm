@@ -112,6 +112,9 @@ started. Loading the driver is more than half of what is left, and nothing here 
   still cost a key one refresh, so a cursor that moves by a letter or two moves at once (`CursorGlide`), and
   only a jump glides. It never glides in a pane that is itself on its way. After a clear or a new line the cursor stays
   where it was seen until the prompt is there (`wait_for_a_prompt`), and then goes straight to its place; the letters wait for nothing.
+- **A cursor that only follows what is written never glides** (`follow_what_is_written`): in a program that takes whole lines, and in one
+  on another host with no key struck of late. A line written again and again, as cargo's progress, has the cursor at its end for a moment
+  between two writes, so a new column counts once the cursor rests there for 40 ms or was away for 100 ms, and the first column at once.
 - **A synchronized update (mode 2026) is never seen half done.** `Shell::look` waits for its end, at most
   150 ms from its start. `Terminal::read` pauses at the end of one so that a program sending them back to
   back cannot keep every frame from being taken.

@@ -28,6 +28,25 @@ struct Going {
 pub struct CursorGlide {
     going: Option<Going>,
     waits_since: Option<Instant>,
+    away: Option<Away>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Away {
+    since: Instant,
+    column: f32,
+    rests_since: Instant,
+}
+
+impl Going {
+    const fn resting_at(to: (f32, f32)) -> Self {
+        Self {
+            head: to,
+            tail: to,
+            to,
+            last: None,
+        }
+    }
 }
 
 impl CursorGlide {
@@ -65,6 +84,50 @@ impl CursorGlide {
         })
     }
 
+    pub fn follow_what_is_written(
+        &mut self,
+        to: (f32, f32),
+        a_cell: f32,
+        now: Instant,
+    ) -> Option<CursorPath> {
+        const RESTS_AFTER: Duration = Duration::from_millis(40);
+        const LONGEST_AWAY: Duration = Duration::from_millis(100);
+
+        let shown = self.going.map_or(to, |going| going.to);
+
+        let is_near = shown.1 == to.1 && (shown.0 - to.0).abs() <= A_SMALL_STEP * a_cell;
+        let is_there = to.0 == 0.0 || to.0 == shown.0 || is_near;
+
+        let away = self.away.get_or_insert(Away {
+            since: now,
+            column: to.0,
+            rests_since: now,
+        });
+
+        if away.column != to.0 {
+            away.column = to.0;
+            away.rests_since = now;
+        }
+
+        let has_come_to_rest = now.saturating_duration_since(away.rests_since) >= RESTS_AFTER
+            || now.saturating_duration_since(away.since) >= LONGEST_AWAY;
+
+        if is_there || has_come_to_rest {
+            self.away = None;
+            self.going = Some(Going::resting_at(to));
+            return None;
+        }
+
+        self.going = Some(Going::resting_at((shown.0, to.1)));
+
+        let from_there = (shown.0 - to.0, 0.0);
+
+        Some(CursorPath {
+            head: from_there,
+            tail: from_there,
+        })
+    }
+
     pub fn go_to(
         &mut self,
         to: (f32, f32),
@@ -79,12 +142,9 @@ impl CursorGlide {
             CursorMotion::Trail => (0.0, 0.055),
         };
 
-        let settled = Going {
-            head: to,
-            tail: to,
-            to,
-            last: None,
-        };
+        self.away = None;
+
+        let settled = Going::resting_at(to);
         let going = self.going.get_or_insert(settled);
 
         let is_resting = going.last.is_none();
@@ -308,6 +368,61 @@ mod tests {
             None
         );
         assert!(go_to(&mut glide, HOME, 30).is_some());
+    }
+
+    #[test]
+    fn a_line_written_over_and_over_never_takes_the_cursor_along() {
+        let mut glide = CursorGlide::default();
+        let start = Instant::now();
+
+        let mut row = 0.0;
+
+        for frame in 0..200 {
+            let column = if frame % 3 == 0 {
+                0.0
+            } else {
+                300.0 + frame as f32
+            };
+            let to = (column, row);
+
+            let away = glide
+                .follow_what_is_written(to, 10.0, start + frame * FRAME)
+                .map_or(0.0, |path| {
+                    assert_eq!(path.head, path.tail);
+                    assert_eq!(path.head.1, 0.0);
+
+                    path.head.0
+                });
+
+            assert_eq!(to.0 + away, 0.0, "{frame}");
+
+            row += 20.0;
+        }
+    }
+
+    #[test]
+    fn what_is_written_takes_the_cursor_along_once_it_rests_or_goes_on() {
+        let start = Instant::now();
+
+        for grows_by in [0.0, 50.0] {
+            let mut glide = CursorGlide::default();
+
+            glide.follow_what_is_written((0.0, 0.0), 10.0, start);
+
+            let frames = (1..60)
+                .take_while(|frame| {
+                    glide
+                        .follow_what_is_written(
+                            (300.0 + grows_by * *frame as f32, 0.0),
+                            10.0,
+                            start + *frame * FRAME,
+                        )
+                        .is_some()
+                })
+                .count();
+
+            assert!((2..8).contains(&frames), "{frames}");
+        }
     }
 
     #[test]

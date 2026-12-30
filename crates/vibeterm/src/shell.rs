@@ -68,6 +68,7 @@ pub struct Shell {
     deletes_words_as: Option<Program>,
     has_ended: AtomicBool,
     hides_input: AtomicBool,
+    is_led: AtomicBool,
     runs_first: Mutex<Option<String>>,
 }
 
@@ -76,7 +77,6 @@ struct Front {
     group: Option<i32>,
     looked_at: Option<Instant>,
     led_elsewhere_at: Option<Instant>,
-    is_led: bool,
     host: Option<Host>,
 }
 
@@ -117,6 +117,7 @@ impl Shell {
                 .cloned(),
             has_ended: AtomicBool::new(false),
             hides_input: AtomicBool::new(false),
+            is_led: AtomicBool::new(false),
             runs_first: Mutex::default(),
         });
 
@@ -331,6 +332,14 @@ impl Shell {
         self.session.takes_whole_lines() && self.session.hides_what_is_typed()
     }
 
+    pub fn takes_whole_lines(&self) -> bool {
+        self.session.takes_whole_lines()
+    }
+
+    pub fn is_led_elsewhere(&self) -> bool {
+        self.is_led.load(Ordering::Acquire)
+    }
+
     fn read_all(&self) {
         let mut bytes = vec![0; PIECE];
         let mut rush = Rush::default();
@@ -401,7 +410,7 @@ impl Shell {
             .filter(InFront::is_typed_into)
             .and_then(|process| host_in(&process.name, &process.arguments()?));
         let is_on_another = front.host != host;
-        let has_come_back = mem::replace(&mut front.is_led, is_led) && !is_led;
+        let has_come_back = self.is_led.swap(is_led, Ordering::AcqRel) && !is_led;
 
         if is_led {
             front.led_elsewhere_at = Some(now);

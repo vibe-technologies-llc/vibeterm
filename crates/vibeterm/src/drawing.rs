@@ -566,14 +566,17 @@ impl Drawing {
     fn cursors(&mut self, turn: &Turn, now: Instant) -> Vec<(CursorLook, Option<CursorPath>)> {
         (0..turn.frame.screens.len())
             .map(|place| {
-                let path = self.cursor_path(place, &turn.frame, now);
+                let path = self.cursor_path(place, turn, now);
 
                 (self.cursor(place, turn, now, path.is_some()), path)
             })
             .collect()
     }
 
-    fn cursor_path(&mut self, place: usize, frame: &Frame, now: Instant) -> Option<CursorPath> {
+    fn cursor_path(&mut self, place: usize, turn: &Turn, now: Instant) -> Option<CursorPath> {
+        const LED_BY_A_KEY_FOR: Duration = Duration::from_millis(300);
+
+        let frame = &turn.frame;
         let seat = &mut self.seats[place];
         let has_arrived = self
             .mover
@@ -607,6 +610,17 @@ impl Drawing {
 
         if let Some(waiting) = seat.glide.wait_for_a_prompt(longest, at, now) {
             return Some(waiting);
+        }
+
+        let shell = &frame.screens[place].shell;
+        let is_only_written = shell.takes_whole_lines()
+            || shell.is_led_elsewhere()
+                && now.saturating_duration_since(turn.struck) > LED_BY_A_KEY_FOR;
+
+        if is_only_written && frame.motions.cursor != CursorMotion::None {
+            return seat
+                .glide
+                .follow_what_is_written(at, cell.width.get() as f32, now);
         }
 
         seat.glide.go_to(
