@@ -14,23 +14,7 @@ rules file it names, under *Decided*.
 
 The milestones are in order, and so are the items within each.
 
-## 1. Put right
-
-Found by reading the whole code on 2026-12-30, the worst first in each part. Done when each has a test that fails without
-its mending.
-
-The recipes and the checks:
-
-- [S] The Flatpak names the processor it is built for. It takes `native` from `.cargo/config.toml`, and so would run only on
-  machines like the one that built it.
-- [S] The DEB registers itself as `x-terminal-emulator` or does not say it provides it; the RPM asks for a monospace font and
-  for cargo, where `font(:lang=en)` is met by any.
-- [S] `trained.sh` works in a folder with a space in its name, and stays offline where it is told to.
-- [S] The checks see what they missed: comments in `packaging/`, a crate reached under another name (`package =`), and
-  actions of the workflows not pinned to a whole version, as those of the artifacts are not. `build.md` says the RPM is
-  built on Debian 12; it is on Fedora.
-
-## 2. Lived in
+## 1. Lived in
 
 What only use on real desktops shows. Done when nothing here is a guess any more.
 
@@ -47,14 +31,14 @@ What only use on real desktops shows. Done when nothing here is a guess any more
 - [S] Asking the harnesses that go by a terminal's name to know vibeterm's.
 - [S] The menus of `vttest` not looked at yet (`terminal.md`).
 
-## 3. Released
+## 2. Released
 
 The recipes are in `packaging/`. The DEB, the RPM, the tarball and the Arch package of a release were each
 built and installed in a container by hand; the workflows that do it have not run yet.
 
 - [S] The `packages` and `release` workflows run once on GitHub, and what that shows put right.
 - [S] ARM64 builds of the same packages. `deb/build.sh` and `tarball.sh` name no processor there yet, and so build for the
-  machine they run on.
+  machine they run on, and the Flatpak downloads `slang` for x86_64 alone.
 - [S] The Flatpak on Flathub. The crates are listed beside the manifest and the build was tried without a network, by hand
   in a container; `flatpak-builder` itself has not run it since, and nothing was submitted.
 - [S] The Nix flake built by `packaging/trained.sh` as the other recipes are: its sandbox needs a software Vulkan driver, a
@@ -62,7 +46,7 @@ built and installed in a container by hand; the workflows that do it have not ru
 - [S] A screen reader tried with the Flatpak, whose permissions do not name the accessibility bus.
 - [M] The first release, 0.1.0. From then on settings and theme files are migrated, never broken.
 
-## 4. What others have
+## 3. What others have
 
 What people coming from kitty, Ghostty, WezTerm, foot or Konsole will look for and not find, the most used first.
 
