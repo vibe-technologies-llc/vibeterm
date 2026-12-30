@@ -471,7 +471,8 @@ impl Renderer {
             [screen] => screen_ground(screen.view),
             _ => scene.wear.ground,
         };
-        let others = scene
+        let alpha = (scene.opacity * 255.0).round() as u8;
+        let others: Vec<(Rect, Rgb, f32)> = scene
             .screens
             .iter()
             .filter(|screen| !screen.is_over)
@@ -482,19 +483,67 @@ impl Renderer {
                     screen.rounding(scale),
                 )
             })
-            .filter(|(_, ground, _)| *ground != whole);
+            .filter(|(_, ground, _)| *ground != whole)
+            .collect();
 
-        for (rect, ground, radius) in [(scene.window, whole, 0.0)].into_iter().chain(others) {
+        let holes = if alpha < u8::MAX {
+            others.as_slice()
+        } else {
+            &[]
+        };
+
+        let floor = without(scene.window, holes.iter().map(|(rect, ..)| *rect))
+            .into_iter()
+            .map(|rect| (rect, whole, 0.0));
+
+        for (rect, ground, radius) in floor.chain(others.iter().copied()) {
             self.loose.push(Quad {
                 at: [rect.x, rect.y],
                 size: [rect.width, rect.height],
-                colour: packed(ground, (scene.opacity * 255.0).round() as u8),
+                colour: packed(ground, alpha),
                 extra: radius,
                 ..Quad::default()
             });
         }
 
         self.batch(start, None, None, STILL);
+
+        for (rect, _, radius) in holes {
+            self.draw_floor_in_the_corners(*rect, *radius, packed(whole, alpha));
+        }
+    }
+
+    fn draw_floor_in_the_corners(&mut self, card: Rect, radius: f32, colour: [u8; 4]) {
+        if radius <= 0.0 {
+            return;
+        }
+
+        let around = card.inset(-radius);
+
+        for (x, y) in [
+            (card.x, card.y),
+            (card.right() - radius, card.y),
+            (card.x, card.bottom() - radius),
+            (card.right() - radius, card.bottom() - radius),
+        ] {
+            let start = self.loose.len();
+
+            self.loose.push(Quad {
+                at: [around.x, around.y],
+                size: [around.width, around.height],
+                from: [radius, 0.0, 0.0, 0.0],
+                colour,
+                paint: Paint::Border,
+                extra: 2.0 * radius,
+                ..Quad::default()
+            });
+            self.batch(
+                start,
+                None,
+                Some(clip_of(Rect::new(x, y, radius, radius))),
+                STILL,
+            );
+        }
     }
 
     fn set_rows(&mut self, laid: Laid, screen: &Screen<'_>, scene: &Scene<'_>) -> Result<()> {
@@ -638,6 +687,10 @@ impl Renderer {
 
         let Rect { x, y, .. } = screen.on;
         let whole = screen.within;
+        let ground = screen_ground(screen.view);
+        let of_its_own = |colour: &Rgb| *colour != ground;
+        let left_side = surround.left().filter(of_its_own);
+        let right_side = surround.right().filter(of_its_own);
         let right = x + laid.columns as f32 * width;
         let bottom = y + f32::from(screen.view.size.rows.get()) * height;
 
@@ -656,7 +709,7 @@ impl Renderer {
             });
         };
 
-        for (first, count, colour) in surround.runs() {
+        for (first, count, colour) in surround.runs().filter(|run| of_its_own(&run.2)) {
             let left = x + first as f32 * width;
             let wide = count as f32 * width;
 
@@ -664,10 +717,7 @@ impl Renderer {
             fill(Rect::new(left, bottom, wide, below), colour);
         }
 
-        for (column, wide, colour) in [
-            (whole.x, before, surround.left()),
-            (right, after, surround.right()),
-        ] {
+        for (column, wide, colour) in [(whole.x, before, left_side), (right, after, right_side)] {
             if let Some(colour) = colour {
                 fill(Rect::new(column, y, wide, bottom - y), colour);
             }
@@ -676,10 +726,10 @@ impl Renderer {
         self.batch(start, None, Some(clip_of(screen.clip(whole))), moved);
 
         let corners = [
-            (Rect::new(whole.x, whole.y, before, above), surround.left()),
-            (Rect::new(right, whole.y, after, above), surround.right()),
-            (Rect::new(whole.x, bottom, before, below), surround.left()),
-            (Rect::new(right, bottom, after, below), surround.right()),
+            (Rect::new(whole.x, whole.y, before, above), left_side),
+            (Rect::new(right, whole.y, after, above), right_side),
+            (Rect::new(whole.x, bottom, before, below), left_side),
+            (Rect::new(right, bottom, after, below), right_side),
         ];
 
         for (corner, colour) in corners {
@@ -1342,6 +1392,37 @@ impl Renderer {
             });
         }
     }
+}
+
+fn without(rect: Rect, holes: impl Iterator<Item = Rect>) -> Vec<Rect> {
+    holes.fold(vec![rect], |pieces, hole| {
+        pieces
+            .into_iter()
+            .flat_map(|piece| outside(piece, hole))
+            .filter(|part| part.width > 0.0 && part.height > 0.0)
+            .collect()
+    })
+}
+
+fn outside(piece: Rect, hole: Rect) -> [Rect; 4] {
+    let empty = Rect::new(piece.x, piece.y, 0.0, 0.0);
+    let shared = piece.shared_with(&hole);
+
+    if shared.width <= 0.0 || shared.height <= 0.0 {
+        return [piece, empty, empty, empty];
+    }
+
+    let above = shared.y - piece.y;
+    let below = piece.bottom() - shared.bottom();
+    let before = shared.x - piece.x;
+    let after = piece.right() - shared.right();
+
+    [
+        Rect::new(piece.x, piece.y, piece.width, above),
+        Rect::new(piece.x, shared.bottom(), piece.width, below),
+        Rect::new(piece.x, shared.y, before, shared.height),
+        Rect::new(shared.right(), shared.y, after, shared.height),
+    ]
 }
 
 fn write_prose(

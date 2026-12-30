@@ -824,3 +824,68 @@ fn a_block_cursor_on_a_placeholder_draws_no_letter_there() {
         }
     }
 }
+
+#[test]
+fn the_padding_of_a_see_through_window_is_as_see_through_as_its_cells() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+
+    stand.opacity = 0.5;
+    stand.write(b"\x1b[?1049h\x1b[?25l\x1b[2J");
+
+    for row in 1..=crate::ROWS {
+        stand.write(format!("\x1b[{row};1H\x1b[48;2;40;44;52m          \x1b[m").as_bytes());
+    }
+
+    let pixels = stand.draw(&[]);
+    let (width, height) = stand.size;
+
+    let alpha = |x: u32, y: u32| pixels[(y * width + x) as usize][3];
+    let colour = |x: u32, y: u32| {
+        let [red, green, blue, _] = pixels[(y * width + x) as usize];
+
+        Rgb::new(red, green, blue)
+    };
+
+    let inside = crate::INSET as u32 + 1;
+    let beside = |column: u32| crate::INSET as u32 + column * stand.cell.width.get() + 1;
+
+    let ground_alpha = alpha(beside(20), inside);
+
+    assert!(ground_alpha < 200);
+    assert_eq!(colour(1, inside), Rgb::new(40, 44, 52));
+    assert_eq!(alpha(1, inside), 255);
+    assert_eq!(alpha(1, 1), 255);
+    assert_eq!(alpha(beside(20), 1), ground_alpha);
+    assert_eq!(alpha(width - 2, inside), ground_alpha);
+    assert_eq!(alpha(width - 2, 1), ground_alpha);
+    assert_eq!(alpha(width - 2, height - 2), ground_alpha);
+    assert_eq!(alpha(beside(20), height - 2), ground_alpha);
+}
+
+#[test]
+fn a_see_through_card_with_a_ground_of_its_own_is_painted_once() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+    let width = stand.size.0;
+
+    let card = Rect::new(4.0, 4.0, width as f32 - 8.0, stand.size.1 as f32 - 8.0);
+
+    stand.opacity = 0.5;
+    stand.carded = 1.0;
+    stand.shown = Some(card);
+    stand.write(b"\x1b[?25l\x1b]11;rgb:28/2c/34\x07");
+
+    let pixels = stand.draw(&[]);
+    let at = |x: u32, y: u32| pixels[(y * width + x) as usize];
+    let floor = at(1, 1);
+    let in_the_card = at(width / 2, stand.size.1 / 2);
+
+    assert!(floor[3] < 200);
+    assert_eq!(in_the_card[3], floor[3]);
+    assert_eq!(at(width / 2, 1), floor);
+    assert_eq!(at(1, stand.size.1 / 2), floor);
+    assert_eq!(at(4, 4), floor);
+}

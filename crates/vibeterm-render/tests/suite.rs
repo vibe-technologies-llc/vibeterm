@@ -36,6 +36,7 @@ struct Stand {
     veil: f32,
     lit: f32,
     carded: f32,
+    opacity: f32,
     composing: String,
 }
 
@@ -106,6 +107,7 @@ impl Stand {
             veil: 0.0,
             lit: 0.0,
             carded: 0.0,
+            opacity: 1.0,
             composing: String::new(),
             size: (
                 pixels.width + 2 * INSET as u32,
@@ -137,7 +139,7 @@ impl Stand {
             window: whole,
             radius: 0.0,
             shadow: 0.0,
-            opacity: 1.0,
+            opacity: self.opacity,
             carded: self.carded,
             wear: &self.wear,
             selection: self.selection,
