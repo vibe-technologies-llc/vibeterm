@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use vibeterm_config::Action;
+use vibeterm_config::{Action, Chord};
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
-use vibeterm_ui::{Answer, PaneId, Question, Search, Searched, Side, TabId, columns};
+use vibeterm_ui::{Answer, PaneId, Question, Search, Searched, Side, TabId, TextField, columns};
 use vibeterm_vt::{
     Modes, Pasting, Scroll, SearchOptions, Terminal, WhatToCopy, laid_bare, pasted, typed,
 };
@@ -36,6 +36,10 @@ impl App {
             self.is_stale = true;
             self.swallow(event);
             self.take_answer(answer);
+            return;
+        }
+
+        if self.edit_by_the_clipboard(event) {
             return;
         }
 
@@ -96,7 +100,12 @@ impl App {
             return;
         }
 
-        if let Some(action) = self.action_of(event) {
+        let is_for_the_search = self
+            .search
+            .as_ref()
+            .is_some_and(|search| search.field.is_selected_in_by(event));
+
+        if let Some(action) = self.action_of(event).filter(|_| !is_for_the_search) {
             self.swallow(event);
             self.perform(action, event.stroke == Stroke::Repeat);
             return;
@@ -116,6 +125,66 @@ impl App {
         }
 
         self.type_in_the_shell(event);
+    }
+
+    fn typed_in(&self) -> Option<&TextField> {
+        if let Some(rename) = &self.rename {
+            return Some(&rename.field);
+        }
+
+        if self.menu.is_some() || self.is_the_panel_typing() {
+            return None;
+        }
+
+        if let Some(palette) = &self.palette {
+            return Some(&palette.field);
+        }
+
+        match (&self.panel, &self.search) {
+            (Some(panel), _) => Some(panel.typed_in()),
+            (None, Some(search)) => Some(&search.field),
+            (None, None) => None,
+        }
+    }
+
+    fn edit_by_the_clipboard(&mut self, event: &KeyEvent) -> bool {
+        let Some(field) = self.typed_in().filter(|_| event.stroke != Stroke::Release) else {
+            return false;
+        };
+        let selected = field.selected_text().map(str::to_owned);
+
+        let is =
+            |letter: char| Chord::new(Modifiers::CONTROL, Key::Letter(letter)).is_struck_by(event);
+        let finds_a_chord = self.rename.is_none()
+            && self.palette.is_none()
+            && self
+                .panel
+                .as_ref()
+                .is_some_and(|panel| panel.is_seeking_alone());
+        let action = self.action_of(event).filter(|_| !finds_a_chord);
+
+        if is('v') || action == Some(Action::Paste) {
+            self.swallow(event);
+            self.paste_from(Clipboard::Clipboard);
+            return true;
+        }
+
+        let cuts = is('x');
+
+        let Some(selected) = selected.filter(|_| cuts || is('c') || action == Some(Action::Copy))
+        else {
+            return false;
+        };
+
+        self.swallow(event);
+        self.window.copy(Clipboard::Clipboard, &selected);
+
+        if cuts {
+            self.take_key(&KeyEvent::pressed(Key::Backspace, Modifiers::NONE));
+            self.swallowed.retain(|key| *key != Key::Backspace);
+        }
+
+        true
     }
 
     fn leave_the_settings_by(&mut self, action: Action) -> bool {

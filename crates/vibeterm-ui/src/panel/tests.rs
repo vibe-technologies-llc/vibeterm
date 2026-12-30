@@ -429,6 +429,38 @@ fn a_family_is_found_by_typing_and_a_key_is_bound_by_pressing_it() {
 }
 
 #[test]
+fn what_is_sought_is_selected_and_replaced_by_the_keys() {
+    let stand = Stand::new();
+    let around = stand.around();
+    let mut panel = stand.panel_on("font.size");
+
+    panel.seek_nothing();
+    panel.take_text("line spacing");
+
+    let mut press = |key: Key, held: Modifiers| {
+        assert!(
+            panel
+                .typed(&KeyEvent::pressed(key, held), &around)
+                .is_empty()
+        );
+        panel.typed_in().selected_text().map(str::to_owned)
+    };
+    let both = Modifiers::CONTROL | Modifiers::SHIFT;
+
+    assert_eq!(press(Key::Left, both).as_deref(), Some("spacing"));
+    assert_eq!(press(Key::Left, Modifiers::NONE), None);
+    assert_eq!(press(Key::Home, Modifiers::SHIFT).as_deref(), Some("line "));
+    assert_eq!(
+        press(Key::Letter('a'), Modifiers::CONTROL).as_deref(),
+        Some("line spacing")
+    );
+
+    panel.take_text("cursor");
+
+    assert_eq!(panel.typed_in().text, "cursor");
+}
+
+#[test]
 fn a_setting_changed_can_be_put_back_as_it_is_made() {
     let mut stand = Stand::new();
 

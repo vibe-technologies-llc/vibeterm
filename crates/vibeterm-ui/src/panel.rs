@@ -452,7 +452,7 @@ impl Panel {
         let is_a_chord =
             !(held & !Modifiers::SHIFT).is_empty() || matches!(event.key, Key::Function(_));
 
-        if is_a_chord && !self.edits_what_is_sought(event) {
+        if is_a_chord && !self.is_edited_by(event) {
             if let Some(Control::Themes(names)) = focused.map(|field| &field.control)
                 && held == Modifiers::CONTROL
                 && event.key == Key::Letter('c')
@@ -482,7 +482,7 @@ impl Panel {
                 Vec::new()
             }
 
-            Key::Left | Key::Right => {
+            Key::Left | Key::Right if !self.is_edited_by(event) => {
                 let by = if event.key == Key::Left { -1.0 } else { 1.0 };
 
                 match focused {
@@ -491,7 +491,7 @@ impl Panel {
                 }
             }
 
-            Key::Delete if focused.is_some_and(|field| field.is_said) => focused
+            Key::Delete if focused.is_some_and(|field| field.is_said) && held.is_empty() => focused
                 .map(|field| Asked::Change(Change::of(&field.key, Said::AsMade)))
                 .into_iter()
                 .collect(),
@@ -512,7 +512,7 @@ impl Panel {
             _ => {
                 self.struck = None;
 
-                if self.seek.typed(event) {
+                if self.seek.is_changed_by(event) {
                     self.focused = None;
                     self.is_among_the_cards = false;
                     self.card = 0;
@@ -527,10 +527,44 @@ impl Panel {
         asked
     }
 
-    fn edits_what_is_sought(&self, event: &KeyEvent) -> bool {
-        !self.seek.text.is_empty()
-            && event.modifiers.without_locks() == Modifiers::CONTROL
-            && matches!(event.key, Key::Backspace | Key::Left | Key::Right)
+    fn is_edited_by(&self, event: &KeyEvent) -> bool {
+        if self.seek.text.is_empty() {
+            return false;
+        }
+
+        match event.modifiers.without_locks() {
+            Modifiers::NONE => self.focused.is_none(),
+
+            Modifiers::CONTROL => matches!(
+                event.key,
+                Key::Backspace
+                    | Key::Delete
+                    | Key::Left
+                    | Key::Right
+                    | Key::Home
+                    | Key::End
+                    | Key::Letter('a')
+            ),
+
+            _ => self.seek.is_selected_in_by(event),
+        }
+    }
+
+    pub fn typed_in(&self) -> &TextField {
+        match &self.doing {
+            Some(
+                Doing::Text { field, .. }
+                | Doing::List { typed: field, .. }
+                | Doing::Number { typed: field, .. },
+            ) => field,
+
+            Some(Doing::Fonts) => &self.fonts,
+            Some(Doing::Chord { .. }) | None => &self.seek,
+        }
+    }
+
+    pub const fn is_seeking_alone(&self) -> bool {
+        self.doing.is_none()
     }
 
     fn strike(&mut self, chord: Chord) {
@@ -898,7 +932,7 @@ impl Panel {
                     Key::PageUp => at = at.saturating_sub(A_PAGE),
 
                     _ => {
-                        if typed.typed(event) {
+                        if typed.is_changed_by(event) {
                             at = 0;
                         }
                     }
@@ -1492,7 +1526,7 @@ impl Panel {
             }
 
             _ => {
-                if self.fonts.typed(event) {
+                if self.fonts.is_changed_by(event) {
                     self.show_the_first_font();
                 }
             }

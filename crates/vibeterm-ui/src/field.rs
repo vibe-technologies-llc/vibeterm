@@ -33,6 +33,31 @@ impl TextField {
         (anchor != self.cursor).then(|| anchor.min(self.cursor)..anchor.max(self.cursor))
     }
 
+    pub fn selected_text(&self) -> Option<&str> {
+        self.selected().map(|range| &self.text[range])
+    }
+
+    pub fn is_selected_in_by(&self, event: &KeyEvent) -> bool {
+        let held = event.modifiers.without_locks();
+
+        !self.text.is_empty()
+            && held.has(Modifiers::SHIFT)
+            && (held & !(Modifiers::SHIFT | Modifiers::CONTROL)).is_empty()
+            && matches!(event.key, Key::Left | Key::Right | Key::Home | Key::End)
+    }
+
+    pub fn is_changed_by(&mut self, event: &KeyEvent) -> bool {
+        let before = self.text.clone();
+
+        self.typed(event);
+        self.text != before
+    }
+
+    fn move_to(&mut self, place: usize, selects: bool) {
+        self.anchor = selects.then(|| self.anchor.unwrap_or(self.cursor));
+        self.cursor = place;
+    }
+
     fn delete_selected(&mut self) -> bool {
         let Some(range) = self.selected() else {
             self.anchor = None;
@@ -63,7 +88,8 @@ impl TextField {
         }
 
         let held = event.modifiers.without_locks();
-        let by_word = held == Modifiers::CONTROL;
+        let selects = held.has(Modifiers::SHIFT);
+        let by_word = held & !Modifiers::SHIFT == Modifiers::CONTROL;
 
         match event.key {
             Key::Letter('a') if held == Modifiers::CONTROL => self.select_all(),
@@ -86,30 +112,25 @@ impl TextField {
             }
 
             Key::Left => {
-                self.cursor = match self.selected() {
-                    Some(range) if !by_word => range.start,
+                let place = match self.selected() {
+                    Some(range) if !by_word && !selects => range.start,
                     _ => self.left_of_the_cursor(by_word),
                 };
-                self.anchor = None;
+
+                self.move_to(place, selects);
             }
 
             Key::Right => {
-                self.cursor = match self.selected() {
-                    Some(range) if !by_word => range.end,
+                let place = match self.selected() {
+                    Some(range) if !by_word && !selects => range.end,
                     _ => self.right_of_the_cursor(by_word),
                 };
-                self.anchor = None;
+
+                self.move_to(place, selects);
             }
 
-            Key::Home => {
-                self.cursor = 0;
-                self.anchor = None;
-            }
-
-            Key::End => {
-                self.cursor = self.text.len();
-                self.anchor = None;
-            }
+            Key::Home => self.move_to(0, selects),
+            Key::End => self.move_to(self.text.len(), selects),
 
             _ if (held & !Modifiers::SHIFT).is_empty() && !event.text.is_empty() => {
                 self.insert(&event.text);
@@ -188,6 +209,40 @@ mod tests {
         field.insert("a\nb\x1b");
 
         assert_eq!(field.text, "oneabtw ");
+    }
+
+    #[test]
+    fn shift_selects_by_letter_by_word_and_to_the_ends() {
+        let mut field = TextField::with("one two three");
+        let both = Modifiers::SHIFT | Modifiers::CONTROL;
+
+        press(&mut field, Key::Left, Modifiers::SHIFT);
+        press(&mut field, Key::Left, Modifiers::SHIFT);
+
+        assert_eq!(field.selected_text(), Some("ee"));
+
+        press(&mut field, Key::Right, Modifiers::SHIFT);
+
+        assert_eq!(field.selected_text(), Some("e"));
+
+        press(&mut field, Key::Left, both);
+        press(&mut field, Key::Left, both);
+
+        assert_eq!(field.selected_text(), Some("two three"));
+
+        press(&mut field, Key::Home, Modifiers::SHIFT);
+
+        assert_eq!(field.selected_text(), Some("one two three"));
+
+        press(&mut field, Key::Right, Modifiers::NONE);
+
+        assert_eq!(field.selected_text(), None);
+        assert_eq!(field.before_the_cursor(), "one two three");
+
+        press(&mut field, Key::Left, both);
+        press(&mut field, Key::Backspace, Modifiers::NONE);
+
+        assert_eq!(field.text, "one two ");
     }
 
     #[test]
