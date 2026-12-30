@@ -65,7 +65,7 @@ paths:
   a test holds for random lines, modes and margins; whatever is added there is added to that test.
 - **A shell that marks its prompts (OSC 133)** leaves `Marks` on the rows, with the code and the time of a
   command that ended, which go with them into the scrollback and over a resize. By them one goes from prompt
-  to prompt, takes a command's output, sees beside a prompt how its command went, and is told when a long one
+  to prompt, takes a command's output, of the last or of the one a line belongs to (`output_at`), sees beside a prompt how its command went, and is told when a long one
   ends. A new prompt also ends the progress and the work of a program that died without saying so.
 - **bash and zsh are taught to mark theirs** (`crates/vibeterm-pty/shells`) by how they are started: their own start-up
   files are read as ever and none is changed. fish does it by itself. `shell-marks` turns it off.

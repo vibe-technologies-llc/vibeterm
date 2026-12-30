@@ -6,6 +6,7 @@ const CELLS_IN_A_PIECE: usize = 64 * 1024;
 pub enum WhatToCopy {
     Scrollback,
     LastOutput,
+    OutputAt(u64),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,6 +119,11 @@ impl Terminal {
             restarted = copying.era.is_some();
             copying.reset(self.lines_era);
 
+            let output = match copying.what {
+                WhatToCopy::OutputAt(line) => self.output_at(line),
+                _ => self.last_output(),
+            };
+
             match copying.what {
                 WhatToCopy::Scrollback => {
                     copying.next_line = first;
@@ -126,7 +132,7 @@ impl Terminal {
                     copying.target = Some(self.first_line_seen());
                 }
 
-                WhatToCopy::LastOutput => match self.last_output() {
+                WhatToCopy::LastOutput | WhatToCopy::OutputAt(_) => match output {
                     Some((from, to)) => {
                         copying.next_line = from.line;
                         copying.end = to.line + 1;

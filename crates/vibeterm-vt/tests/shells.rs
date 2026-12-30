@@ -1,6 +1,6 @@
 use vibeterm_vt::{Doing, Event, Outcome, Progress, Scroll, Terminal};
 
-use crate::{answered, fed, feed};
+use crate::{answered, fed, feed, terminal};
 
 fn command(prompt: &str, output: &str, code: i32) -> String {
     format!("\x1b]133;A\x07$ {prompt}\r\n\x1b]133;C\x07{output}\r\n\x1b]133;D;{code}\x07")
@@ -182,4 +182,49 @@ fn colours_are_set_asked_and_forgotten_by_their_names() {
         ),
         "\x1b]21;foreground=rgb:ffff/ffff/ffff;1=rgb:0000/0000/0000\x07"
     );
+}
+
+#[test]
+fn the_output_under_a_line_is_that_of_its_own_command() {
+    let mut terminal = terminal(40, 20);
+
+    feed(&mut terminal, &command("one", "first\r\nof two", 0));
+    feed(
+        &mut terminal,
+        "\x1b]133;A\x07$ true\r\n\x1b]133;C\x07\x1b]133;D;0\x07",
+    );
+    feed(&mut terminal, &command("two", "second", 0));
+    feed(&mut terminal, "\x1b]133;A\x07$ ");
+
+    for (line, wanted) in [
+        (0, Some("first\nof two")),
+        (1, Some("first\nof two")),
+        (2, Some("first\nof two")),
+        (3, None),
+        (4, Some("second")),
+        (5, Some("second")),
+        (6, None),
+        (12, None),
+    ] {
+        assert_eq!(
+            terminal.text_of_the_output_at(line).as_deref(),
+            wanted,
+            "{line}"
+        );
+    }
+
+    assert!(terminal.select_the_output_at(1));
+    assert_eq!(terminal.selected_text().as_deref(), Some("first\nof two"));
+}
+
+#[test]
+fn a_last_command_that_wrote_nothing_has_no_output_to_take() {
+    let mut terminal = terminal(40, 20);
+
+    feed(
+        &mut terminal,
+        "\x1b]133;A\x07$ true\r\n\x1b]133;C\x07\x1b]133;D;0\x07\x1b]133;A\x07$ ",
+    );
+
+    assert_eq!(terminal.text_of_the_last_output(), None);
 }

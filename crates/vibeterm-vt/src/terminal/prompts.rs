@@ -299,8 +299,23 @@ impl Terminal {
     }
 
     pub fn text_of_the_last_output(&self) -> Option<String> {
-        let (from, to) = self.last_output()?;
+        self.text_of(self.last_output()?)
+    }
 
+    pub fn select_the_output_at(&mut self, line: u64) -> bool {
+        let Some((from, to)) = self.output_at(line) else {
+            return false;
+        };
+
+        self.select_between(from, to, By::Letter);
+        true
+    }
+
+    pub fn text_of_the_output_at(&self, line: u64) -> Option<String> {
+        self.text_of(self.output_at(line)?)
+    }
+
+    fn text_of(&self, (from, to): (Edge, Edge)) -> Option<String> {
         self.text_between(from, to, By::Letter)
             .map(|text| text.trim_end().to_owned())
             .filter(|text| !text.is_empty())
@@ -319,7 +334,41 @@ impl Terminal {
         };
 
         let started = self.marked_before(end, Marks::OUTPUT)?;
+
+        self.output_from(started)
+    }
+
+    pub fn output_at(&self, line: u64) -> Option<(Edge, Edge)> {
+        if self.is_alternate {
+            return None;
+        }
+
         let last = self.first_line_on_screen() + u64::from(self.cursor().row);
+        let prompt = self.marked_before(line + 1, Marks::PROMPT);
+
+        let started = self
+            .marked_before(line + 1, Marks::OUTPUT)
+            .filter(|output| prompt.is_none_or(|prompt| *output > prompt))
+            .or_else(|| {
+                (line + 1..=last)
+                    .take_while(|line| !self.is_marked(*line, Marks::PROMPT))
+                    .find(|line| self.is_marked(*line, Marks::OUTPUT))
+            })?;
+
+        self.output_from(started).filter(|_| line <= last)
+    }
+
+    pub fn line_of_the_last_output(&self) -> Option<u64> {
+        self.last_output().map(|(from, _)| from.line)
+    }
+
+    fn output_from(&self, started: u64) -> Option<(Edge, Edge)> {
+        let last = self.first_line_on_screen() + u64::from(self.cursor().row);
+        let says_nothing = self.is_marked(started, Marks::PROMPT);
+
+        if says_nothing {
+            return None;
+        }
 
         let ended = (started + 1..=last)
             .find(|line| self.is_marked(*line, Marks::PROMPT))
