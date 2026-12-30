@@ -35,14 +35,9 @@ impl Either<'_> {
         }
     }
 
-    fn loose(self) -> Row {
+    fn loose(self, columns: usize) -> Row {
         match self {
-            Self::Packed(row) => {
-                let used = row.used();
-
-                row.unpacked(used)
-            }
-
+            Self::Packed(row) => row.unpacked(columns),
             Self::Loose(row) => row,
         }
     }
@@ -129,6 +124,7 @@ fn wrapped_again(
     marks: &mut [Mark],
 ) -> VecDeque<Row> {
     let columns = usize::from(size.columns.get());
+    let was_columns = screen.front().map_or(columns, |row| row.cells().len());
     let first_line = history.first_line();
     let kept = history.take_all();
 
@@ -177,7 +173,7 @@ fn wrapped_again(
                 .push((mark, start + usize::from(marks[mark].column)));
         }
 
-        joined.take(row.loose(), goes_on);
+        joined.take(row.loose(was_columns), goes_on);
         is_joining = goes_on;
 
         if !goes_on {
@@ -200,7 +196,7 @@ fn wrapped_again(
         .into_iter()
         .take(rows)
         .map(|row| {
-            let mut row = row.loose();
+            let mut row = row.loose(columns);
 
             row.resize(columns);
             row
@@ -242,68 +238,85 @@ impl Joined {
         );
     }
 
+    fn fit_letters_into_one_column(&mut self) {
+        let before = mem::take(&mut self.cells);
+        let mut places = Vec::with_capacity(before.len());
+
+        for cell in before {
+            places.push(self.cells.len());
+
+            match cell.span {
+                Span::SecondHalf => {}
+                Span::Two => self.cells.push(Cell::blank_on(cell.background)),
+                _ => self.cells.push(cell),
+            }
+        }
+
+        let past = self.cells.len();
+        let moved = |place: usize| places.get(place).copied().unwrap_or(past);
+
+        self.more.iter_mut().for_each(|(of, _)| *of = moved(*of));
+        self.marks
+            .iter_mut()
+            .for_each(|(_, place)| *place = moved(*place));
+    }
+
     fn split(
-        self,
+        mut self,
         columns: usize,
         first_line: u64,
         into: &mut VecDeque<Either<'_>>,
         marks: &mut [Mark],
     ) {
-        let first_row = into.len();
-        let mut row = Row::blank(columns);
-
-        row.marks = self.steps;
-
-        let mut column = 0;
-        let mut rows = 0;
-        let mut row_starts = vec![0];
-
-        let mut more = self.more.into_iter().peekable();
-
-        for (place, cell) in self.cells.into_iter().enumerate() {
-            if columns == 1 && cell.span == Span::SecondHalf {
-                continue;
-            }
-
-            let takes = if cell.span == Span::Two { 2 } else { 1 };
-
-            if column + takes > columns && column > 0 {
-                if column < columns {
-                    row.leave_for_the_next_row(column as u16);
-                }
-
-                row.goes_on = true;
-                into.push_back(Either::Loose(mem::replace(&mut row, Row::blank(columns))));
-                row_starts.push(place);
-                rows += 1;
-                column = 0;
-            }
-
-            row.put(
-                column,
-                if takes > columns {
-                    Cell::blank_on(cell.background)
-                } else {
-                    cell
-                },
-            );
-
-            while more.next_if(|(of, _)| *of < place).is_some() {}
-
-            if let Some((_, more)) = more.next_if(|(of, _)| *of == place) {
-                row.more.insert(column as u16, more);
-            }
-
-            column += 1;
+        if columns == 1 {
+            self.fit_letters_into_one_column();
         }
 
-        into.push_back(Either::Loose(row));
+        let first_row = into.len();
+        let mut more = self.more.into_iter().peekable();
+        let mut row_starts = Vec::with_capacity(1 + self.cells.len() / columns);
+        let mut place = 0;
+
+        loop {
+            let left = &self.cells[place..];
+            let is_last = left.len() <= columns;
+
+            let would_cut_a_letter = !is_last
+                && left[columns].span == Span::SecondHalf
+                && left[columns - 1].span == Span::Two;
+            let taken = left.len().min(columns) - usize::from(would_cut_a_letter);
+
+            let mut row = Row::blank(columns);
+
+            row.begin_with(&left[..taken]);
+            row.goes_on = !is_last;
+
+            if would_cut_a_letter {
+                row.leave_for_the_next_row(taken as u16);
+            }
+
+            if place == 0 {
+                row.marks = self.steps;
+            }
+
+            while let Some((of, more)) = more.next_if(|(of, _)| *of < place + taken) {
+                row.more.insert((of - place) as u16, more);
+            }
+
+            into.push_back(Either::Loose(row));
+            row_starts.push(place);
+
+            if is_last {
+                break;
+            }
+
+            place += taken;
+        }
 
         for (mark, place) in self.marks {
             let row = row_starts
                 .partition_point(|start| *start <= place)
-                .saturating_sub(1)
-                .min(rows);
+                .saturating_sub(1);
             let column = (place - row_starts[row]).min(columns);
 
             marks[mark] = Mark {

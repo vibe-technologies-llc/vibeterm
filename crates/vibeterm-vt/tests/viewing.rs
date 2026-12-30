@@ -252,6 +252,49 @@ fn what_scrolled_off_is_found_and_copied_as_what_is_on_screen() {
 }
 
 #[test]
+fn every_letter_and_the_cursor_keep_their_place_in_the_text_over_any_widths() {
+    const LETTERS: [&str; 9] = [
+        "a",
+        "b",
+        "漢",
+        "字",
+        " c",
+        "e\u{301}",
+        "\r\n",
+        "d",
+        "\x1b[7mz\x1b[m",
+    ];
+
+    let mut state: u64 = 0x2545_f491_4f6c_dd1d;
+
+    let mut below = |most: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state as usize % most
+    };
+
+    for _ in 0..60 {
+        let text: String = (0..120).map(|_| LETTERS[below(LETTERS.len())]).collect();
+        let mut terminal = fed(9, 4, &format!("{text}|"));
+
+        let whole = everything_copied(&terminal);
+
+        for _ in 0..6 {
+            let size = sized(2 + below(20) as u16, 1 + below(9) as u16);
+
+            terminal.resize(size, CELL);
+
+            assert_eq!(everything_copied(&terminal), whole, "{size:?}");
+        }
+
+        feed(&mut terminal, "$");
+
+        assert_eq!(everything_copied(&terminal), whole.replace('|', "|$"));
+    }
+}
+
+#[test]
 fn a_match_over_a_cut_in_a_long_wrapped_line_is_found_without_overlap() {
     let long = format!("{}0123456789abcdef{}", "a".repeat(31), "b".repeat(25));
     let mut terminal = fed(4, 3, &long);

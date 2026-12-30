@@ -261,6 +261,11 @@ impl Row {
         self.touch_any(self.cells.len());
     }
 
+    pub(crate) fn begin_with(&mut self, cells: &[Cell]) {
+        self.cells[..cells.len()].copy_from_slice(cells);
+        self.touch_any(cells.len());
+    }
+
     pub(crate) fn put(&mut self, column: usize, cell: Cell) {
         self.cells[column] = cell;
         self.touch_any(column + 1);
