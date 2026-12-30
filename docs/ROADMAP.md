@@ -21,8 +21,6 @@ its mending.
 
 What a program or a file printed can do:
 
-- [S] A picture's sides are looked at before it is decoded and widened to RGBA. A grey PNG of 20 000 by 20 000 passes the
-  bound on bytes, takes 400 MB and then 1.6 GB, and only then is refused (`png`, `jpeg`, `Picture::from_rgb`).
 - [M] The window thread never asks the file system where a pane is. `App::name` does at every title and OSC 7
   (`Shell::folder`: `is_dir` on a path the program chose, and a walk through `/proc`), so a mount that hangs holds up the keys.
 - [M] Notifications and progress from a flood are gathered or dropped. The queues to the window and to the desktop have no

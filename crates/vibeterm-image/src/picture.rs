@@ -3,7 +3,8 @@ use vibeterm_core::PixelSize;
 use crate::{Error, Result};
 
 const LONGEST_SIDE: u32 = 10_000;
-const BYTES_A_PIXEL: usize = 4;
+const RGB_BYTES: usize = 3;
+const RGBA_BYTES: usize = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
@@ -13,30 +14,14 @@ pub struct Picture {
 
 impl Picture {
     pub fn from_rgba(size: PixelSize, rgba: Vec<u8>) -> Result<Self> {
-        let PixelSize { width, height } = size;
-        let sides = 1..=LONGEST_SIDE;
-
-        if !sides.contains(&width) || !sides.contains(&height) {
-            return Err(Error::SizeOutOfRange {
-                width,
-                height,
-                most: LONGEST_SIDE,
-            });
-        }
-
-        let expected = width as usize * height as usize * BYTES_A_PIXEL;
-
-        if rgba.len() != expected {
-            return Err(Error::WrongLength {
-                expected,
-                found: rgba.len(),
-            });
-        }
+        held_to_its_size(size, rgba.len(), RGBA_BYTES)?;
 
         Ok(Self { size, rgba })
     }
 
     pub fn from_rgb(size: PixelSize, rgb: &[u8]) -> Result<Self> {
+        held_to_its_size(size, rgb.len(), RGB_BYTES)?;
+
         let rgba = rgb
             .as_chunks::<3>()
             .0
@@ -54,6 +39,33 @@ impl Picture {
     pub fn rgba(&self) -> &[u8] {
         &self.rgba
     }
+}
+
+pub(crate) fn of_possible_sides(size: PixelSize) -> Result<()> {
+    let PixelSize { width, height } = size;
+    let sides = 1..=LONGEST_SIDE;
+
+    if !sides.contains(&width) || !sides.contains(&height) {
+        return Err(Error::SizeOutOfRange {
+            width,
+            height,
+            most: LONGEST_SIDE,
+        });
+    }
+
+    Ok(())
+}
+
+fn held_to_its_size(size: PixelSize, found: usize, bytes_a_pixel: usize) -> Result<()> {
+    of_possible_sides(size)?;
+
+    let expected = size.width as usize * size.height as usize * bytes_a_pixel;
+
+    if found != expected {
+        return Err(Error::WrongLength { expected, found });
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -77,6 +89,22 @@ mod tests {
             Err(Error::WrongLength {
                 expected: 24,
                 found: 18
+            })
+        ));
+    }
+
+    #[test]
+    fn bytes_that_are_not_as_many_as_the_size_says_are_never_widened() {
+        let size = PixelSize {
+            width: 2,
+            height: 1,
+        };
+
+        assert!(matches!(
+            Picture::from_rgb(size, &[0; 7]),
+            Err(Error::WrongLength {
+                expected: 6,
+                found: 7
             })
         ));
     }

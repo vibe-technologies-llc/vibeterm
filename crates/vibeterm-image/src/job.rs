@@ -19,6 +19,7 @@ use zune_jpeg::{
 use crate::{
     Error, Picture, Result, base64,
     kitty::{Command, Format, Medium},
+    picture::of_possible_sides,
     sixel,
 };
 
@@ -168,19 +169,16 @@ fn jpeg(bytes: &[u8]) -> Result<Picture> {
 
     let (width, height) = decoder.dimensions().ok_or(Error::OfAnotherFormat)?;
 
-    if width.saturating_mul(height).saturating_mul(4) > MOST_BYTES {
-        return Err(Error::TooLarge { most: MOST_BYTES });
-    }
+    let size = PixelSize {
+        width: width as u32,
+        height: height as u32,
+    };
+
+    of_possible_sides(size)?;
 
     let pixels = decoder.decode().map_err(not_jpeg)?;
 
-    Picture::from_rgba(
-        PixelSize {
-            width: width as u32,
-            height: height as u32,
-        },
-        pixels,
-    )
+    Picture::from_rgba(size, pixels)
 }
 
 fn whole_picture(bytes: &[u8], size: PixelSize, bytes_a_pixel: usize) -> &[u8] {
@@ -207,6 +205,8 @@ fn png(bytes: &[u8]) -> Result<Picture> {
         width: reader.info().width,
         height: reader.info().height,
     };
+
+    of_possible_sides(size)?;
 
     let length = reader
         .output_buffer_size()
@@ -629,6 +629,29 @@ mod tests {
     }
 
     #[test]
+    fn a_png_whose_header_claims_a_huge_size_is_refused_before_it_is_decoded() {
+        let mut written = Vec::new();
+
+        let mut encoder = png::Encoder::new(&mut written, 20_000, 20_000);
+
+        encoder.set_color(png::ColorType::Grayscale);
+
+        let mut writer = encoder.write_header().unwrap();
+
+        writer.write_chunk(png::chunk::IDAT, &[0]).unwrap();
+        drop(writer);
+
+        assert!(matches!(
+            done(two_by_one(Format::Png), &written),
+            Err(Error::SizeOutOfRange {
+                width: 20_000,
+                height: 20_000,
+                ..
+            })
+        ));
+    }
+
+    #[test]
     fn no_png_however_broken_does_harm() {
         let whole = as_png();
         let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
@@ -725,9 +748,20 @@ mod tests {
         }
     }
 
+    fn without_its_quantization_tables(mut jpeg: Vec<u8>) -> Vec<u8> {
+        const TABLE: [u8; 2] = [0xff, 0xdb];
+        const PASSED_OVER: [u8; 2] = [0xff, 0xfe];
+
+        while let Some(place) = jpeg.windows(2).position(|pair| pair == TABLE) {
+            jpeg[place..place + 2].copy_from_slice(&PASSED_OVER);
+        }
+
+        jpeg
+    }
+
     #[test]
     fn a_jpeg_whose_header_claims_a_huge_size_is_refused_before_allocating() {
-        let whole = as_jpeg();
+        let whole = without_its_quantization_tables(as_jpeg());
         let sof = whole
             .windows(2)
             .position(|pair| pair == [0xff, 0xc0])
@@ -750,7 +784,7 @@ mod tests {
 
         assert!(matches!(
             with_size(12_000, 12_000),
-            Err(Error::TooLarge { most: MOST_BYTES })
+            Err(Error::SizeOutOfRange { .. })
         ));
         assert!(matches!(
             with_size(u16::MAX, u16::MAX),
