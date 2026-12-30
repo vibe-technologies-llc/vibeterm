@@ -207,8 +207,11 @@ impl Keyboard {
             )
             .unwrap_or(symbol);
 
-        let is_released = stroke == Stroke::Release;
-        let composed = if is_released {
+        let is_a_modifier = matches!(key_of(bare).or_else(|| key_of(symbol)), Some(Key::Held(_)));
+        let composed = if stroke == Stroke::Release || is_a_modifier {
+            None
+        } else if self.has_a_chord_modifier() {
+            self.forget_what_is_composed();
             None
         } else {
             self.composed(symbol)
@@ -256,6 +259,12 @@ impl Keyboard {
         if let Some((table, state)) = &mut self.compose {
             *state = table.create_state();
         }
+    }
+
+    fn has_a_chord_modifier(&self) -> bool {
+        let chord = CONTROL | self.masks.alt | self.masks.logo | self.masks.hyper | self.masks.meta;
+
+        self.held.mods.0 & chord != 0
     }
 
     fn composed(&mut self, symbol: Keysym) -> Option<Composed> {
@@ -408,10 +417,14 @@ mod tests {
     use kbvm::xkb::{Context, rmlvo::Group};
     use vibeterm_core::{Key, KeyEvent, Keypad, Modifiers, Stroke};
 
-    use super::{CONTROL, Keyboard, Keys, NUM_LOCK_UNLESS_SAID, SHIFT, Silent, Weights};
+    use super::{
+        ALT_UNLESS_SAID, CONTROL, Keyboard, Keys, NUM_LOCK_UNLESS_SAID, SHIFT, SUPER_UNLESS_SAID,
+        Silent, Weights,
+    };
 
     const ENTER: u32 = 28;
     const A: u32 = 30;
+    const LEFT_SHIFT: u32 = 42;
     const C: u32 = 46;
     const APOSTROPHE: u32 = 40;
     const KEYPAD_FOUR: u32 = 75;
@@ -538,6 +551,59 @@ mod tests {
         let composed = pressed(&mut keyboard, A).unwrap();
 
         assert_eq!(composed.text, "á");
+        assert_eq!(composed.modifiers, Modifiers::NONE);
+    }
+
+    #[test]
+    fn a_chord_skips_compose_and_forgets_a_pending_dead_key() {
+        let Some(mut keyboard) = keyboard("us", "intl") else {
+            return;
+        };
+
+        if keyboard.compose.is_none() {
+            return;
+        }
+
+        for (mask, expected) in [
+            (CONTROL, Modifiers::CONTROL),
+            (ALT_UNLESS_SAID, Modifiers::ALT),
+            (SUPER_UNLESS_SAID, Modifiers::SUPER),
+        ] {
+            assert_eq!(pressed(&mut keyboard, APOSTROPHE), None);
+
+            keyboard.hold(held(mask, 0, 0, 0));
+
+            let chord = pressed(&mut keyboard, C).unwrap();
+
+            keyboard.hold(held(0, 0, 0, 0));
+
+            let after = pressed(&mut keyboard, A).unwrap();
+
+            assert_eq!(chord.key, Key::Letter('c'));
+            assert_eq!(chord.modifiers, expected);
+            assert_eq!(after.text, "a");
+        }
+    }
+
+    #[test]
+    fn a_modifier_key_struck_alone_neither_feeds_nor_forgets_compose() {
+        let Some(mut keyboard) = keyboard("us", "intl") else {
+            return;
+        };
+
+        if keyboard.compose.is_none() {
+            return;
+        }
+
+        assert_eq!(pressed(&mut keyboard, APOSTROPHE), None);
+
+        let _ = pressed(&mut keyboard, LEFT_SHIFT);
+
+        keyboard.hold(held(SHIFT, 0, 0, 0));
+
+        let composed = pressed(&mut keyboard, A).unwrap();
+
+        assert_eq!(composed.text, "Á");
         assert_eq!(composed.modifiers, Modifiers::NONE);
     }
 }
