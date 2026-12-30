@@ -13,6 +13,30 @@ const LINE: &str = "//";
 const BLOCK_OPEN: &str = "/*";
 const BLOCK_CLOSE: &str = "*/";
 const SHEBANG: &str = "#!";
+const XML_OPEN: &str = "<!--";
+const XML_CLOSE: &str = "-->";
+const CDATA_OPEN: &str = "<![CDATA[";
+const CDATA_CLOSE: &str = "]]>";
+const SPEC_SCRIPTS: [&str; 17] = [
+    "%prep",
+    "%generate_buildrequires",
+    "%conf",
+    "%build",
+    "%install",
+    "%check",
+    "%clean",
+    "%pre",
+    "%post",
+    "%preun",
+    "%postun",
+    "%pretrans",
+    "%posttrans",
+    "%verifyscript",
+    "%triggerin",
+    "%triggerun",
+    "%triggerpostun",
+];
+const SPEC_PROSE: [&str; 4] = ["%package", "%description", "%files", "%changelog"];
 const RAW_PREFIXES: [&str; 3] = ["br", "cr", "r"];
 const SHELL_WORD_BREAKS: [char; 5] = [';', '&', '|', '(', ')'];
 
@@ -24,10 +48,20 @@ pub enum Tongue {
     Shell,
     Yaml,
     Nix,
+    Spec,
+    Entry,
+    Xml,
+    Roff,
 }
 
 impl Tongue {
     pub fn of(path: &Path) -> Option<Self> {
+        match path.file_name()?.to_str()? {
+            "PKGBUILD" => return Some(Self::Shell),
+            ".SRCINFO" => return Some(Self::Entry),
+            _ => {}
+        }
+
         match path.extension()?.to_str()? {
             "rs" => Some(Self::Rust),
             "slang" => Some(Self::Slang),
@@ -35,6 +69,10 @@ impl Tongue {
             "sh" => Some(Self::Shell),
             "yml" | "yaml" => Some(Self::Yaml),
             "nix" => Some(Self::Nix),
+            "spec" => Some(Self::Spec),
+            "desktop" => Some(Self::Entry),
+            "xml" | "svg" => Some(Self::Xml),
+            "1" | "5" => Some(Self::Roff),
             _ => None,
         }
     }
@@ -95,6 +133,35 @@ pub fn comments_of(source: &str, tongue: Tongue) -> Vec<Comment> {
 
             nix(source)
         }
+
+        Tongue::Spec => {
+            if !source.contains('#') && !source.contains("%dnl") {
+                return Vec::new();
+            }
+
+            spec(source)
+        }
+
+        Tongue::Entry => source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| line.trim_start().starts_with('#'))
+            .map(|(at, line)| comment_at(at + 1, line))
+            .collect(),
+
+        Tongue::Xml => {
+            if !source.contains(XML_OPEN) {
+                return Vec::new();
+            }
+
+            xml(source)
+        }
+
+        Tongue::Roff => source
+            .lines()
+            .enumerate()
+            .filter_map(|(at, line)| Some(comment_at(at + 1, &line[roff_comment(line)?..])))
+            .collect(),
     }
 }
 
@@ -573,6 +640,99 @@ fn hashed(source: &str, dialect: Hashed) -> Vec<Comment> {
     }
 
     found
+}
+
+fn comment_at(line: usize, text: &str) -> Comment {
+    Comment {
+        line,
+        text: text.trim().to_owned(),
+    }
+}
+
+fn spec(source: &str) -> Vec<Comment> {
+    let mut found = Vec::new();
+    let mut script = String::new();
+    let mut opened = None;
+
+    for (at, line) in source.lines().enumerate() {
+        let word = line.split_whitespace().next().unwrap_or_default();
+        let opens_a_script = SPEC_SCRIPTS.contains(&word);
+
+        if opens_a_script || SPEC_PROSE.contains(&word) {
+            close_script(&mut script, &mut opened, &mut found);
+            opened = opens_a_script.then_some(at + 1);
+        } else if opened.is_some() {
+            script.push_str(line);
+            script.push('\n');
+        }
+
+        let is_prose = opened.is_none() && line.trim_start().starts_with('#');
+
+        if is_prose || line.trim_start().starts_with("%dnl") {
+            found.push(comment_at(at + 1, line));
+        }
+    }
+
+    close_script(&mut script, &mut opened, &mut found);
+    found.sort_by_key(|comment| comment.line);
+    found
+}
+
+fn close_script(script: &mut String, opened: &mut Option<usize>, found: &mut Vec<Comment>) {
+    if let Some(header) = opened.take() {
+        found.extend(
+            hashed(script, Hashed::SHELL)
+                .into_iter()
+                .map(|comment| Comment {
+                    line: comment.line + header,
+                    ..comment
+                }),
+        );
+    }
+
+    script.clear();
+}
+
+fn xml(source: &str) -> Vec<Comment> {
+    let mut reader = Reader::new(source);
+    let mut found = Vec::new();
+
+    while reader.ahead(0).is_some() {
+        if reader.begins(CDATA_OPEN) {
+            while reader.ahead(0).is_some() && !reader.begins(CDATA_CLOSE) {
+                reader.step();
+            }
+        } else if reader.begins(XML_OPEN) {
+            let line = reader.line;
+            let opened = reader.at;
+
+            while reader.ahead(0).is_some() && !reader.begins(XML_CLOSE) {
+                reader.step();
+            }
+
+            reader.skip(XML_CLOSE.len());
+
+            let whole = &source[opened..reader.at];
+
+            found.push(comment_at(line, whole.lines().next().unwrap_or_default()));
+        } else {
+            reader.step();
+        }
+    }
+
+    found
+}
+
+fn roff_comment(line: &str) -> Option<usize> {
+    let mut letters = line.char_indices();
+
+    while let Some((at, letter)) = letters.next() {
+        if letter == '\\' && matches!(letters.next(), Some((_, '"' | '#'))) {
+            return Some(at);
+        }
+    }
+
+    None
 }
 
 fn nix(source: &str) -> Vec<Comment> {

@@ -2,7 +2,15 @@ use std::{fs, path::PathBuf};
 
 use xtask::source::{comments_in, files_under};
 
-const ROOTS: [&str; 6] = ["crates", "fuzz", ".cargo", ".config", ".claude", ".github"];
+const ROOTS: [&str; 7] = [
+    "crates",
+    "fuzz",
+    "packaging",
+    ".cargo",
+    ".config",
+    ".claude",
+    ".github",
+];
 const ROOT_FILES: [&str; 5] = [
     "Cargo.toml",
     "clippy.toml",
@@ -73,6 +81,36 @@ fn a_comment_in_any_walked_file_is_reported_under_that_file() {
     assert_eq!(found[&marked][0].line, 3);
     assert_eq!(found[&marked][0].text, "// left behind");
     assert_eq!(found[&manifest][0].text, "# here too");
+}
+
+#[test]
+fn a_comment_of_a_recipe_is_found_whatever_the_recipe_is_called() {
+    let folder = scratch_folder("recipes");
+    let written = [
+        (".SRCINFO", "pkgbase = a\n# generated\n", 2),
+        ("PKGBUILD", "#!/bin/bash\npkgname=a # here\n", 2),
+        ("a.1", ".TH A 1\n.\\\" hidden\n", 2),
+        ("a.desktop", "[Desktop Entry]\nName=a #1\n  # hidden\n", 3),
+        ("a.svg", "<svg>\n<!-- hidden -->\n</svg>\n", 2),
+        ("a.spec", "Name: a\n# hidden\n", 2),
+    ];
+
+    for (name, text, _) in written {
+        fs::write(folder.join(name), text).expect("a file");
+    }
+
+    let found = comments_in(std::slice::from_ref(&folder), &[]).expect("a readable folder");
+
+    for (name, _, line) in written {
+        let lines: Vec<usize> = found
+            .get(&folder.join(name))
+            .into_iter()
+            .flatten()
+            .map(|comment| comment.line)
+            .collect();
+
+        assert_eq!(lines, [line], "{name}");
+    }
 }
 
 #[test]
