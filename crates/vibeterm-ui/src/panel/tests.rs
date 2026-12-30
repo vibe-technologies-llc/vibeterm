@@ -489,7 +489,6 @@ fn every_field_of_the_settings_takes_the_keys_by_grapheme() {
             Some(Doing::Number {
                 key: "font.weight".to_owned(),
                 typed: written(),
-                is_all_taken: false,
             }),
         ),
         ("the fonts searched", Some(Doing::Fonts)),
@@ -925,6 +924,26 @@ fn a_number_is_written_over_the_one_that_was_there() {
     stand.write(&mut panel, "bold");
 
     assert_eq!(stand.press(&mut panel, Key::Enter), []);
+}
+
+#[test]
+fn a_number_shown_whole_is_selected_until_it_is_pressed_again() {
+    let stand = Stand::new();
+    let around = stand.around();
+    let mut panel = stand.panel_at(Section::Text);
+
+    let (x, y) = stand.middle_of_control(&panel, "font.weight");
+
+    panel.pressed(x, y, &around);
+
+    let written = panel.typed_in().text.clone();
+    let shown = panel.typed_in().selected_text().map(str::to_owned);
+
+    panel.pressed(x, y, &around);
+
+    assert_eq!(shown, Some(written.clone()));
+    assert_eq!(panel.typed_in().selected_text(), None);
+    assert_eq!(panel.typed_in().text, written);
 }
 
 #[test]

@@ -107,7 +107,7 @@ paths:
 - **An open list has a field to search it and scrolls by itself** (`list.rs`): while it is open the wheel never moves the page
   behind it. It opens where there is room, and is cut to it in a low window.
 - **A number is stepped by a press, runs while the button is held, and is written by pressing on it.** It is seen at once and
-  said to the settings file once, when it is let go of.
+  said to the settings file once, when it is let go of. The number written over is selected whole, as any field's text is.
 - **Every field of the interface is one `TextField`**, selected in with Shift by letter, word and to its ends, and all of it by Ctrl+A.
   Its letters are graphemes: the caret stands within none, and an edit that joins two leaves it after the whole.
   What is selected is copied, cut and pasted over by the usual keys (`edit_by_the_clipboard`), before any of them means anything else there.

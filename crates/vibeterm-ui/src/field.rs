@@ -28,6 +28,10 @@ impl TextField {
         self.anchor = (!self.text.is_empty()).then_some(0);
     }
 
+    pub fn deselect(&mut self) {
+        self.anchor = None;
+    }
+
     pub fn selected(&self) -> Option<Range<usize>> {
         let anchor = self.anchor?;
 

@@ -258,23 +258,14 @@ pub fn draw_ring(rect: Rect, radius: f32, on: &mut Sketch<'_>) {
     );
 }
 
-fn number_typed<'a>(field: &Field, doing: Option<&'a Doing>) -> Option<(&'a TextField, bool)> {
+fn number_typed<'a>(field: &Field, doing: Option<&'a Doing>) -> Option<&'a TextField> {
     match doing {
-        Some(Doing::Number {
-            key,
-            typed,
-            is_all_taken,
-        }) if *key == field.key => Some((typed, *is_all_taken)),
+        Some(Doing::Number { key, typed }) if *key == field.key => Some(typed),
         _ => None,
     }
 }
 
-fn draw_a_number_typed(
-    (typed, is_all_taken): (&TextField, bool),
-    within: Rect,
-    style: &Style,
-    on: &mut Sketch<'_>,
-) {
+fn draw_a_number_typed(typed: &TextField, within: Rect, style: &Style, on: &mut Sketch<'_>) {
     let wear = *on.wear;
     let caret = on.of(3.0);
     let width = (on.measure.width_of(&typed.text) + caret).min(within.width);
@@ -284,26 +275,11 @@ fn draw_a_number_typed(
         width,
         ..within
     };
-    let behind = if is_all_taken {
-        wear.lifted
-    } else {
-        style.inset
-    };
 
     on.fill(within, style.inset, style.radius);
     on.border(within, wear.accent_ink, style.radius, on.thin());
 
-    if is_all_taken && !typed.text.is_empty() {
-        on.fill(
-            written
-                .inset(-on.of(2.0))
-                .shared_with(&within.inset(on.of(4.0))),
-            behind,
-            on.of(3.0),
-        );
-    }
-
-    draw_field(typed, written, "", true, behind, on);
+    draw_field(typed, written, "", true, style.inset, on);
 }
 
 fn padded(rect: Rect, aside: f32) -> Rect {

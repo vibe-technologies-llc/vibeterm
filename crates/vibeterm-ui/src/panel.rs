@@ -145,7 +145,6 @@ enum Doing {
     Number {
         key: String,
         typed: TextField,
-        is_all_taken: bool,
     },
     Fonts,
 }
@@ -883,8 +882,7 @@ impl Panel {
 
             control @ Control::Number { .. } => Some(Doing::Number {
                 key,
-                typed: TextField::with(&control.written()),
-                is_all_taken: true,
+                typed: all_selected(&control.written()),
             }),
         };
 
@@ -991,11 +989,7 @@ impl Panel {
                 Vec::new()
             }
 
-            Doing::Number {
-                key,
-                typed,
-                is_all_taken,
-            } => self.write_a_number(key, typed, is_all_taken, event, around),
+            Doing::Number { key, typed } => self.write_a_number(key, typed, event, around),
 
             Doing::Fonts => self.seek_a_font(event, around),
         }
@@ -1007,17 +1001,7 @@ impl Panel {
                 field.insert(text);
             }
 
-            Some(Doing::Number {
-                typed,
-                is_all_taken,
-                ..
-            }) => {
-                if std::mem::take(is_all_taken) {
-                    *typed = TextField::default();
-                }
-
-                typed.insert(text);
-            }
+            Some(Doing::Number { typed, .. }) => typed.insert(text),
 
             Some(Doing::Fonts) => {
                 self.fonts.insert(text);
@@ -1254,16 +1238,13 @@ impl Panel {
                 return Vec::new();
             }
 
-            Some(Doing::Number { key, typed, .. }) => {
+            Some(Doing::Number { key, mut typed }) => {
                 let pressed = hit.and_then(Hit::place).and_then(|place| fields.get(place));
                 let is_the_same = pressed.is_some_and(|field| field.key == key);
 
                 if is_the_same && matches!(hit, Some(Hit::Value(_))) {
-                    self.doing = Some(Doing::Number {
-                        key,
-                        typed,
-                        is_all_taken: false,
-                    });
+                    typed.deselect();
+                    self.doing = Some(Doing::Number { key, typed });
                     return Vec::new();
                 }
 
@@ -1463,7 +1444,6 @@ impl Panel {
         &mut self,
         key: String,
         mut typed: TextField,
-        mut is_all_taken: bool,
         event: &KeyEvent,
         around: &Around<'_>,
     ) -> Vec<Asked> {
@@ -1491,32 +1471,16 @@ impl Panel {
                 });
 
                 if let Some(stepped) = stepped {
-                    typed = TextField::with(&stepped.written());
-                    is_all_taken = true;
+                    typed = all_selected(&stepped.written());
                 }
             }
 
             _ => {
-                let writes =
-                    !event.text.is_empty() || matches!(event.key, Key::Backspace | Key::Delete);
-
-                if is_all_taken && writes {
-                    typed = TextField::default();
-                }
-
                 typed.typed(event);
-
-                if !matches!(event.key, Key::Held(_)) {
-                    is_all_taken = false;
-                }
             }
         }
 
-        self.doing = Some(Doing::Number {
-            key,
-            typed,
-            is_all_taken,
-        });
+        self.doing = Some(Doing::Number { key, typed });
         Vec::new()
     }
 
@@ -1831,6 +1795,13 @@ fn hit_in(
 
         _ => Hit::Control(place),
     }
+}
+
+fn all_selected(written: &str) -> TextField {
+    let mut field = TextField::with(written);
+
+    field.select_all();
+    field
 }
 
 fn changed(key: &str, said: Said) -> Asked {
