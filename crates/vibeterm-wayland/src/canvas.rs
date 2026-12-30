@@ -71,6 +71,7 @@ pub struct Canvas {
     pub(crate) queue: QueueHandle<State>,
     pub(crate) acknowledged: Option<u32>,
     pub(crate) blurred: Option<BlurRect>,
+    pub(crate) told: Option<Shown>,
 }
 
 impl Canvas {
@@ -83,6 +84,15 @@ impl Canvas {
     }
 
     pub fn prepare(&mut self, shown: &Shown, wants_the_time: bool) {
+        if self.told.as_ref() != Some(shown) {
+            self.tell(shown);
+            self.told = Some(*shown);
+        }
+
+        self.ask_when_seen(wants_the_time);
+    }
+
+    fn tell(&mut self, shown: &Shown) {
         let Margins {
             left,
             right,
@@ -169,8 +179,6 @@ impl Canvas {
                 self.blurred = wanted;
             }
         }
-
-        self.ask_when_seen(wants_the_time);
     }
 
     pub fn show_through(&self, presence: f32) {

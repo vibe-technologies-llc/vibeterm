@@ -304,6 +304,7 @@ impl Window {
             queue: handle,
             acknowledged: None,
             blurred: None,
+            told: None,
         };
 
         let (mail, mailed) = channel();

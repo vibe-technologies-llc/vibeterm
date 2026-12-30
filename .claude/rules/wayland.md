@@ -21,7 +21,7 @@ paths:
 - **A size is taken when it is drawn.** `Canvas::prepare`, on the render thread, acknowledges a configure with
   the frame that has its size, and only the last of several. The first change of size after a rest
   resizes the grid at once; those that follow wait until the size has settled for a moment, the picture
-  never.
+  never. Geometry, regions and scale are sent only where they are not what was `told` last.
 - **Keys**: a keymap read in Rust (`Keyboard`), compose included, and repeat by our own timer at the
   compositor's rate.
 - **Input methods** through text-input-v3, the text being composed drawn at the cursor. The compositor answers
