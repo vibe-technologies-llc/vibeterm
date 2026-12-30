@@ -1,16 +1,25 @@
-use std::{str, time::Instant};
+use std::{collections::VecDeque, str, time::Instant};
 
 use vibeterm_image::base64;
 
 use super::{Terminal, commands::without_percents};
-use crate::{Attributes, By, Colour, Edge, Ended, Event, Progress, Scroll, row::Marks};
+use crate::{
+    Attributes, By, Colour, CommandSeen, Edge, Ended, Event, Progress, Scroll, row::Marks,
+};
 
 const LONGEST_LINE: usize = 512;
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Running {
     line: Option<String>,
+    command: u32,
     since: Option<Instant>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Commands {
+    kept: VecDeque<String>,
+    last: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +32,32 @@ pub(super) struct Prompt {
 pub enum Reach {
     ByAClick { row: u16, column: u16 },
     ByKeys { left: usize, right: usize },
+}
+
+impl Commands {
+    fn keep(&mut self, line: String) -> u32 {
+        const MOST: usize = 1000;
+        const LONGEST: usize = 8192;
+
+        if line.trim().is_empty() || line.len() > LONGEST {
+            return 0;
+        }
+
+        if self.kept.len() == MOST {
+            self.kept.pop_front();
+        }
+
+        self.kept.push_back(line);
+        self.last += 1;
+        self.last
+    }
+
+    fn named(&self, command: u32) -> Option<&str> {
+        let from_the_end = usize::try_from(self.last.checked_sub(command)?).ok()?;
+        let place = self.kept.len().checked_sub(from_the_end + 1)?;
+
+        self.kept.get(place).map(String::as_str)
+    }
 }
 
 impl Terminal {
@@ -44,6 +79,7 @@ impl Terminal {
                 }
 
                 self.mark_the_row(Marks::PROMPT);
+                self.has_been_prompted = true;
                 self.prompt = Some(Prompt {
                     line: self.first_line_on_screen() + u64::from(self.cursor().row),
                     takes_clicks: matches!(said("click_events"), Some("1")),
@@ -54,15 +90,19 @@ impl Terminal {
             }
 
             "C" => {
+                let whole = said("cmdline_url")
+                    .map(|line| without_percents(line.as_bytes()))
+                    .and_then(|line| String::from_utf8(line).ok());
+                let command = whole.clone().map_or(0, |whole| self.commands.keep(whole));
+
                 self.prompt = None;
-                self.mark_the_row(Marks::OUTPUT);
+                self.mark_the_row(Marks::output_of(command));
                 self.mark_the_last_prompt(Marks::RUNNING);
                 self.running = Running {
-                    line: said("cmdline_url")
-                        .map(|line| without_percents(line.as_bytes()))
-                        .and_then(|line| String::from_utf8(line).ok())
+                    line: whole
                         .or_else(|| said("cmdline").map(str::to_owned))
                         .map(|line| super::commands::shown(&line, LONGEST_LINE)),
+                    command,
                     since: Some(Instant::now()),
                 };
             }
@@ -358,6 +398,78 @@ impl Terminal {
         self.output_from(started).filter(|_| line <= last)
     }
 
+    pub fn has_been_prompted(&self) -> bool {
+        self.has_been_prompted
+    }
+
+    pub fn command_running(&self) -> Option<&str> {
+        self.running.since?;
+        self.commands.named(self.running.command)
+    }
+
+    pub fn is_at_a_prompt(&self) -> bool {
+        self.commands.last > 0 && self.running.since.is_none() && !self.is_alternate
+    }
+
+    pub fn command_of_the_output_at(&self, line: u64) -> Option<&str> {
+        let (from, _) = self.output_at(line)?;
+
+        self.commands.named(self.marks_of(from.line)?.command)
+    }
+
+    pub(super) fn output_begun_above(&self, line: u64) -> Option<u64> {
+        if self.is_alternate {
+            return None;
+        }
+
+        let begun = self.marked_before(line + 1, Marks::OUTPUT)?;
+        let is_over = self
+            .marked_before(line + 1, Marks::PROMPT)
+            .is_some_and(|prompt| prompt >= begun);
+
+        (!is_over && begun > self.history.first_line()).then_some(begun)
+    }
+
+    pub(super) fn command_seen(&self, output: u64) -> Option<CommandSeen> {
+        let begins = self
+            .marked_before(output, Marks::PROMPT)
+            .unwrap_or(output - 1);
+        let known = self
+            .marks_of(output)
+            .and_then(|marks| self.commands.named(marks.command))
+            .map(|line| super::commands::shown(line, LONGEST_LINE));
+
+        let text = known.or_else(|| {
+            let row = self.row_of(output - 1)?;
+
+            Some(row.text_in(0..u16::MAX).trim().to_owned())
+        })?;
+
+        (!text.is_empty()).then(|| CommandSeen {
+            begins,
+            text,
+            ended: self.ended_at(begins),
+            output,
+        })
+    }
+
+    pub(super) fn ended_at(&self, prompt: u64) -> Option<Ended> {
+        self.marks_of(prompt)?.how_it_ended()
+    }
+
+    pub fn go_to_the_line(&mut self, line: u64) {
+        let on_screen = self.first_line_on_screen();
+
+        self.scroll(Scroll::To(on_screen.saturating_sub(line) as usize));
+    }
+
+    pub fn command_out_of_sight(&self) -> Option<CommandSeen> {
+        self.is_scrolled_back()
+            .then(|| self.output_begun_above(self.first_line_seen()))
+            .flatten()
+            .and_then(|output| self.command_seen(output))
+    }
+
     pub fn line_of_the_last_output(&self) -> Option<u64> {
         self.last_output().map(|(from, _)| from.line)
     }
@@ -396,9 +508,10 @@ impl Terminal {
     }
 
     fn marked_before(&self, end: u64, mark: Marks) -> Option<u64> {
-        (self.history.first_line()..end)
+        (self.history.end()..end)
             .rev()
             .find(|line| self.is_marked(*line, mark))
+            .or_else(|| self.history.last_marked_before(end, mark))
     }
 
     fn is_marked(&self, line: u64, mark: Marks) -> bool {

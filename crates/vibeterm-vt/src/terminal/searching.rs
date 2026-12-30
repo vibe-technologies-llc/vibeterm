@@ -1,9 +1,9 @@
-use std::mem;
+use std::{mem, ops::Range};
 
 use regex::{Regex, RegexBuilder};
 
 use super::{Scroll, Terminal, viewing::Line};
-use crate::{Edge, Match, Row, Span};
+use crate::{By, Edge, Match, Row, Span};
 
 const CELLS_IN_A_PIECE: usize = 64 * 1024;
 const MOST_MATCHES: usize = 10_000;
@@ -15,6 +15,13 @@ pub struct SearchOptions {
     pub minds_case: bool,
     pub whole_words: bool,
     pub is_regex: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineFound {
+    pub at: Match,
+    pub text: String,
+    pub marked: Range<usize>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -529,6 +536,77 @@ impl Terminal {
         self.match_shown = self.matches.len().saturating_sub(1);
         self.show_the_match();
         self.matches.len()
+    }
+
+    pub fn lines_found(&self, mut searching: Searching, most: usize) -> (usize, Vec<LineFound>) {
+        searching.match_lines(|| true);
+
+        if searching.era != Some(self.lines_era) {
+            return (0, Vec::new());
+        }
+
+        let first = self.first_line_kept();
+        let mut found = searching.matches;
+
+        found.retain(|found| found.from.line >= first);
+
+        let count = found.len();
+
+        found.dedup_by_key(|found| found.from.line);
+
+        let lines = found
+            .into_iter()
+            .rev()
+            .take(most)
+            .filter_map(|found| self.line_found(found))
+            .collect();
+
+        (count, lines)
+    }
+
+    fn line_found(&self, at: Match) -> Option<LineFound> {
+        const BEFORE_IT: usize = 32;
+        const LONGEST: usize = 240;
+
+        let line = self.whole_line(at.from.line)?.letters;
+        let marked = line.partition_point(|(_, letter)| *letter < at.from)
+            ..line.partition_point(|(_, letter)| *letter < at.to);
+
+        let written = line
+            .iter()
+            .rposition(|(letter, _)| !matches!(letter, ' ' | '\0'))
+            .map_or(0, |last| last + 1)
+            .max(marked.end);
+        let letters: Vec<char> = line[..written]
+            .iter()
+            .map(|(letter, _)| if *letter == '\0' { ' ' } else { *letter })
+            .collect();
+
+        let blank = letters.iter().take_while(|letter| **letter == ' ').count();
+        let cut = blank
+            .max(marked.start.saturating_sub(BEFORE_IT))
+            .min(marked.start);
+
+        let is_cut = cut > blank;
+        let text = is_cut
+            .then_some('…')
+            .into_iter()
+            .chain(letters.into_iter().skip(cut).take(LONGEST))
+            .collect();
+        let moved = |place: usize| (place - cut + usize::from(is_cut)).min(LONGEST);
+
+        Some(LineFound {
+            at,
+            text,
+            marked: moved(marked.start)..moved(marked.end),
+        })
+    }
+
+    pub fn show_and_select(&mut self, found: Match) {
+        let rows = u64::from(self.settings.size.rows.get());
+
+        self.go_to_the_line(found.from.line.saturating_sub(rows / 3));
+        self.select_between(found.from, found.to, By::Letter);
     }
 
     pub fn matches(&self) -> &[Match] {

@@ -24,7 +24,7 @@ pub use hidden::Hidden;
 pub use marking::Step;
 pub use pictures::{Placement, Shown, Spot};
 pub use prompts::Reach;
-pub use searching::{SearchOptions, Searching};
+pub use searching::{LineFound, SearchOptions, Searching};
 use vibeterm_core::{CellSize, GridSize, Position, Rgb};
 use vibeterm_image::{Job, Store};
 pub use viewing::{LinkSeen, Scroll};
@@ -87,6 +87,8 @@ pub struct Terminal {
     status: Option<Status>,
     running: prompts::Running,
     prompt: Option<prompts::Prompt>,
+    commands: prompts::Commands,
+    has_been_prompted: bool,
     file: Option<files::Awaited>,
     theme: Colours,
     said: Said,
@@ -102,6 +104,7 @@ pub struct Terminal {
     placements: Vec<Placement>,
     job: Option<Job>,
     offset: usize,
+    unseen: usize,
     part: f32,
     moved: f64,
     is_settled: bool,
@@ -143,6 +146,8 @@ impl Terminal {
             status: None,
             running: prompts::Running::default(),
             prompt: None,
+            commands: prompts::Commands::default(),
+            has_been_prompted: false,
             file: None,
             colours: theme.clone(),
             theme,
@@ -158,6 +163,7 @@ impl Terminal {
             placements: Vec::new(),
             job: None,
             offset: 0,
+            unseen: 0,
             part: 0.0,
             moved: 0.0,
             is_settled: false,

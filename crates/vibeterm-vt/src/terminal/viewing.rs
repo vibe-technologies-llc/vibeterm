@@ -5,8 +5,8 @@ use vibeterm_image::{PLACEHOLDER, Place, id_in};
 
 use super::Terminal;
 use crate::{
-    By, Colour, ColourKind, CursorSeen, CursorShape, Edge, Highlight, Match, Point, Reason, Row,
-    RowSeen, Selection, Span, View, view::Held,
+    By, Colour, ColourKind, CommandSeen, CursorSeen, CursorShape, Edge, Highlight, Match, Point,
+    Reason, Row, RowSeen, Selection, Span, View, view::Held,
 };
 
 const BREAKS_WORDS: &str = " \t\"'`()[]{}<>|,;│";
@@ -57,6 +57,7 @@ impl Line<'_> {
 impl Terminal {
     pub fn scroll(&mut self, by: Scroll) {
         self.halt(Instant::now());
+        self.count_the_unseen_anew();
 
         let page = usize::from(self.settings.size.rows.get()).max(2) - 1;
         let most = if self.is_alternate {
@@ -94,7 +95,19 @@ impl Terminal {
         self.offset as f64 + f64::from(self.part)
     }
 
+    fn count_the_unseen_anew(&mut self) {
+        if self.offset == 0 {
+            self.unseen = 0;
+        }
+    }
+
+    pub fn new_lines_below(&self) -> usize {
+        self.unseen.min(self.offset)
+    }
+
     pub(super) fn put_at(&mut self, lines_up: f64) {
+        self.count_the_unseen_anew();
+
         let wanted = lines_up.clamp(0.0, self.lines_kept() as f64);
 
         self.offset = wanted.floor() as usize;
@@ -217,6 +230,7 @@ impl Terminal {
         }
 
         self.tell_how_commands_went(view);
+        self.tell_what_is_out_of_sight(view);
         view.cursor = match self.marker {
             Some(marker) => self.marker_seen(marker.at, top, rows),
             None => self.cursor_seen(rows_above, rows),
@@ -250,6 +264,23 @@ impl Terminal {
                 .take(MOST_FAILED_SHOWN)
                 .map(|line| (line - first) as f32 / whole),
         );
+    }
+
+    fn tell_what_is_out_of_sight(&self, view: &mut View) {
+        view.new_lines_below = self.new_lines_below();
+
+        let above = self
+            .is_scrolled_back()
+            .then(|| self.output_begun_above(view.first_line))
+            .flatten();
+
+        view.command = match (above, view.command.take()) {
+            (Some(begun), Some(known)) if known.output == begun => Some(CommandSeen {
+                ended: self.ended_at(known.begins),
+                ..known
+            }),
+            (begun, _) => begun.and_then(|begun| self.command_seen(begun)),
+        };
     }
 
     fn glided(&mut self, view: &mut View, is_another: bool) -> (u64, u32) {

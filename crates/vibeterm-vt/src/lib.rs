@@ -35,9 +35,9 @@ pub use crate::{
     selection::{By, Edge, Match, Point, Selection},
     status::{Doing, Need, Status},
     terminal::{
-        Caret, Copying, Found, Hidden, LineAloud, LinkSeen, PathSeen, Piece, Placement, Reach,
-        Read, ScreenAloud, Scroll, SearchOptions, Searching, Settings, Shown, Spot, Step, Terminal,
-        WhatToCopy,
+        Caret, Copying, Found, Hidden, LineAloud, LineFound, LinkSeen, PathSeen, Piece, Placement,
+        Reach, Read, ScreenAloud, Scroll, SearchOptions, Searching, Settings, Shown, Spot, Step,
+        Terminal, WhatToCopy,
     },
-    view::{CursorSeen, CursorShape, Highlight, Reason, RowSeen, View},
+    view::{CommandSeen, CursorSeen, CursorShape, Highlight, Reason, RowSeen, View},
 };

@@ -558,6 +558,16 @@ impl History {
         }
     }
 
+    pub fn last_marked_before(&self, end: u64, mark: Marks) -> Option<u64> {
+        let until = self.beside.partition_point(|(line, _)| *line < end);
+
+        self.beside
+            .range(..until)
+            .rev()
+            .find(|(_, beside)| beside.marks.has(mark))
+            .map(|(line, _)| *line)
+    }
+
     pub fn failed(&self) -> impl DoubleEndedIterator<Item = u64> {
         self.failed.iter().copied()
     }

@@ -7,7 +7,7 @@ use std::{
 use vibeterm_core::{CellSize, GridSize, Position};
 use vibeterm_image::Place;
 
-use crate::{Colours, Row, terminal::Shown};
+use crate::{Colours, Ended, Row, terminal::Shown};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CursorShape {
@@ -54,6 +54,14 @@ pub struct RowSeen {
     pub(crate) held: Vec<Held>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandSeen {
+    pub begins: u64,
+    pub text: String,
+    pub ended: Option<Ended>,
+    pub(crate) output: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct View {
     pub size: GridSize,
@@ -71,6 +79,8 @@ pub struct View {
     pub shift: u32,
     pub is_moving: bool,
     pub first_line: u64,
+    pub new_lines_below: usize,
+    pub command: Option<CommandSeen>,
     pub(crate) glide: Glide,
     pub(crate) rows_above: u64,
     pub(crate) is_new: bool,
@@ -139,6 +149,8 @@ impl View {
             shift: 0,
             is_moving: false,
             first_line: 0,
+            new_lines_below: 0,
+            command: None,
             glide: Glide::default(),
             rows_above: 0,
             is_new: true,

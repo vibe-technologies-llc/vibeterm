@@ -453,6 +453,7 @@ impl Terminal {
     pub(super) fn stay_where_scrolled_to(&mut self, count: usize) {
         if self.offset > 0 {
             self.offset = (self.offset + count).min(self.history.len());
+            self.unseen += count;
             self.is_all_changed = true;
         }
 

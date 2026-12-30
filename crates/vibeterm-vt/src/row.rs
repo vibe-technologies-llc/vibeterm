@@ -19,6 +19,7 @@ pub struct Ended {
 pub(crate) struct Marks {
     steps: u8,
     ended: Ended,
+    pub command: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +42,7 @@ impl Marks {
         Self {
             steps,
             ended: Ended { code: 0, tenths: 0 },
+            command: 0,
         }
     }
 
@@ -52,6 +54,14 @@ impl Marks {
                 Self::FAILED.steps
             },
             ended,
+            command: 0,
+        }
+    }
+
+    pub const fn output_of(command: u32) -> Self {
+        Self {
+            command,
+            ..Self::OUTPUT
         }
     }
 
@@ -65,11 +75,19 @@ impl Marks {
         if other.steps & Self::HOW != 0 {
             self.ended = other.ended;
         }
+
+        if other.command != 0 {
+            self.command = other.command;
+        }
     }
 
     pub const fn end_with(&mut self, how: Self) {
         self.steps = self.steps & !Self::HOW | how.steps;
         self.ended = how.ended;
+    }
+
+    pub fn how_it_ended(self) -> Option<Ended> {
+        (self.has(Self::WENT_WELL) || self.has(Self::FAILED)).then_some(self.ended)
     }
 
     pub const fn outcome(self) -> Option<Outcome> {
@@ -172,9 +190,7 @@ impl Row {
     }
 
     pub fn ended(&self) -> Option<Ended> {
-        self.outcome()
-            .filter(|outcome| *outcome != Outcome::Running)
-            .map(|_| self.marks.ended)
+        self.marks.how_it_ended()
     }
 
     pub fn more(&self, column: u16) -> Option<&More> {

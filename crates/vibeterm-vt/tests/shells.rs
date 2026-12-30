@@ -228,3 +228,159 @@ fn a_last_command_that_wrote_nothing_has_no_output_to_take() {
 
     assert_eq!(terminal.text_of_the_last_output(), None);
 }
+
+fn long_session() -> Terminal {
+    fed(
+        20,
+        4,
+        &[
+            "\x1b]133;A\x07$ first\r\n\x1b]133;C;cmdline_url=first%0Aline\x07",
+            "1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n\x1b]133;D;1\x07",
+            "\x1b]133;A\x07$ second\r\n\x1b]133;C\x07a\r\nb\r\nc\r\nd\r\ne\r\nf\r\n",
+        ]
+        .concat(),
+    )
+}
+
+#[test]
+fn the_command_of_what_is_read_is_known_while_it_is_out_of_sight() {
+    let mut terminal = long_session();
+
+    assert_eq!(terminal.command_out_of_sight(), None);
+
+    let seen_from = |terminal: &mut Terminal, line: u64| {
+        terminal.go_to_the_line(line);
+        terminal.command_out_of_sight()
+    };
+
+    assert_eq!(seen_from(&mut terminal, 0), None);
+
+    let first = seen_from(&mut terminal, 1).unwrap();
+
+    assert_eq!(
+        (first.begins, first.text.as_str(), first.ended.unwrap().code),
+        (0, "first line", 1)
+    );
+    assert_eq!(seen_from(&mut terminal, 7).unwrap(), first);
+    assert_eq!(seen_from(&mut terminal, 8), None);
+
+    let second = seen_from(&mut terminal, 10).unwrap();
+
+    assert_eq!((second.begins, second.text.as_str()), (8, "$ second"));
+
+    let mut view = vibeterm_vt::View::new(terminal.size(), crate::CELL);
+
+    terminal.look(&mut view, None);
+
+    assert_eq!(view.command, Some(second));
+}
+
+#[test]
+fn a_command_is_known_whole_by_its_output_even_after_a_resize() {
+    let mut terminal = long_session();
+
+    assert_eq!(terminal.command_of_the_output_at(3), Some("first\nline"));
+    assert_eq!(terminal.command_of_the_output_at(10), None);
+
+    terminal.resize(crate::sized(4, 5), crate::CELL);
+
+    let line = (0..20).find(|line| terminal.command_of_the_output_at(*line).is_some());
+
+    assert_eq!(
+        terminal.command_of_the_output_at(line.unwrap()),
+        Some("first\nline")
+    );
+}
+
+#[test]
+fn lines_that_come_while_scrolled_back_are_counted_until_the_end_is_seen() {
+    let mut terminal = long_session();
+
+    feed(&mut terminal, "x\r\n");
+
+    assert_eq!(terminal.new_lines_below(), 0);
+
+    terminal.scroll(Scroll::Up(5));
+    feed(&mut terminal, "x\r\ny\r\nz\r\n");
+
+    assert_eq!(terminal.new_lines_below(), 3);
+
+    terminal.scroll(Scroll::Down(6));
+
+    assert_eq!(terminal.new_lines_below(), 2);
+
+    terminal.scroll(Scroll::ToTheBottom);
+    terminal.scroll(Scroll::Up(5));
+
+    assert_eq!(terminal.new_lines_below(), 0);
+}
+
+#[test]
+fn a_command_is_known_while_it_runs_and_not_once_it_ended() {
+    let mut terminal = fed(40, 4, "$ ");
+
+    assert!(!terminal.has_been_prompted());
+
+    feed(
+        &mut terminal,
+        "\x1b]133;A\x07$ \x1b]133;C;cmdline_url=make%20all\x07",
+    );
+
+    assert!(terminal.has_been_prompted());
+    assert_eq!(terminal.command_running(), Some("make all"));
+    assert!(!terminal.is_at_a_prompt());
+
+    feed(&mut terminal, "\x1b]133;D;0\x07\x1b]133;A\x07$ ");
+
+    assert_eq!(terminal.command_running(), None);
+    assert!(terminal.is_at_a_prompt());
+}
+
+#[test]
+fn lines_found_are_told_newest_first_with_what_was_sought_marked() {
+    let long = "x".repeat(60);
+    let terminal = fed(
+        100,
+        4,
+        &format!("  error one error\r\nfine\r\n{long} error two\r\nerror three"),
+    );
+    let mut searching = vibeterm_vt::Searching::new("error");
+
+    while terminal.search_a_piece(&mut searching) {}
+
+    let (count, lines) = terminal.lines_found(searching, 10);
+    let told: Vec<(&str, String)> = lines
+        .iter()
+        .map(|line| {
+            let marked = line.text.chars().skip(line.marked.start);
+
+            (line.text.as_str(), marked.take(line.marked.len()).collect())
+        })
+        .collect();
+
+    assert_eq!(count, 4);
+    assert_eq!(
+        told,
+        [
+            ("error three", "error".to_owned()),
+            (
+                format!("…{} error two", "x".repeat(31)).as_str(),
+                "error".to_owned()
+            ),
+            ("error one error", "error".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn a_line_found_is_told_whole_where_it_wraps() {
+    let terminal = fed(10, 4, "connection refused by the far end");
+    let mut searching = vibeterm_vt::Searching::new("refused");
+
+    while terminal.search_a_piece(&mut searching) {}
+
+    let (_, lines) = terminal.lines_found(searching, 10);
+
+    assert_eq!(lines[0].text, "connection refused by the far end");
+    assert_eq!(lines[0].marked, 11..18);
+}
