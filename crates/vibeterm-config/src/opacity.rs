@@ -10,6 +10,9 @@ const MOST: f32 = 1.0;
 pub struct Opacity(f32);
 
 impl Opacity {
+    pub const LEAST: f32 = LEAST;
+    pub const MOST: f32 = MOST;
+
     pub const fn of_one(self) -> f32 {
         self.0
     }

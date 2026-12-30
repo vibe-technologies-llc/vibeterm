@@ -646,7 +646,11 @@ pub fn control_size(field: &Field, measure: &Measure) -> (f32, f32) {
         }
 
         Control::Number { .. } => {
-            let shown = measure.of(70.0).max(measure.width_of("100 000 "));
+            let written = measure.width_of(&format!("{} ", field.control.shown()));
+            let shown = measure
+                .of(70.0)
+                .max(measure.width_of("100 000 "))
+                .max(written);
 
             (2.0 * tall + shown, tall)
         }

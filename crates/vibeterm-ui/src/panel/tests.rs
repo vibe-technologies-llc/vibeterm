@@ -1266,3 +1266,41 @@ fn in_a_window_of_the_least_height_an_open_list_stays_within_it() {
     assert!(chosen.y >= listed.rows.within.y);
     assert!(chosen.bottom() <= listed.rows.within.bottom() + 0.5);
 }
+
+#[test]
+fn a_number_reaches_all_that_the_settings_file_can_say() {
+    let mut stand = Stand::new();
+
+    for (key, written) in [
+        ("font.size", "144"),
+        ("font.size", "4"),
+        ("window.padding", "65535"),
+        ("terminal.scrollback-lines", "2500000"),
+        ("terminal.notify-after", "86400"),
+    ] {
+        let mut panel = stand.panel_on(key);
+
+        stand.press(&mut panel, Key::Enter);
+        stand.write(&mut panel, written);
+
+        let asked = stand.press(&mut panel, Key::Enter);
+
+        stand.take(&asked);
+
+        let fields = panel.fields(&stand.around());
+        let shown = fields[stand.place(&panel, key)].control.written();
+
+        assert_eq!(shown, written, "{key}");
+    }
+}
+
+#[test]
+fn the_slider_of_the_size_gives_the_sizes_in_use_their_share_of_it() {
+    let stand = Stand::new();
+    let panel = stand.panel_on("font.size");
+    let fields = panel.fields(&stand.around());
+
+    let share = fields[stand.place(&panel, "font.size")].control.share();
+
+    assert!((0.25..0.4).contains(&share), "{share}");
+}

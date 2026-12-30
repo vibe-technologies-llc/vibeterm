@@ -1,6 +1,6 @@
 use vibeterm_config::{
-    Action, Chord, Config, CursorMotion, CursorShape, CursorSpeed, Dimming, Hinting, Length, Menu,
-    MenuItem, PasteWarning, RightClick, Said, ScrollbarShown, Spacing, TabStyle, Themes, Thickness,
+    Action, Chord, Config, CursorMotion, CursorShape, CursorSpeed, Dimming, FontSize, Hinting,
+    Length, Menu, MenuItem, Opacity, PasteWarning, RightClick, Said, ScrollbarShown, Spacing, TabStyle, Themes, Thickness,
     WheelLines,
 };
 use vibeterm_theme::{Appearance, Theme};
@@ -153,6 +153,7 @@ pub enum Control {
         unit: &'static str,
         is_whole: bool,
         is_slid: bool,
+        is_by_ratio: bool,
     },
     Pick(Vec<String>, String),
     Text(String, &'static str),
@@ -281,6 +282,7 @@ impl Control {
                 unit,
                 is_whole,
                 is_slid,
+                is_by_ratio,
                 ..
             } => Self::Number {
                 value,
@@ -290,6 +292,7 @@ impl Control {
                 unit,
                 is_whole: *is_whole,
                 is_slid: *is_slid,
+                is_by_ratio: *is_by_ratio,
             },
 
             other => other.clone(),
@@ -379,13 +382,19 @@ impl Control {
             most,
             step,
             is_whole,
+            is_by_ratio,
             ..
         } = self
         else {
             return None;
         };
 
-        let wanted = least + (most - least) * share.clamp(0.0, 1.0);
+        let share = share.clamp(0.0, 1.0);
+        let wanted = if *is_by_ratio {
+            least * (most / least).powf(share)
+        } else {
+            least + (most - least) * share
+        };
         let next = ((wanted / step).round() * step).clamp(*least, *most);
 
         ((next - value).abs() > step / 2.0).then(|| number(next, *is_whole))
@@ -394,8 +403,20 @@ impl Control {
     pub fn share(&self) -> f32 {
         match self {
             Self::Number {
-                value, least, most, ..
-            } => ((value - least) / (most - least)).clamp(0.0, 1.0) as f32,
+                value,
+                least,
+                most,
+                is_by_ratio,
+                ..
+            } => {
+                let share = if *is_by_ratio {
+                    (value / least).ln() / (most / least).ln()
+                } else {
+                    (value - least) / (most - least)
+                };
+
+                share.clamp(0.0, 1.0) as f32
+            }
             _ => 0.0,
         }
     }
@@ -474,6 +495,10 @@ fn number(value: f64, is_whole: bool) -> Said {
     }
 }
 
+fn hundredths(share: f32) -> f64 {
+    (f64::from(share) * 100.0).round() / 100.0
+}
+
 fn grouped(value: f64) -> String {
     let whole = value as u64;
 
@@ -481,7 +506,18 @@ fn grouped(value: f64) -> String {
         return value.to_string();
     }
 
-    format!("{} {:03}", whole / 1000, whole % 1000)
+    let digits = whole.to_string();
+    let mut grouped = String::new();
+
+    for (place, digit) in digits.chars().enumerate() {
+        if place > 0 && (digits.len() - place).is_multiple_of(3) {
+            grouped.push(' ');
+        }
+
+        grouped.push(digit);
+    }
+
+    grouped
 }
 
 pub fn all(told: &Told<'_>) -> Vec<Field> {
@@ -622,23 +658,25 @@ fn appearance(told: &Told<'_>) -> Vec<Field> {
         turned,
     };
     let opacity = |config: &Config| Control::Number {
-        value: (f64::from(config.window.opacity.of_one()) * 100.0).round() / 100.0,
-        least: 0.1,
-        most: 1.0,
+        value: hundredths(config.window.opacity.of_one()),
+        least: hundredths(Opacity::LEAST),
+        most: hundredths(Opacity::MOST),
         step: 0.05,
         unit: "%",
         is_whole: false,
         is_slid: true,
+        is_by_ratio: false,
     };
     let themes = Control::Themes((0..told.themes.len()).collect());
     let dimming = |config: &Config| Control::Number {
-        value: (f64::from(config.window.dim_panes.share()) * 100.0).round() / 100.0,
+        value: hundredths(config.window.dim_panes.share()),
         least: 0.0,
-        most: f64::from((Dimming::MOST * 100.0).round() / 100.0),
+        most: hundredths(Dimming::MOST),
         step: 0.05,
         unit: "%",
         is_whole: false,
         is_slid: true,
+        is_by_ratio: false,
     };
 
     vec![
@@ -734,12 +772,13 @@ fn font(told: &Told<'_>) -> Vec<Field> {
         |config: &Config| Control::Text(config.font.fallback.clone().into(), "The desktop's");
     let size = |config: &Config| Control::Number {
         value: f64::from(config.font.size.points()),
-        least: 6.0,
-        most: 36.0,
+        least: f64::from(FontSize::LEAST),
+        most: f64::from(FontSize::MOST),
         step: 0.5,
         unit: "pt",
         is_whole: false,
         is_slid: true,
+        is_by_ratio: true,
     };
     let hinting = |config: &Config| {
         named(
@@ -927,7 +966,15 @@ fn cursor(config: &Config) -> Vec<Field> {
 
 fn window(config: &Config) -> Vec<Field> {
     let made = Config::default();
-    let padding = |config: &Config| counted(f64::from(config.window.padding), 0.0, 64.0, 1.0, "px");
+    let padding = |config: &Config| {
+        counted(
+            f64::from(config.window.padding),
+            0.0,
+            f64::from(u16::MAX),
+            1.0,
+            "px",
+        )
+    };
     let gpu = |config: &Config| {
         Control::Text(
             config.window.gpu.clone().unwrap_or_default(),
@@ -1058,7 +1105,7 @@ fn terminal(config: &Config) -> Vec<Field> {
         counted(
             config.terminal.scrollback_lines as f64,
             0.0,
-            100_000.0,
+            usize::MAX as f64,
             1000.0,
             "",
         )
@@ -1066,7 +1113,7 @@ fn terminal(config: &Config) -> Vec<Field> {
     let wheel = |config: &Config| {
         counted(
             f64::from(config.terminal.wheel_lines.a_notch()),
-            1.0,
+            f64::from(WheelLines::LEAST),
             f64::from(WheelLines::MOST),
             1.0,
             "",
@@ -1076,7 +1123,7 @@ fn terminal(config: &Config) -> Vec<Field> {
         counted(
             f64::from(config.terminal.notify_after),
             0.0,
-            3600.0,
+            f64::from(u32::MAX),
             5.0,
             "s",
         )
@@ -1355,6 +1402,7 @@ fn counted(value: f64, least: f64, most: f64, step: f64, unit: &'static str) -> 
         unit,
         is_whole: true,
         is_slid: false,
+        is_by_ratio: false,
     }
 }
 
@@ -1431,5 +1479,6 @@ mod tests {
         assert_eq!(grouped(100_000.0), "100 000");
         assert_eq!(grouped(3.0), "3");
         assert_eq!(grouped(9999.0), "9999");
+        assert_eq!(grouped(12_345_678.0), "12 345 678");
     }
 }

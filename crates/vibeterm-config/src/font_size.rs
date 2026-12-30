@@ -10,6 +10,9 @@ const MOST: f32 = 144.0;
 pub struct FontSize(f32);
 
 impl FontSize {
+    pub const LEAST: f32 = LEAST;
+    pub const MOST: f32 = MOST;
+
     pub const fn points(self) -> f32 {
         self.0
     }

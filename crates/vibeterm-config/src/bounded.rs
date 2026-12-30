@@ -8,6 +8,7 @@ const LEAST_SPACING: i8 = -8;
 const MOST_SPACING: i8 = 32;
 const LEAST_LENGTH: u16 = 2;
 const MOST_LENGTH: u16 = 1000;
+const LEAST_WHEEL_LINES: u8 = 1;
 const MOST_WHEEL_LINES: u8 = 50;
 const LEAST_THICKNESS: u16 = 100;
 const MOST_THICKNESS: u16 = 950;
@@ -89,6 +90,7 @@ impl From<Length> for u16 {
 pub struct WheelLines(u8);
 
 impl WheelLines {
+    pub const LEAST: u8 = LEAST_WHEEL_LINES;
     pub const MOST: u8 = MOST_WHEEL_LINES;
 
     pub const fn a_notch(self) -> u8 {
@@ -106,7 +108,7 @@ impl TryFrom<u8> for WheelLines {
     type Error = Error;
 
     fn try_from(lines: u8) -> Result<Self> {
-        if (1..=MOST_WHEEL_LINES).contains(&lines) {
+        if (LEAST_WHEEL_LINES..=MOST_WHEEL_LINES).contains(&lines) {
             Ok(Self(lines))
         } else {
             Err(Error::WheelLinesOutOfRange {
