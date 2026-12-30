@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use vibeterm_core::KeyEvent;
 
-use crate::Chord;
+use crate::{Chord, Meeting, chord::met_best};
 
 macro_rules! actions {
     ($($action:ident $name:literal $about:literal [$($chord:literal),*]),* $(,)?) => {
@@ -152,12 +152,17 @@ impl Keys {
         self.0.contains_key(action.name())
     }
 
-    pub fn struck_by(&self, event: &KeyEvent) -> Option<Action> {
-        Action::ALL.iter().copied().find(|action| {
-            self.of(*action)
+    pub fn bound(&self) -> Bound {
+        Bound(
+            Action::ALL
                 .iter()
-                .any(|chord| chord.is_struck_by(event))
-        })
+                .flat_map(|action| self.of(*action).into_iter().map(|chord| (chord, *action)))
+                .collect(),
+        )
+    }
+
+    pub fn struck_by(&self, event: &KeyEvent) -> Option<Action> {
+        self.bound().struck_by(event).map(|(_, action)| action)
     }
 
     pub(crate) fn unknown(&self) -> impl Iterator<Item = &str> {
@@ -165,6 +170,15 @@ impl Keys {
             .keys()
             .map(String::as_str)
             .filter(|name| !is_an_action(name))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bound(Vec<(Chord, Action)>);
+
+impl Bound {
+    pub fn struck_by(&self, event: &KeyEvent) -> Option<(Meeting, Action)> {
+        met_best(self.0.iter().copied(), event)
     }
 }
 
@@ -179,6 +193,7 @@ mod tests {
     use vibeterm_core::{Key, KeyEvent, Modifiers};
 
     use super::{Action, Keys};
+    use crate::Meeting;
 
     #[test]
     fn every_action_has_a_name_and_a_chord_of_its_own() {
@@ -222,5 +237,24 @@ mod tests {
         assert_eq!(keys.of(Action::Copy), Keys::default().of(Action::Copy));
         assert_eq!(keys.struck_by(&struck), Some(Action::Copy));
         assert_eq!(keys.unknown().collect::<Vec<_>>(), ["opne-tab"]);
+    }
+
+    #[test]
+    fn a_chord_written_exactly_wins_over_one_met_by_its_shifted_sign() {
+        let keys: Keys = toml::from_str("open-tab = \"ctrl+shift+=\"\n").unwrap();
+        let held = Modifiers::CONTROL | Modifiers::SHIFT;
+        let equals = KeyEvent {
+            shifted: Some('+'),
+            ..KeyEvent::pressed(Key::Letter('='), held)
+        };
+
+        assert_eq!(
+            keys.bound().struck_by(&equals),
+            Some((Meeting::AsWritten, Action::OpenTab))
+        );
+        assert_eq!(
+            Keys::default().bound().struck_by(&equals),
+            Some((Meeting::ByShiftedSign, Action::LargerText))
+        );
     }
 }

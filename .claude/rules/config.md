@@ -26,7 +26,10 @@ paths:
   the file, through a file beside it that takes its place whole. A symbolic link is followed.
 - **A light and a dark theme may be named together** (`Themes`), following the desktop through its settings
   portal, and programs that asked are told of the change.
-- **A chord may send text of one's own** (`Sent`), which goes before any action.
+- **A chord may send text of one's own** (`Sent`), which goes before any action met no better than it.
+- **The chord met best wins** (`Meeting`): as written, then by its shifted sign, then by its place on a Latin
+  layout, and among equals the first. What an action is bound to is put in a table as the settings are loaded
+  (`Bound`), so that no key parses a chord.
 - **What takes a list may be written in a line** (`Features`, `Families`), so that the panel can set it.
 - **An editor is a program and its arguments**, parted at spaces and started without a shell; a path is put in whole after
   that (`Spot`). Only text by a known name (`WRITTEN`) and what begins as its

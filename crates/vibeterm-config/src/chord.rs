@@ -1,4 +1,4 @@
-use std::{fmt, str::FromStr};
+use std::{cmp::Reverse, fmt, str::FromStr};
 
 use serde::{Deserialize, Serialize};
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
@@ -46,18 +46,22 @@ impl Chord {
     }
 
     pub fn is_struck_by(self, event: &KeyEvent) -> bool {
+        self.meets(event).is_some()
+    }
+
+    pub fn meets(self, event: &KeyEvent) -> Option<Meeting> {
         if event.stroke == Stroke::Release {
-            return false;
+            return None;
         }
 
         let held = event.modifiers.without_locks();
 
         if held == self.held && event.key == self.key {
-            return true;
+            return Some(Meeting::AsWritten);
         }
 
         let Key::Letter(wanted) = self.key else {
-            return false;
+            return None;
         };
 
         let is_latin = matches!(event.key, Key::Letter(letter) if letter.is_ascii());
@@ -66,8 +70,31 @@ impl Chord {
             && held.has(Modifiers::SHIFT)
             && (held & !Modifiers::SHIFT) == (self.held & !Modifiers::SHIFT);
 
-        held == self.held && by_place || by_what_is_typed
+        if by_what_is_typed {
+            Some(Meeting::ByShiftedSign)
+        } else if held == self.held && by_place {
+            Some(Meeting::ByLatinPlace)
+        } else {
+            None
+        }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Meeting {
+    ByLatinPlace,
+    ByShiftedSign,
+    AsWritten,
+}
+
+pub(crate) fn met_best<T>(
+    bound: impl IntoIterator<Item = (Chord, T)>,
+    event: &KeyEvent,
+) -> Option<(Meeting, T)> {
+    bound
+        .into_iter()
+        .filter_map(|(chord, what)| chord.meets(event).map(|meeting| (meeting, what)))
+        .min_by_key(|(meeting, _)| Reverse(*meeting))
 }
 
 impl fmt::Display for Chord {
@@ -152,7 +179,7 @@ impl From<Chord> for String {
 mod tests {
     use vibeterm_core::{Key, KeyEvent, Modifiers};
 
-    use super::Chord;
+    use super::{Chord, Meeting, met_best};
 
     fn read(text: &str) -> Chord {
         text.parse().unwrap()
@@ -211,5 +238,51 @@ mod tests {
         };
 
         assert!(read("ctrl+plus").is_struck_by(&plus));
+    }
+
+    #[test]
+    fn a_chord_tells_how_well_a_key_meets_it() {
+        let held = Modifiers::CONTROL | Modifiers::SHIFT;
+        let equals = KeyEvent {
+            shifted: Some('+'),
+            ..KeyEvent::pressed(Key::Letter('='), held)
+        };
+        let cyrillic = KeyEvent {
+            on_a_latin_layout: Some('c'),
+            ..KeyEvent::pressed(Key::Letter('с'), held)
+        };
+
+        assert_eq!(
+            read("ctrl+shift+=").meets(&equals),
+            Some(Meeting::AsWritten)
+        );
+        assert_eq!(
+            read("ctrl+plus").meets(&equals),
+            Some(Meeting::ByShiftedSign)
+        );
+        assert_eq!(
+            read("ctrl+shift+c").meets(&cyrillic),
+            Some(Meeting::ByLatinPlace)
+        );
+        assert_eq!(read("ctrl+c").meets(&cyrillic), None);
+    }
+
+    #[test]
+    fn what_is_met_best_is_taken_and_the_first_among_equals() {
+        let plus = KeyEvent {
+            shifted: Some('+'),
+            on_a_latin_layout: Some('='),
+            ..KeyEvent::pressed(Key::Letter('ж'), Modifiers::CONTROL | Modifiers::SHIFT)
+        };
+        let bound = [
+            (read("ctrl+shift+="), "by place"),
+            (read("ctrl+plus"), "by sign"),
+            (read("ctrl+shift+plus"), "by sign too"),
+        ];
+
+        assert_eq!(
+            met_best(bound, &plus),
+            Some((Meeting::ByShiftedSign, "by sign"))
+        );
     }
 }

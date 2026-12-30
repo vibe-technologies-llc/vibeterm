@@ -20,7 +20,7 @@ mod themes;
 pub use crate::{
     bounded::{Length, Spacing, Thickness, WheelLines},
     change::{Change, Said},
-    chord::Chord,
+    chord::{Chord, Meeting},
     config::{
         Config, Cursor, CursorMotion, CursorShape, CursorSpeed, Font, Hinting, PasteWarning,
         RightClick, ScrollbarShown, Settings, TabStyle, Terminal, Window,
@@ -30,7 +30,7 @@ pub use crate::{
     features::{Families, Features},
     font_size::FontSize,
     hosts::{HostColour, HostRule, Hosts},
-    keys::{Action, Chords, Keys},
+    keys::{Action, Bound, Chords, Keys},
     menu::{Menu, MenuItem, When},
     opacity::Opacity,
     sent::Sent,

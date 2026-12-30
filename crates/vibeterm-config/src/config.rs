@@ -424,8 +424,8 @@ mod tests {
         let struck = KeyEvent::pressed(Key::Backspace, Modifiers::CONTROL);
         let plain = KeyEvent::pressed(Key::Backspace, Modifiers::NONE);
 
-        assert_eq!(config.send.by(&struck), Some("\u{1b}\u{7f}"));
-        assert_eq!(config.send.by(&plain), None);
+        assert_eq!(config.send.by(&struck, None), Some("\u{1b}\u{7f}"));
+        assert_eq!(config.send.by(&plain, None), None);
         assert!(Settings::parsed("[send]\nnothing = \"x\"\n").is_err());
     }
 

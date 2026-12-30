@@ -10,7 +10,7 @@ use vibeterm_core::KeyEvent;
 use vibeterm_ui::{Around, Asked, Panel, Told, Wear, mixed};
 use vibeterm_vt::Colours;
 
-use super::{App, Fading, bound, chosen, interface_of, typeface_of};
+use super::{App, Fading, chosen, interface_of, typeface_of};
 use crate::{
     loaded::{Loaded, in_a_line},
     opening::Spot,
@@ -151,7 +151,7 @@ impl App {
         }
 
         if before.keys != config.keys {
-            self.dress.bound = bound(config);
+            self.dress.bound = config.keys.bound();
         }
 
         let has_new_hosts = before.hosts != config.hosts;

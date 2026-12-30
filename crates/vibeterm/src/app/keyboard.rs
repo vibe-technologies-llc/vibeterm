@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use vibeterm_config::{Action, Chord};
+use vibeterm_config::{Action, Chord, Meeting};
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
 use vibeterm_ui::{Answer, PaneId, Question, Search, Searched, Side, TabId, TextField, columns};
 use vibeterm_vt::{
@@ -120,7 +120,9 @@ impl App {
             return;
         }
 
-        if let Some(text) = self.sent_by(event) {
+        let action_met = self.action_met_by(event);
+
+        if let Some(text) = self.sent_by(event, action_met.map(|(meeting, _)| meeting)) {
             self.swallow(event);
             self.take_text(&text);
             return;
@@ -131,7 +133,7 @@ impl App {
             .as_ref()
             .is_some_and(|search| search.field.is_selected_in_by(event));
 
-        if let Some(action) = self.action_of(event).filter(|_| !is_for_the_search) {
+        if let Some((_, action)) = action_met.filter(|_| !is_for_the_search) {
             self.swallow(event);
             self.perform(action, event.stroke == Stroke::Repeat);
             return;
@@ -242,12 +244,16 @@ impl App {
         true
     }
 
-    fn sent_by(&self, event: &KeyEvent) -> Option<String> {
+    fn sent_by(&self, event: &KeyEvent, action_met: Option<Meeting>) -> Option<String> {
         if self.search.is_some() || self.shell().is_none() {
             return None;
         }
 
-        self.dress.config.send.by(event).map(str::to_owned)
+        self.dress
+            .config
+            .send
+            .by(event, action_met)
+            .map(str::to_owned)
     }
 
     fn swallow(&mut self, event: &KeyEvent) {
@@ -261,18 +267,17 @@ impl App {
     }
 
     fn action_of(&self, event: &KeyEvent) -> Option<Action> {
-        let action = self
-            .dress
-            .bound
-            .iter()
-            .find(|(chord, _)| chord.is_struck_by(event))
-            .map(|(_, action)| *action)?;
+        self.action_met_by(event).map(|(_, action)| action)
+    }
+
+    fn action_met_by(&self, event: &KeyEvent) -> Option<(Meeting, Action)> {
+        let (meeting, action) = self.dress.bound.struck_by(event)?;
         let is_for_the_program = scroll_of(action).is_some()
             && self
                 .shell()
                 .is_some_and(|shell| shell.terminal().is_alternate());
 
-        (!is_for_the_program).then_some(action)
+        (!is_for_the_program).then_some((meeting, action))
     }
 
     fn for_each_that_hears(&mut self, mut visit: impl FnMut(PaneId, &Arc<Shell>)) {

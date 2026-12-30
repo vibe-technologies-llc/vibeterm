@@ -34,7 +34,7 @@ use menu::{Awaited, Deed};
 use palette::{Choice, Purpose};
 use pointer::Pointer;
 use touch::Touches;
-use vibeterm_config::{Action, Chord, Config, PasteWarning};
+use vibeterm_config::{Bound, Config, PasteWarning};
 use vibeterm_core::{CellSize, GridSize, Key, KeyEvent, Modifiers};
 use vibeterm_font::{Fonts, Hinting, Lettering, Prose, Styles, Typeface, Weights, pixels_of};
 use vibeterm_pty::Program;
@@ -171,7 +171,7 @@ struct Dress {
     wear: Wear,
     typeface: Typeface,
     interface: Arc<Prose>,
-    bound: Vec<(Chord, Action)>,
+    bound: Bound,
     is_dark: bool,
     is_still: bool,
     zoom: f32,
@@ -407,7 +407,7 @@ impl Dress {
             interface: interface_of(&config, fonts, &typeface, faults),
             typeface,
             wear: Wear::of(&theme),
-            bound: bound(&config),
+            bound: config.keys.bound(),
             themes: loaded.themes,
             config,
             theme,
@@ -1630,19 +1630,6 @@ pub fn lettering(
         letter_spacing: spaced(font.letter_spacing),
         line_spacing: spaced(font.line_spacing),
     }
-}
-
-fn bound(config: &Config) -> Vec<(Chord, Action)> {
-    Action::ALL
-        .iter()
-        .flat_map(|action| {
-            config
-                .keys
-                .of(*action)
-                .into_iter()
-                .map(|chord| (chord, *action))
-        })
-        .collect()
 }
 
 fn typeface_of(config: &Config, fonts: &Fonts, faults: &mut Vec<String>) -> Result<Typeface> {
