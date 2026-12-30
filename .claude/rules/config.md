@@ -41,7 +41,7 @@ paths:
   download never takes the place of a file (`free_place`).
 - **A font's family is known however its words are parted**, since programs spell them differently.
 - **A key of an action replaces its chords**, and a chord given to one action is taken from the defaults of
-  the others.
+  the others. A name that is no action's takes none.
 - **The manual of the settings** is `packaging/vibeterm-config.5`, and tests hold it to name every key,
   action and the current version, and hold the chords in the manual and README examples to be free or
   their own action's.

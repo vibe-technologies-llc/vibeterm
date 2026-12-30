@@ -133,8 +133,9 @@ impl Keys {
             None => {
                 let said: Vec<Chord> = self
                     .0
-                    .values()
-                    .flat_map(|chords| chords.as_slice().iter().copied())
+                    .iter()
+                    .filter(|(name, _)| is_an_action(name))
+                    .flat_map(|(_, chords)| chords.as_slice().iter().copied())
                     .collect();
 
                 action
@@ -163,8 +164,12 @@ impl Keys {
         self.0
             .keys()
             .map(String::as_str)
-            .filter(|name| !Action::ALL.iter().any(|action| action.name() == *name))
+            .filter(|name| !is_an_action(name))
     }
+}
+
+fn is_an_action(name: &str) -> bool {
+    Action::ALL.iter().any(|action| action.name() == name)
 }
 
 #[cfg(test)]
@@ -207,5 +212,15 @@ mod tests {
         assert!(keys.of(Action::Copy).is_empty());
         assert!(keys.of(Action::Paste).is_empty());
         assert_eq!(keys.of(Action::Search).len(), 2);
+    }
+
+    #[test]
+    fn an_action_nobody_knows_takes_no_chord_from_the_others() {
+        let keys: Keys = toml::from_str("opne-tab = \"ctrl+shift+c\"\n").unwrap();
+        let struck = KeyEvent::pressed(Key::Letter('c'), Modifiers::CONTROL | Modifiers::SHIFT);
+
+        assert_eq!(keys.of(Action::Copy), Keys::default().of(Action::Copy));
+        assert_eq!(keys.struck_by(&struck), Some(Action::Copy));
+        assert_eq!(keys.unknown().collect::<Vec<_>>(), ["opne-tab"]);
     }
 }
