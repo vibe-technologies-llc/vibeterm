@@ -50,7 +50,8 @@ impl Either<'_> {
 
 #[derive(Default)]
 struct Joined {
-    cells: Vec<(Cell, Option<More>)>,
+    cells: Vec<Cell>,
+    more: Vec<(usize, More)>,
     marks: Vec<(usize, usize)>,
     steps: Marks,
 }
@@ -226,13 +227,19 @@ impl Joined {
         } else {
             row.used()
         };
-        let mut more = mem::take(&mut row.more);
+        let begins = self.cells.len();
 
-        for (column, cell) in (0..).zip(row.cells().iter().take(used)) {
-            if cell.span != Span::LeftForTheNextRow {
-                self.cells.push((*cell, more.remove(&column)));
-            }
-        }
+        self.more.extend(
+            mem::take(&mut row.more)
+                .into_iter()
+                .filter(|(column, _)| usize::from(*column) < used)
+                .map(|(column, more)| (begins + usize::from(column), more)),
+        );
+        self.cells.extend(
+            row.cells()[..used]
+                .iter()
+                .filter(|cell| cell.span != Span::LeftForTheNextRow),
+        );
     }
 
     fn split(
@@ -251,7 +258,9 @@ impl Joined {
         let mut rows = 0;
         let mut row_starts = vec![0];
 
-        for (place, (cell, more)) in self.cells.into_iter().enumerate() {
+        let mut more = self.more.into_iter().peekable();
+
+        for (place, cell) in self.cells.into_iter().enumerate() {
             if columns == 1 && cell.span == Span::SecondHalf {
                 continue;
             }
@@ -279,7 +288,9 @@ impl Joined {
                 },
             );
 
-            if let Some(more) = more {
+            while more.next_if(|(of, _)| *of < place).is_some() {}
+
+            if let Some((_, more)) = more.next_if(|(of, _)| *of == place) {
                 row.more.insert(column as u16, more);
             }
 

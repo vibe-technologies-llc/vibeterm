@@ -1,4 +1,5 @@
-use super::Terminal;
+use super::{Terminal, viewing::Line};
+use crate::Row;
 
 const CELLS_IN_A_PIECE: usize = 64 * 1024;
 
@@ -156,6 +157,8 @@ impl Terminal {
             copying.carry.clear();
         }
 
+        let columns = usize::from(self.settings.size.columns.get());
+        let mut unpacked = Row::default();
         let mut text = String::new();
         let mut seen = 0;
 
@@ -168,7 +171,7 @@ impl Terminal {
                 copying.top_line = Some(copying.logical_line);
             }
 
-            let Some(row) = self.row_of(line) else {
+            let Some(kept) = self.line_as_kept(line, &mut unpacked) else {
                 if !copying.carry.is_empty() {
                     copying.flush_line(&mut text);
                 }
@@ -176,10 +179,14 @@ impl Terminal {
                 continue;
             };
 
-            seen += row.cells().len();
-            copying.carry.push_str(&row.text_in(0..u16::MAX));
+            seen += columns;
 
-            if !row.goes_on || copying.next_line >= copying.end {
+            match kept {
+                Line::Plain { text, .. } => copying.carry.push_str(text),
+                Line::Whole(row) => copying.carry.push_str(&row.text_in(0..u16::MAX)),
+            }
+
+            if !kept.goes_on() || copying.next_line >= copying.end {
                 copying.flush_line(&mut text);
             }
         }

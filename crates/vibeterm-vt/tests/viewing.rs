@@ -1,7 +1,8 @@
 use std::time::{Duration, Instant};
 
 use vibeterm_vt::{
-    By, Edge, Match, Point, Reason, Scroll, SearchOptions, Searching, Terminal, View,
+    By, Copying, Edge, Match, Point, Reason, Scroll, SearchOptions, Searching, Terminal, View,
+    WhatToCopy,
 };
 
 use crate::{CELL, fed, feed, sized};
@@ -197,6 +198,57 @@ fn a_search_in_pieces_of_any_size_finds_what_one_piece_finds() {
             }
         }
     }
+}
+
+fn everything_copied(terminal: &Terminal) -> String {
+    terminal
+        .copy_a_piece(&mut Copying::new(WhatToCopy::Scrollback))
+        .text
+}
+
+#[test]
+fn what_scrolled_off_is_found_and_copied_as_what_is_on_screen() {
+    const LINES: [&str; 9] = [
+        "ab cd",
+        "",
+        "AB   ",
+        "abcdefghijkl",
+        "a\x1b[31mb\x1b[m ab",
+        "ab漢字ab漢",
+        "e\u{301}ab",
+        "abcdef  \x1b[2K",
+        "      ab",
+    ];
+
+    let text: String = (0..60)
+        .map(|place| format!("{}\r\n", LINES[place * 7 % LINES.len()]))
+        .collect();
+    let mut on_screen = fed(7, 200, &text);
+    let mut scrolled_off = fed(7, 2, &text);
+
+    for (wanted, is_regex) in [
+        ("ab", false),
+        ("Ab", false),
+        ("gh", false),
+        (r"b\w+", true),
+        ("b *", true),
+    ] {
+        let options = SearchOptions {
+            is_regex,
+            ..SearchOptions::default()
+        };
+
+        let found = on_screen.search_with(wanted, options);
+
+        assert!(wanted == "Ab" || found > Some(0), "{wanted}");
+        assert_eq!(scrolled_off.search_with(wanted, options), found, "{wanted}");
+        assert_eq!(scrolled_off.matches(), on_screen.matches(), "{wanted}");
+    }
+
+    assert_eq!(
+        everything_copied(&scrolled_off),
+        everything_copied(&on_screen)
+    );
 }
 
 #[test]

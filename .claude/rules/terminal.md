@@ -57,7 +57,8 @@ paths:
   no allocation. What few rows have, links, joined letters and marks, is kept beside (`Beside`). `Packed` is a look
   at one. The alternate screen has none. A new width wraps lines again, and a `Mark` carries the cursor and the
   pictures to where their text went; a new height only moves rows between the history and the screen (`moved_up_or_down`). `Copying` reads it or the last command's output in bounded pieces, joining
-  wrapped rows and cutting trailing blanks.
+  wrapped rows and cutting trailing blanks. It and `Searching` read a plain line of the history where it
+  is kept (`line_as_kept`) and unpack only the others, into one row used over.
 - **What a cell wears is one word** (`Style`: two colours and the attributes in 64 bits), in the pen, the cells and the
   history alike, so it is set, compared and kept in one go. **On the parser's path a value is read as wide as it was
   written**: numbers written narrow and read wide wait for the store to land, which cost a third of a coloured line and is

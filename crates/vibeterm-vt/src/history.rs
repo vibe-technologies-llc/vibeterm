@@ -418,7 +418,7 @@ impl Gathered {
     }
 }
 
-impl Packed<'_> {
+impl<'a> Packed<'a> {
     pub fn unpack_into(&self, row: &mut Row, columns: usize) {
         row.empty();
         row.goes_on = self.place.goes_on;
@@ -471,6 +471,15 @@ impl Packed<'_> {
 
         self.unpack_into(&mut row, columns);
         row
+    }
+
+    pub fn plain_text(&self, columns: usize) -> Option<&'a str> {
+        let is_whole = !self.place.goes_on || self.used() == columns;
+        let has_nothing_joined = self.beside.is_none_or(|beside| beside.more.is_empty());
+
+        (self.place.is_plain && is_whole && has_nothing_joined)
+            .then(|| str::from_utf8(self.letters).ok())
+            .flatten()
     }
 
     pub fn goes_on(&self) -> bool {

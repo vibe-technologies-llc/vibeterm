@@ -39,6 +39,21 @@ pub(super) struct WholeLine {
     pub letters: Vec<(char, Edge)>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Line<'a> {
+    Plain { text: &'a str, goes_on: bool },
+    Whole(&'a Row),
+}
+
+impl Line<'_> {
+    pub(super) fn goes_on(&self) -> bool {
+        match self {
+            Self::Plain { goes_on, .. } => *goes_on,
+            Self::Whole(row) => row.goes_on,
+        }
+    }
+}
+
 impl Terminal {
     pub fn scroll(&mut self, by: Scroll) {
         self.halt(Instant::now());
@@ -543,6 +558,30 @@ impl Terminal {
             column: edge.column + 1 + u16::from(is_wide),
             ..edge
         }
+    }
+
+    pub(super) fn line_as_kept<'a>(&'a self, line: u64, unpacked: &'a mut Row) -> Option<Line<'a>> {
+        let on_screen = self.first_line_on_screen();
+
+        if line >= on_screen {
+            let row = u16::try_from(line - on_screen).ok()?;
+
+            return (row < self.settings.size.rows.get())
+                .then(|| Line::Whole(self.grid().whole_row(row)));
+        }
+
+        let columns = usize::from(self.settings.size.columns.get());
+        let row = self.history.row(line)?;
+
+        if let Some(text) = row.plain_text(columns) {
+            return Some(Line::Plain {
+                text,
+                goes_on: row.goes_on(),
+            });
+        }
+
+        row.unpack_into(unpacked, columns);
+        Some(Line::Whole(unpacked))
     }
 
     pub(super) fn row_of(&self, line: u64) -> Option<Row> {

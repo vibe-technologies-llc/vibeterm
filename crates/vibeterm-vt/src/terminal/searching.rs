@@ -2,7 +2,7 @@ use std::mem;
 
 use regex::{Regex, RegexBuilder};
 
-use super::{Scroll, Terminal};
+use super::{Scroll, Terminal, viewing::Line};
 use crate::{Edge, Match, Row, Span};
 
 const CELLS_IN_A_PIECE: usize = 64 * 1024;
@@ -65,6 +65,30 @@ impl RegexLine {
             span.byte_start -= cut;
             span.byte_end -= cut;
         }
+    }
+
+    fn push_plain(&mut self, text: &str, letters: impl Iterator<Item = (u8, Edge, Edge)>) {
+        if self.is_cut {
+            return;
+        }
+
+        let room = MOST_REGEX_LINE_CELLS - self.spans.len();
+        let taken = text.len().min(room);
+        let begins = self.text.len();
+
+        self.is_cut = taken < text.len();
+        self.text.push_str(&text[..taken]);
+        self.spans.extend(
+            (begins..)
+                .zip(letters)
+                .take(taken)
+                .map(|(byte, (_, at, past))| CellSpan {
+                    byte_start: byte,
+                    byte_end: byte + 1,
+                    at,
+                    past,
+                }),
+        );
     }
 
     fn push_row(&mut self, line: u64, row: &Row) {
@@ -321,6 +345,34 @@ impl Searching {
         }
     }
 
+    fn push_plain(&mut self, line_number: u64, text: &str) {
+        let letters = (0..).zip(text.bytes()).map(|(column, letter)| {
+            let edge = |column| Edge {
+                line: line_number,
+                column,
+            };
+
+            (letter, edge(column), edge(column + 1))
+        });
+
+        match &mut self.matcher {
+            Matcher::Plain {
+                minds_case, carry, ..
+            } => carry.extend(letters.map(|(letter, at, past)| Letter {
+                letter: char::from(if *minds_case {
+                    letter
+                } else {
+                    letter.to_ascii_lowercase()
+                }),
+                at,
+                past,
+            })),
+
+            Matcher::Regex { line, .. } => line.push_plain(text, letters),
+            Matcher::Empty | Matcher::Invalid => {}
+        }
+    }
+
     fn flush_piece(&mut self, at_end: bool) {
         match &mut self.matcher {
             Matcher::Plain {
@@ -420,6 +472,8 @@ impl Terminal {
             return false;
         }
 
+        let columns = usize::from(self.settings.size.columns.get());
+        let mut unpacked = Row::default();
         let mut seen = 0;
 
         while searching.next_line < end && seen < cells {
@@ -427,15 +481,19 @@ impl Terminal {
 
             searching.next_line += 1;
 
-            let Some(row) = self.row_of(line) else {
+            let Some(kept) = self.line_as_kept(line, &mut unpacked) else {
                 searching.finish_line();
                 continue;
             };
 
-            seen += row.cells().len();
-            searching.push_row(line, &row);
+            seen += columns;
 
-            if !row.goes_on {
+            match kept {
+                Line::Plain { text, .. } => searching.push_plain(line, text),
+                Line::Whole(row) => searching.push_row(line, row),
+            }
+
+            if !kept.goes_on() {
                 searching.finish_line();
             }
         }
