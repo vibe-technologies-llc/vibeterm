@@ -137,12 +137,8 @@ impl<T: Clone> Palette<T> {
 
             Key::Up => self.step(self.chosen.checked_sub(1).unwrap_or(last)),
             Key::Letter('p') if is_control => self.step(self.chosen.checked_sub(1).unwrap_or(last)),
-            Key::Down | Key::Tab => self.step(if self.chosen == last {
-                0
-            } else {
-                self.chosen + 1
-            }),
-            Key::Letter('n') if is_control => self.step((self.chosen + 1).min(last)),
+            Key::Down | Key::Tab => self.step_down(last),
+            Key::Letter('n') if is_control => self.step_down(last),
             Key::PageUp => self.step(self.chosen.saturating_sub(self.rows)),
             Key::PageDown => self.step((self.chosen + self.rows).min(last)),
 
@@ -184,6 +180,14 @@ impl<T: Clone> Palette<T> {
         self.shown = found.into_iter().map(|(_, place)| place).collect();
         self.chosen = 0;
         self.scrolled = 0.0;
+    }
+
+    fn step_down(&mut self, last: usize) {
+        self.step(if self.chosen == last {
+            0
+        } else {
+            self.chosen + 1
+        });
     }
 
     fn step(&mut self, to: usize) {
@@ -591,6 +595,20 @@ mod tests {
         assert_eq!(palette.typed(&press(Key::Enter)), Picked::Nothing);
         assert_eq!(palette.typed(&press(Key::Down)), Picked::Moved);
         assert_eq!(palette.typed(&press(Key::Escape)), Picked::Left);
+    }
+
+    #[test]
+    fn ctrl_n_and_ctrl_p_go_round_as_the_arrows_do() {
+        let mut palette = palette();
+        let held = |letter| KeyEvent::pressed(Key::Letter(letter), Modifiers::CONTROL);
+
+        palette.typed(&held('p'));
+
+        assert_eq!(palette.chosen().unwrap(), "Command marks");
+
+        palette.typed(&held('n'));
+
+        assert_eq!(palette.chosen().unwrap(), "Open a tab");
     }
 
     #[test]
