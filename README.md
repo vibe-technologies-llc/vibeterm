@@ -43,7 +43,8 @@ cargo run --release -- doctor    # what the compositor, the GPU and the fonts of
 ```
 
 Recipes for Arch, Fedora, Debian, Flatpak and a plain tarball are in [`packaging/`](packaging). On Arch,
-`cd packaging && makepkg -si` builds and installs `vibeterm-git` from `master`.
+`cd packaging && makepkg -si` builds and installs `vibeterm-git` from `master`. With Nix flakes,
+`nix profile install github:vibe-technologies-llc/vibeterm` installs it and `nix develop` opens a build shell.
 
 ## Use
 

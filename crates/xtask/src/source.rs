@@ -23,6 +23,7 @@ pub enum Tongue {
     Toml,
     Shell,
     Yaml,
+    Nix,
 }
 
 impl Tongue {
@@ -33,6 +34,7 @@ impl Tongue {
             "toml" => Some(Self::Toml),
             "sh" => Some(Self::Shell),
             "yml" | "yaml" => Some(Self::Yaml),
+            "nix" => Some(Self::Nix),
             _ => None,
         }
     }
@@ -84,6 +86,14 @@ pub fn comments_of(source: &str, tongue: Tongue) -> Vec<Comment> {
             }
 
             hashed(source, Hashed::YAML)
+        }
+
+        Tongue::Nix => {
+            if !source.contains('#') && !source.contains(BLOCK_OPEN) {
+                return Vec::new();
+            }
+
+            nix(source)
         }
     }
 }
@@ -559,6 +569,41 @@ fn hashed(source: &str, dialect: Hashed) -> Vec<Comment> {
             _ => {
                 reader.step();
             }
+        }
+    }
+
+    found
+}
+
+fn nix(source: &str) -> Vec<Comment> {
+    let mut reader = Reader::new(source);
+    let mut found = Vec::new();
+
+    while let Some(letter) = reader.ahead(0) {
+        if letter == '#' {
+            found.push(reader.rest_of_line());
+        } else if reader.begins(BLOCK_OPEN) {
+            found.push(reader.block(false));
+        } else if letter == '"' {
+            reader.step();
+            reader.quoted('"', true, false);
+        } else if reader.begins("''") {
+            reader.skip(2);
+
+            while reader.ahead(0).is_some() {
+                if reader.begins("'''") || reader.begins("''$") {
+                    reader.skip(3);
+                } else if reader.begins("''\\") {
+                    reader.skip(4);
+                } else if reader.begins("''") {
+                    reader.skip(2);
+                    break;
+                } else {
+                    reader.step();
+                }
+            }
+        } else {
+            reader.step();
         }
     }
 

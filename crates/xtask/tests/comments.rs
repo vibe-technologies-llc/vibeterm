@@ -3,9 +3,10 @@ use std::{fs, path::PathBuf};
 use xtask::source::{comments_in, files_under};
 
 const ROOTS: [&str; 5] = ["crates", ".cargo", ".config", ".claude", ".github"];
-const ROOT_FILES: [&str; 4] = [
+const ROOT_FILES: [&str; 5] = [
     "Cargo.toml",
     "clippy.toml",
+    "flake.nix",
     "rust-formatter.toml",
     "rust-toolchain.toml",
 ];

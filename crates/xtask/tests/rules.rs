@@ -121,13 +121,14 @@ fn a_name_set_aside_that_no_rule_uses_is_reported() {
 const RULES: &str = ".claude/rules";
 const MAP: &str = "CLAUDE.md";
 const SOURCE_ROOTS: [&str; 4] = ["crates", ".cargo", ".config", ".github"];
-const ROOT_FILES: [&str; 4] = [
+const ROOT_FILES: [&str; 5] = [
     "Cargo.toml",
     "clippy.toml",
+    "flake.nix",
     "rust-formatter.toml",
     "rust-toolchain.toml",
 ];
-const SOURCE_EXTENSIONS: [&str; 5] = ["rs", "toml", "slang", "sh", "yml"];
+const SOURCE_EXTENSIONS: [&str; 6] = ["rs", "toml", "slang", "sh", "yml", "nix"];
 const NOT_SOURCE: [&str; 2] = ["target", ".git"];
 const WRITTEN_BY_OTHERS: [&str; 5] = [
     "CLAUDE_CODE_FORCE_TERMINAL_IMAGES",

@@ -22,6 +22,7 @@ fn a_tongue_is_told_by_the_file_s_ending() {
         ("scripts/run.sh", Some(Tongue::Shell)),
         ("ci.yml", Some(Tongue::Yaml)),
         ("ci.yaml", Some(Tongue::Yaml)),
+        ("flake.nix", Some(Tongue::Nix)),
         ("CLAUDE.md", None),
         ("LICENSE", None),
     ];
@@ -227,6 +228,25 @@ quoted: 'it''s # inside'
 ";
 
     assert_eq!(lines(source, Tongue::Yaml), [1, 2, 5]);
+}
+
+#[test]
+fn nix_hashes_and_blocks_are_comments_outside_strings() {
+    let source = "\
+{
+  a = \"# not /* a comment */\";
+  b = ''
+    # inside indented
+    '''# still inside
+    /* also inside */
+  '';
+  c' = 1; # trailing
+  # whole line
+  /* block */
+}
+";
+
+    assert_eq!(lines(source, Tongue::Nix), [8, 9, 10]);
 }
 
 #[test]

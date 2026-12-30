@@ -16,7 +16,7 @@ Strict: a violation is a defect.
 constraint, extract the step, and put design in these files.
 
 `no_source_in_the_workspace_carries_a_comment` (`crates/xtask/tests/comments.rs`) refuses one in any
-`.rs`, `.slang`, `.toml`, `.sh` or `.yml` of the tree. A new source language is added to `Tongue`
+`.rs`, `.slang`, `.toml`, `.sh`, `.yml` or `.nix` of the tree. A new source language is added to `Tongue`
 before its first file lands.
 
 ## Paragraphs
