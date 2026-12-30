@@ -155,6 +155,28 @@ struct Header {
     version: u32,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct RawRecord {
+    version: u32,
+    #[serde(default)]
+    windows: Vec<toml::Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct RawWindow {
+    columns: u16,
+    rows: u16,
+    #[serde(default)]
+    maximized: bool,
+    #[serde(default)]
+    full_screen: bool,
+    #[serde(default)]
+    focused: usize,
+    tabs: Vec<toml::Value>,
+}
+
 impl SavedWindow {
     pub fn cells(&self) -> GridSize {
         GridSize {
@@ -163,6 +185,42 @@ impl SavedWindow {
             rows: NonZeroU16::new(self.rows.clamp(LEAST_ROWS, MOST_CELLS))
                 .unwrap_or(GridSize::CLASSIC.rows),
         }
+    }
+
+    fn fit(mut self) -> Option<Self> {
+        if self.tabs.is_empty() {
+            tracing::warn!("passing over a window with no tabs when saving");
+            return None;
+        }
+
+        let columns = self.columns.clamp(LEAST_COLUMNS, MOST_CELLS);
+        let rows = self.rows.clamp(LEAST_ROWS, MOST_CELLS);
+
+        if (columns, rows) != (self.columns, self.rows) {
+            tracing::warn!(
+                "clamping saved window size from {}x{} to {}x{}",
+                self.columns,
+                self.rows,
+                columns,
+                rows
+            );
+            self.columns = columns;
+            self.rows = rows;
+        }
+
+        self.focused = self.focused.min(self.tabs.len() - 1);
+
+        if self.tabs.len() > MOST_TABS {
+            let count = self.tabs.len();
+            let start = (self.focused + 1).saturating_sub(MOST_TABS);
+
+            tracing::warn!("saving {MOST_TABS} of {count} tabs in a window");
+            self.tabs = self.tabs.drain(start..start + MOST_TABS).collect();
+            self.focused -= start;
+        }
+
+        self.tabs = self.tabs.into_iter().map(SavedTab::fit).collect();
+        Some(self)
     }
 }
 
@@ -193,6 +251,26 @@ impl SavedTab {
 
         self.split.gather(&mut leaves);
         leaves
+    }
+
+    fn fit(self) -> Self {
+        if self.check().is_ok() {
+            return self;
+        }
+
+        tracing::warn!("fitting a saved tab within the record bounds");
+
+        let (split, focused) = self.split.fit_depth(0, Some(self.focused));
+
+        let (split, focused) = split.fit_panes(MOST_PANES, focused);
+        let panes = split.leaf_count();
+
+        Self {
+            name: self.name,
+            focused: focused.unwrap_or(0).min(panes - 1),
+            filled: self.filled,
+            split,
+        }
     }
 }
 
@@ -284,6 +362,162 @@ impl SavedSplit {
             }
         }
     }
+
+    fn leaf_count(&self) -> usize {
+        match self {
+            Self::One { .. } => 1,
+            Self::Two { first, second, .. } => first.leaf_count() + second.leaf_count(),
+        }
+    }
+
+    fn leaf_at(&self, index: usize) -> Option<Self> {
+        match self {
+            Self::One { .. } => (index == 0).then(|| self.clone()),
+
+            Self::Two { first, second, .. } => {
+                let left = first.leaf_count();
+
+                if index < left {
+                    first.leaf_at(index)
+                } else {
+                    second.leaf_at(index - left)
+                }
+            }
+        }
+    }
+
+    fn fit_depth(self, depth: usize, focused: Option<usize>) -> (Self, Option<usize>) {
+        match self {
+            Self::One { .. } => (self, focused.filter(|&index| index == 0)),
+
+            Self::Two {
+                direction,
+                share,
+                first,
+                second,
+            } => {
+                if depth >= DEEPEST_SPLIT {
+                    let chosen = focused
+                        .and_then(|index| {
+                            let left = first.leaf_count();
+
+                            if index < left {
+                                first.leaf_at(index)
+                            } else {
+                                second.leaf_at(index - left)
+                            }
+                        })
+                        .or_else(|| first.leaf_at(0))
+                        .unwrap_or(Self::One {
+                            folder: None,
+                            command: None,
+                        });
+
+                    return (chosen, focused.map(|_| 0));
+                }
+
+                let share = if share.is_finite() {
+                    share.clamp(LEAST_SHARE, MOST_SHARE)
+                } else {
+                    0.5
+                };
+                let left_count = first.leaf_count();
+                let left_focused = focused.filter(|&index| index < left_count);
+                let right_focused = focused.and_then(|index| index.checked_sub(left_count));
+
+                let (first, left_focused) = first.fit_depth(depth + 1, left_focused);
+                let (second, right_focused) = second.fit_depth(depth + 1, right_focused);
+                let new_left = first.leaf_count();
+
+                let focused = left_focused.or_else(|| right_focused.map(|index| new_left + index));
+
+                (
+                    Self::Two {
+                        direction,
+                        share,
+                        first: Box::new(first),
+                        second: Box::new(second),
+                    },
+                    focused,
+                )
+            }
+        }
+    }
+
+    fn fit_panes(self, budget: usize, focused: Option<usize>) -> (Self, Option<usize>) {
+        let count = self.leaf_count();
+
+        if count <= budget {
+            return (self, focused);
+        }
+
+        if budget <= 1 {
+            let chosen = focused
+                .and_then(|index| self.leaf_at(index))
+                .or_else(|| self.leaf_at(0))
+                .unwrap_or(Self::One {
+                    folder: None,
+                    command: None,
+                });
+
+            return (chosen, focused.map(|_| 0));
+        }
+
+        match self {
+            Self::One { .. } => (self, focused.filter(|&index| index == 0)),
+
+            Self::Two {
+                direction,
+                share,
+                first,
+                second,
+            } => {
+                let left_count = first.leaf_count();
+                let right_count = second.leaf_count();
+                let min_left = budget.saturating_sub(right_count).max(1);
+                let max_left = (budget - 1).min(left_count);
+
+                let left_budget = if focused.is_some_and(|index| index < left_count) {
+                    max_left
+                } else {
+                    min_left
+                };
+                let right_budget = budget - left_budget;
+                let left_focused = focused.filter(|&index| index < left_count);
+                let right_focused = focused.and_then(|index| index.checked_sub(left_count));
+
+                let (first, left_focused) = first.fit_panes(left_budget, left_focused);
+                let (second, right_focused) = second.fit_panes(right_budget, right_focused);
+                let new_left = first.leaf_count();
+
+                let focused = left_focused.or_else(|| right_focused.map(|index| new_left + index));
+
+                (
+                    Self::Two {
+                        direction,
+                        share,
+                        first: Box::new(first),
+                        second: Box::new(second),
+                    },
+                    focused,
+                )
+            }
+        }
+    }
+
+    fn clear_commands(&mut self) -> bool {
+        match self {
+            Self::One { command, .. } => command.take().is_some(),
+            Self::Two { first, second, .. } => first.clear_commands() | second.clear_commands(),
+        }
+    }
+
+    fn clear_folders(&mut self) -> bool {
+        match self {
+            Self::One { folder, .. } => folder.take().is_some(),
+            Self::Two { first, second, .. } => first.clear_folders() | second.clear_folders(),
+        }
+    }
 }
 
 impl Record {
@@ -302,57 +536,188 @@ impl Record {
             });
         }
 
-        let record: Self = toml::from_str(text).map_err(|error| Fault::Parse(Box::new(error)))?;
+        let raw: RawRecord = toml::from_str(text).map_err(|error| Fault::Parse(Box::new(error)))?;
 
-        record.check()?;
-        Ok(record)
+        if raw.windows.len() > MOST_WINDOWS {
+            return Err(Fault::TooManyWindows {
+                count: raw.windows.len(),
+            });
+        }
+
+        let had_windows = !raw.windows.is_empty();
+        let mut windows = Vec::with_capacity(raw.windows.len());
+        let mut first_fault = None;
+
+        for value in raw.windows {
+            match parse_window(value) {
+                Ok(window) => windows.push(window),
+
+                Err(fault) => {
+                    tracing::warn!(
+                        error = &fault as &dyn std::error::Error,
+                        "passing over a saved window"
+                    );
+                    first_fault.get_or_insert(fault);
+                }
+            }
+        }
+
+        if had_windows && windows.is_empty() {
+            return Err(first_fault.unwrap_or(Fault::NoTabs));
+        }
+
+        Ok(Self {
+            version: raw.version,
+            windows,
+        })
     }
 
     pub fn to_toml(&self) -> Result<String, Fault> {
         Ok(toml::to_string(self)?)
     }
 
-    fn check(&self) -> Result<(), Fault> {
-        if self.windows.len() > MOST_WINDOWS {
-            return Err(Fault::TooManyWindows {
-                count: self.windows.len(),
-            });
+    fn fit_for_writing(&self) -> Result<String, Fault> {
+        let mut windows: Vec<SavedWindow> = self
+            .windows
+            .iter()
+            .cloned()
+            .filter_map(SavedWindow::fit)
+            .collect();
+
+        if windows.len() > MOST_WINDOWS {
+            tracing::warn!("saving {MOST_WINDOWS} of {} windows", windows.len());
+            windows.truncate(MOST_WINDOWS);
         }
 
-        for window in &self.windows {
-            if !(LEAST_COLUMNS..=MOST_CELLS).contains(&window.columns)
-                || !(LEAST_ROWS..=MOST_CELLS).contains(&window.rows)
-            {
-                return Err(Fault::BadSize {
-                    columns: window.columns,
-                    rows: window.rows,
-                });
+        let mut fitted = Self {
+            version: self.version,
+            windows,
+        };
+
+        let mut text = fitted.to_toml()?;
+
+        if text.len() as u64 > MOST_BYTES {
+            let mut cleared = false;
+
+            for window in &mut fitted.windows {
+                for tab in &mut window.tabs {
+                    cleared |= tab.split.clear_commands();
+                }
             }
 
-            if window.tabs.is_empty() {
-                return Err(Fault::NoTabs);
-            }
-
-            if window.tabs.len() > MOST_TABS {
-                return Err(Fault::TooManyTabs {
-                    count: window.tabs.len(),
-                });
-            }
-
-            if window.focused >= window.tabs.len() {
-                return Err(Fault::FocusedTabOutOfRange {
-                    focused: window.focused,
-                    tabs: window.tabs.len(),
-                });
-            }
-
-            for tab in &window.tabs {
-                tab.check()?;
+            if cleared {
+                tracing::warn!(
+                    "leaving out commands so saved windows fit within {MOST_BYTES} bytes"
+                );
+                text = fitted.to_toml()?;
             }
         }
 
-        Ok(())
+        if text.len() as u64 > MOST_BYTES {
+            let mut cleared = false;
+
+            for window in &mut fitted.windows {
+                for tab in &mut window.tabs {
+                    cleared |= tab.split.clear_folders();
+                }
+            }
+
+            if cleared {
+                tracing::warn!(
+                    "leaving out folders so saved windows fit within {MOST_BYTES} bytes"
+                );
+                text = fitted.to_toml()?;
+            }
+        }
+
+        let mut dropped = 0usize;
+
+        while text.len() as u64 > MOST_BYTES && fitted.windows.pop().is_some() {
+            dropped += 1;
+            text = fitted.to_toml()?;
+        }
+
+        if dropped > 0 {
+            tracing::warn!(
+                "leaving out {dropped} windows so saved windows fit within {MOST_BYTES} bytes"
+            );
+        }
+
+        Ok(text)
     }
+}
+
+fn parse_window(value: toml::Value) -> Result<SavedWindow, Fault> {
+    let raw: RawWindow = value
+        .try_into()
+        .map_err(|error| Fault::Parse(Box::new(error)))?;
+
+    if !(LEAST_COLUMNS..=MOST_CELLS).contains(&raw.columns)
+        || !(LEAST_ROWS..=MOST_CELLS).contains(&raw.rows)
+    {
+        return Err(Fault::BadSize {
+            columns: raw.columns,
+            rows: raw.rows,
+        });
+    }
+
+    if raw.tabs.is_empty() {
+        return Err(Fault::NoTabs);
+    }
+
+    if raw.tabs.len() > MOST_TABS {
+        return Err(Fault::TooManyTabs {
+            count: raw.tabs.len(),
+        });
+    }
+
+    if raw.focused >= raw.tabs.len() {
+        return Err(Fault::FocusedTabOutOfRange {
+            focused: raw.focused,
+            tabs: raw.tabs.len(),
+        });
+    }
+
+    let mut tabs = Vec::with_capacity(raw.tabs.len());
+    let mut focused = raw.focused;
+    let mut first_fault = None;
+
+    for (index, tab_value) in raw.tabs.into_iter().enumerate() {
+        let parsed = tab_value
+            .try_into::<SavedTab>()
+            .map_err(|error| Fault::Parse(Box::new(error)))
+            .and_then(|tab| tab.check().map(|()| tab));
+
+        match parsed {
+            Ok(tab) => tabs.push(tab),
+
+            Err(fault) => {
+                tracing::warn!(
+                    error = &fault as &dyn std::error::Error,
+                    "passing over a saved tab"
+                );
+
+                if index < raw.focused {
+                    focused = focused.saturating_sub(1);
+                }
+
+                first_fault.get_or_insert(fault);
+            }
+        }
+    }
+
+    if tabs.is_empty() {
+        return Err(first_fault.unwrap_or(Fault::NoTabs));
+    }
+
+    Ok(SavedWindow {
+        columns: raw.columns,
+        rows: raw.rows,
+        maximized: raw.maximized,
+        full_screen: raw.full_screen,
+        focused: focused.min(tabs.len() - 1),
+        tabs,
+    })
 }
 
 pub fn path(places: &Places) -> Option<PathBuf> {
@@ -465,7 +830,7 @@ pub fn read(path: &Path) -> Result<Option<Record>, Fault> {
 pub fn write(path: &Path, record: &Record) -> Result<(), Fault> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
 
-    let text = record.to_toml()?;
+    let text = record.fit_for_writing()?;
     let write_error = |source| Fault::Write {
         path: path.to_path_buf(),
         source,
@@ -526,11 +891,14 @@ struct Entry {
     id: WindowId,
     window: SavedWindow,
     closed_at: Option<Instant>,
+    touched_at: Instant,
+    touched_order: u64,
 }
 
 #[derive(Default)]
 pub struct Tracker {
     entries: Vec<Entry>,
+    next_order: u64,
 }
 
 impl Tracker {
@@ -542,15 +910,23 @@ impl Tracker {
                 if entry.window != window || entry.closed_at.is_some() {
                     entry.window = window;
                     entry.closed_at = None;
+                    entry.touched_at = now;
+                    entry.touched_order = self.next_order;
+                    self.next_order += 1;
                     changed = true;
                 }
             }
 
             None => {
+                let order = self.next_order;
+
+                self.next_order += 1;
                 self.entries.push(Entry {
                     id,
                     window,
                     closed_at: None,
+                    touched_at: now,
+                    touched_order: order,
                 });
                 changed = true;
             }
@@ -567,15 +943,23 @@ impl Tracker {
                 Some(entry) => {
                     if entry.window != window {
                         entry.window = window;
+                        entry.touched_at = now;
+                        entry.touched_order = self.next_order;
+                        self.next_order += 1;
                         changed = true;
                     }
                 }
 
                 None => {
+                    let order = self.next_order;
+
+                    self.next_order += 1;
                     self.entries.push(Entry {
                         id,
                         window,
                         closed_at: None,
+                        touched_at: now,
+                        touched_order: order,
                     });
                     changed = true;
                 }
@@ -626,11 +1010,19 @@ impl Tracker {
     }
 
     pub fn snapshot(&self) -> Record {
+        let mut ordered: Vec<&Entry> = self.entries.iter().collect();
+
+        if ordered.len() > MOST_WINDOWS {
+            ordered.sort_by(|one, other| {
+                (other.touched_at, other.touched_order).cmp(&(one.touched_at, one.touched_order))
+            });
+            ordered.truncate(MOST_WINDOWS);
+        }
+
         Record {
             version: VERSION,
-            windows: self
-                .entries
-                .iter()
+            windows: ordered
+                .into_iter()
                 .map(|entry| entry.window.clone())
                 .collect(),
         }
@@ -1220,5 +1612,230 @@ kind = "one"
         assert_ne!(a, b);
         assert_ne!(a, c);
         assert_ne!(b, c);
+    }
+
+    #[test]
+    fn writing_more_than_thirty_two_windows_or_sixty_four_tabs_reads_back() {
+        let base = env::temp_dir().join(format!("vibeterm-record-bounds-{}", process::id()));
+        let file = base.join("windows.toml");
+        let _ = fs::remove_dir_all(&base);
+
+        let many_windows = Record {
+            version: VERSION,
+            windows: (0..=MOST_WINDOWS)
+                .map(|index| one_window(Some(&format!("/win/{index}"))))
+                .collect(),
+        };
+
+        write(&file, &many_windows).unwrap();
+
+        let read_back = read(&file).unwrap().unwrap();
+
+        assert_eq!(read_back.windows.len(), MOST_WINDOWS);
+        assert_eq!(
+            read_back.windows[0].tabs[0].split,
+            SavedSplit::One {
+                folder: Some("/win/0".to_owned()),
+                command: None,
+            }
+        );
+
+        let many_tabs = Record {
+            version: VERSION,
+            windows: vec![SavedWindow {
+                focused: MOST_TABS,
+                tabs: (0..=MOST_TABS)
+                    .map(|index| SavedTab {
+                        name: Some(format!("tab-{index}")),
+                        focused: 0,
+                        filled: false,
+                        split: SavedSplit::One {
+                            folder: None,
+                            command: None,
+                        },
+                    })
+                    .collect(),
+                ..one_window(None)
+            }],
+        };
+
+        write(&file, &many_tabs).unwrap();
+
+        let read_back = read(&file).unwrap().unwrap();
+        let window = &read_back.windows[0];
+
+        assert_eq!(window.tabs.len(), MOST_TABS);
+        assert_eq!(window.focused, MOST_TABS - 1);
+        assert_eq!(window.tabs[window.focused].name.as_deref(), Some("tab-64"));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn tracker_keeps_the_most_recently_used_windows_within_the_limit() {
+        let now = Instant::now();
+        let mut tracker = Tracker::default();
+
+        for index in 0..=MOST_WINDOWS {
+            tracker.update(
+                WindowId::from_raw(index as u64),
+                one_window(Some(&format!("/w/{index}"))),
+                now + Duration::from_secs(index as u64),
+            );
+        }
+
+        tracker.update(
+            WindowId::from_raw(0),
+            one_window(Some("/w/0-latest")),
+            now + Duration::from_secs((MOST_WINDOWS + 5) as u64),
+        );
+
+        let snapshot = tracker.snapshot();
+
+        assert_eq!(snapshot.windows.len(), MOST_WINDOWS);
+        assert_eq!(
+            snapshot.windows[0].tabs[0].split,
+            SavedSplit::One {
+                folder: Some("/w/0-latest".to_owned()),
+                command: None,
+            }
+        );
+        assert!(snapshot.windows.iter().all(|window| {
+            window.tabs[0].split
+                != SavedSplit::One {
+                    folder: Some("/w/1".to_owned()),
+                    command: None,
+                }
+        }));
+    }
+
+    #[test]
+    fn writing_past_the_byte_limit_or_split_limits_still_reads_back() {
+        let base = env::temp_dir().join(format!("vibeterm-record-fit-{}", process::id()));
+        let file = base.join("windows.toml");
+        let _ = fs::remove_dir_all(&base);
+
+        let mut deep = SavedSplit::One {
+            folder: Some("/focused".to_owned()),
+            command: None,
+        };
+
+        for _ in 0..=DEEPEST_SPLIT {
+            deep = SavedSplit::Two {
+                direction: Direction::Across,
+                share: f32::NAN,
+                first: Box::new(deep),
+                second: Box::new(SavedSplit::One {
+                    folder: None,
+                    command: None,
+                }),
+            };
+        }
+
+        let unfit = Record {
+            version: VERSION,
+            windows: vec![SavedWindow {
+                columns: 1,
+                rows: 2000,
+                focused: 0,
+                tabs: vec![SavedTab {
+                    name: None,
+                    focused: 0,
+                    filled: false,
+                    split: deep,
+                }],
+                ..one_window(None)
+            }],
+        };
+
+        write(&file, &unfit).unwrap();
+
+        let read_back = read(&file).unwrap().unwrap();
+
+        assert_eq!(read_back.windows.len(), 1);
+        assert_eq!(read_back.windows[0].columns, 2);
+        assert_eq!(read_back.windows[0].rows, 1000);
+
+        let huge_folder = "/".to_owned() + &"a".repeat(20_000);
+        let oversized = Record {
+            version: VERSION,
+            windows: (0..20).map(|_| one_window(Some(&huge_folder))).collect(),
+        };
+
+        write(&file, &oversized).unwrap();
+
+        assert!(fs::metadata(&file).unwrap().len() <= MOST_BYTES);
+        assert!(read(&file).unwrap().is_some());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn reading_passes_over_one_bad_window_or_tab_and_keeps_the_rest() {
+        let text = r#"
+version = 1
+
+[[windows]]
+columns = 100
+rows = 30
+focused = 0
+
+[[windows.tabs]]
+name = "first"
+focused = 0
+
+[windows.tabs.split]
+kind = "one"
+folder = "/one"
+
+[[windows]]
+columns = 1
+rows = 10
+focused = 0
+tabs = []
+
+[[windows]]
+columns = 90
+rows = 25
+focused = 2
+
+[[windows.tabs]]
+name = "keep-a"
+focused = 0
+
+[windows.tabs.split]
+kind = "one"
+
+[[windows.tabs]]
+name = "bad-share"
+focused = 0
+
+[windows.tabs.split]
+kind = "two"
+direction = "across"
+share = 1.5
+
+[windows.tabs.split.first]
+kind = "one"
+
+[windows.tabs.split.second]
+kind = "one"
+
+[[windows.tabs]]
+name = "keep-b"
+focused = 0
+
+[windows.tabs.split]
+kind = "one"
+"#;
+
+        let record = Record::parse(text).unwrap();
+
+        assert_eq!(record.windows.len(), 2);
+        assert_eq!(record.windows[0].tabs[0].name.as_deref(), Some("first"));
+        assert_eq!(record.windows[1].tabs.len(), 2);
+        assert_eq!(record.windows[1].focused, 1);
+        assert_eq!(record.windows[1].tabs[0].name.as_deref(), Some("keep-a"));
+        assert_eq!(record.windows[1].tabs[1].name.as_deref(), Some("keep-b"));
     }
 }
