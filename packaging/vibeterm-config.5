@@ -107,6 +107,9 @@ Whether a tab or a pane whose program leads to another host, by ssh or into a co
 Part of the name of the device to draw with, as
 .B vibeterm doctor
 prints it. Left out, it is the one the compositor uses.
+.TP
+.BR dim\-panes " = 0.2"
+How far the panes of a split tab without the keys step back, from 0 to 0.7.
 .SS [cursor]
 .TP
 .BR shape " = \(dqblock\(dq"
@@ -145,6 +148,15 @@ while the scrollback is scrolled and where the pointer is on it,
 .B always
 or
 .BR never .
+.TP
+.BR ctrl\-wheel\-zooms " = true"
+Whether Ctrl and the wheel make the text larger or smaller.
+.TP
+.BR new\-lines " = true"
+Whether what was written since the scrollback was scrolled is counted at the bottom. A press goes there.
+.TP
+.BR command\-in\-sight " = true"
+Whether the command of the output being read back through stays at the top. A press goes to where it began.
 .TP
 .B shell
 The program a tab starts. Left out, it is
@@ -215,6 +227,64 @@ Whether bash and zsh are taught to say so as they start. Their own start\-up fil
 .TP
 .BR notify\-after " = 10"
 How many seconds a command or a coding agent has to work for its end to be told of by a notification, where its tab is not looked at. 0 is never.
+.SS [menu]
+.TP
+.BR hides " = []"
+What the menu of the screen leaves out, by name:
+.BR open\-it ,
+.BR copy\-it ,
+.BR show\-in\-folder ,
+.BR copy ,
+.BR look\-up ,
+.BR paste ,
+.BR select\-all ,
+.BR search ,
+.BR run\-again ,
+.BR copy\-command ,
+.BR copy\-output ,
+.BR copy\-both ,
+.BR select\-output ,
+.BR edit\-output ,
+.BR open\-folder ,
+.BR copy\-folder ,
+.BR tab\-there ,
+.BR split\-there ,
+.BR open\-tab ,
+.BR split\-right ,
+.BR split\-down ,
+.BR fill\-the\-tab ,
+.BR type\-in\-all ,
+.BR pane\-to\-tab ,
+.BR close\-pane ,
+.B clear\-scrollback
+and
+.BR settings .
+.SS [hosts]
+Each table is named by a host, or by a pattern in which
+.B *
+stands for anything, such as
+.BR [hosts.\(dqprod\-*\(dq] .
+The closest one wins, and what it does not say is taken from the others.
+.TP
+.B colour
+The colour of its tabs:
+.BR pink ,
+.BR red ,
+.BR orange ,
+.BR gold ,
+.BR lime ,
+.BR green ,
+.BR teal ,
+.BR cyan ,
+.BR blue ,
+.BR indigo ,
+.B purple
+or
+.BR magenta .
+Left out, it follows from the name.
+.TP
+.BR production " = false"
+Whether the host is marked by a red edge, and every paste to it is asked about first.
 .SS [keys]
 Each key names an action and holds a chord such as
 .BR \(dqctrl+shift+c\(dq ,
@@ -228,6 +298,7 @@ or a list of them. An empty list leaves the action without a key.
 .B open\-by\-letters
 .B copy\-by\-letters
 .B search
+.B search\-tabs
 .B open\-tab
 .B name\-tab
 .B close\-tab
@@ -260,6 +331,7 @@ or a list of them. An empty list leaves the action without a key.
 .B fill\-the\-tab
 .B pane\-to\-tab
 .B type\-in\-all
+.B save\-layout
 .B tab\-there
 .B split\-there
 .B open\-menu
@@ -305,6 +377,10 @@ and
 colours, each written
 .BR \(dq#rrggbb\(dq .
 The settings panel copies a theme there to be changed.
+.SH LAYOUTS
+A tab saved as a layout is a TOML file in
+.IR ~/.config/vibeterm/layouts/ ,
+named by its file name. It holds the panes, the folder of each and the command each was running, which is run when the layout is opened. Remove the file to forget it.
 .SH EXAMPLE
 .nf
 theme = { dark = \(dqvibe\-dark\(dq, light = \(dqvibe\-light\(dq }

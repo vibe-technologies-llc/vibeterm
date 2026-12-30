@@ -33,6 +33,33 @@ impl Change {
         }
     }
 
+    pub fn of_a_host(host: &str, key: &str, said: Said) -> Self {
+        Self {
+            key: format!("hosts.\"{host}\".{key}"),
+            said,
+        }
+    }
+
+    fn parts(&self) -> Vec<&str> {
+        let mut parts = Vec::new();
+        let mut left = self.key.as_str();
+
+        while !left.is_empty() {
+            let quoted = left
+                .strip_prefix('"')
+                .and_then(|rest| rest.split_once('"'))
+                .map(|(part, rest)| (part, rest.strip_prefix('.').unwrap_or(rest)));
+            let (part, rest) = quoted
+                .or_else(|| left.split_once('.'))
+                .unwrap_or((left, ""));
+
+            parts.push(part);
+            left = rest;
+        }
+
+        parts
+    }
+
     pub fn made_to(&self, text: &str) -> Result<String> {
         let mut document = text
             .parse::<DocumentMut>()
@@ -40,20 +67,22 @@ impl Change {
                 source: Box::new(source),
             })?;
 
-        let (tables, key) = match self.key.rsplit_once('.') {
-            Some((tables, key)) => (Some(tables), key),
-            None => (None, self.key.as_str()),
-        };
+        let mut tables = self.parts();
+
+        let key = tables.pop().unwrap_or_default();
         let is_dropped = self.said == Said::AsMade;
         let mut table = document.as_table_mut() as &mut dyn toml_edit::TableLike;
 
-        for name in tables.into_iter().flat_map(|tables| tables.split('.')) {
+        for name in tables {
             if table.get(name).is_none() {
                 if is_dropped {
                     return Ok(document.to_string());
                 }
 
-                table.insert(name, Item::Table(Table::new()));
+                let mut made = Table::new();
+
+                made.set_implicit(true);
+                table.insert(name, Item::Table(made));
             }
 
             table = table
@@ -198,6 +227,16 @@ copy = \"ctrl+c\"
                 .made_to("theme = \"one\"\n")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_rule_for_a_host_with_dots_in_its_name_is_one_table() {
+        let change = Change::of_a_host("db.lan", "production", Said::Yes(true));
+        let text = change.made_to("").unwrap();
+        let hosts = Settings::parsed(&text).unwrap().config.hosts;
+
+        assert!(hosts.rule_for("db.lan").is_production());
+        assert!(!hosts.rule_for("db").is_production());
     }
 
     #[test]

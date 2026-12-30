@@ -2,12 +2,15 @@ mod bounded;
 mod change;
 mod chord;
 mod config;
+mod dimming;
 #[cfg(test)]
 mod docs;
 mod error;
 mod features;
 mod font_size;
+mod hosts;
 mod keys;
+mod menu;
 mod migration;
 mod opacity;
 mod sent;
@@ -22,10 +25,13 @@ pub use crate::{
         Config, Cursor, CursorMotion, CursorShape, CursorSpeed, Font, Hinting, PasteWarning,
         RightClick, ScrollbarShown, Settings, Terminal, Window,
     },
+    dimming::Dimming,
     error::{Error, Result},
     features::{Families, Features},
     font_size::FontSize,
+    hosts::{HostColour, HostRule, Hosts},
     keys::{Action, Chords, Keys},
+    menu::{Menu, MenuItem, When},
     opacity::Opacity,
     sent::Sent,
     stranger::Stranger,

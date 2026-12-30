@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
 use crate::{
-    Error, Families, Features, FontSize, Keys, Length, Opacity, Result, Sent, Spacing, Stranger,
-    Themes, Thickness, WheelLines,
+    Dimming, Error, Families, Features, FontSize, Hosts, Keys, Length, Menu, Opacity, Result, Sent,
+    Spacing, Stranger, Themes, Thickness, WheelLines,
     migration::{MIGRATIONS, brought_up_to_date, newest},
 };
 
@@ -26,6 +26,8 @@ pub struct Config {
     pub window: Window,
     pub cursor: Cursor,
     pub terminal: Terminal,
+    pub menu: Menu,
+    pub hosts: Hosts,
     pub keys: Keys,
     pub send: Sent,
 }
@@ -70,6 +72,7 @@ pub struct Window {
     pub blur: bool,
     pub restore: bool,
     pub host_colours: bool,
+    pub dim_panes: Dimming,
     pub gpu: Option<String>,
 }
 
@@ -154,6 +157,9 @@ pub struct Terminal {
     pub password_prompt: bool,
     pub smooth_scrolling: bool,
     pub wheel_lines: WheelLines,
+    pub ctrl_wheel_zooms: bool,
+    pub new_lines: bool,
+    pub command_in_sight: bool,
     pub progress_bar: bool,
     pub command_marks: bool,
     pub shell_marks: bool,
@@ -180,6 +186,8 @@ impl Default for Config {
             window: Window::default(),
             cursor: Cursor::default(),
             terminal: Terminal::default(),
+            menu: Menu::default(),
+            hosts: Hosts::default(),
             keys: Keys::default(),
             send: Sent::default(),
         }
@@ -217,6 +225,7 @@ impl Default for Window {
             blur: false,
             restore: false,
             host_colours: true,
+            dim_panes: Dimming::default(),
             gpu: None,
         }
     }
@@ -239,6 +248,9 @@ impl Default for Terminal {
             password_prompt: true,
             smooth_scrolling: true,
             wheel_lines: WheelLines::default(),
+            ctrl_wheel_zooms: true,
+            new_lines: true,
+            command_in_sight: true,
             progress_bar: true,
             command_marks: true,
             shell_marks: true,

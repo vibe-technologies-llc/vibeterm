@@ -1,5 +1,5 @@
 use toml::Value;
-use vibeterm_config::{Action, Config};
+use vibeterm_config::{Action, Config, HostColour, MenuItem};
 
 const PAGE: &str = include_str!("../../../packaging/vibeterm-config.5");
 const LEFT_OUT_UNLESS_SAID: [&str; 7] = [
@@ -43,6 +43,9 @@ fn the_manual_of_the_settings_names_every_key_and_action() {
     }
 
     names.extend(Action::ALL.iter().map(|action| action.name().to_owned()));
+    names.extend(MenuItem::ALL.iter().map(|item| item.name().to_owned()));
+    names.extend(HostColour::ALL.map(|colour| colour.name().to_owned()));
+    names.extend(["colour", "production"].map(str::to_owned));
 
     for name in names {
         assert!(is_on_the_page(&name), "{name} is not in the manual");

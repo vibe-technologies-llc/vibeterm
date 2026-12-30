@@ -41,6 +41,8 @@ pub enum Error {
     FontSizeOutOfRange { points: f32, least: f32, most: f32 },
     #[error("an opacity of {opacity} is outside {least} to {most}")]
     OpacityOutOfRange { opacity: f32, least: f32, most: f32 },
+    #[error("panes dimmed by {share} are outside 0 to {most}")]
+    DimmingOutOfRange { share: f32, most: f32 },
     #[error("a spacing of {pixels} pixels is outside {least} to {most}")]
     SpacingOutOfRange { pixels: i8, least: i8, most: i8 },
     #[error("a window {cells} cells long is outside {least} to {most}")]
