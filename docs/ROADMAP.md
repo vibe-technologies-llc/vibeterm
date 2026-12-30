@@ -25,9 +25,6 @@ What a program or a file printed can do:
   (`Shell::folder`: `is_dir` on a path the program chose, and a walk through `/proc`), so a mount that hangs holds up the keys.
 - [M] Notifications and progress from a flood are gathered or dropped. The queues to the window and to the desktop have no
   bound, and each notification waits for its answer over D-Bus, those of other tabs behind it.
-- [S] A temporary picture is deleted only by the rule of `images.md`: `may_be_deleted` judges what a link leads to and then
-  removes the link, wherever it is, and a file that could not be read goes too; shared memory sent as PNG or compressed, or
-  from an offset, is not looked at for what else it holds (`holds_only_a_picture`).
 - [S] Children that a thread of a program started are seen (`children_of` reads those of its first thread alone), or an ssh begun
   by one is not known to lead elsewhere, and its host's files are taken for ours.
 
@@ -59,8 +56,6 @@ What programs are told and shown:
 - [S] Small ones of the parser: turning wrapping on again after a full row (`?7l`, `?7h`) does not wrap the next letter;
   `CSI Z` stops at the left margin; `CSI m` keeps the protection `CSI 0 m` keeps; the keypad's application mode, answered as
   set, changes its keys.
-- [S] Kitty pictures: `d=n` without a number deletes nothing, by cell nothing is deleted that is placed by placeholders, and
-  one scrolled partly out of a scroll region goes on moving.
 - [S] A search as plain text finds letters with their accents apart, as one by regular expression does.
 - [S] bash before 5.1 with a `PROMPT_COMMAND` that ends in `;` gets no syntax error from `marks.bash`.
 
