@@ -86,11 +86,82 @@ const STEP: f64 = 120.0;
 pub const PIXELS_A_LINE: f64 = 15.0;
 pub const LINES_A_NOTCH: f64 = 3.0;
 const LARGEST_KEYMAP: u32 = 16 << 20;
+const DEFAULT_REPEAT_DELAY: Duration = Duration::from_millis(600);
 
 #[derive(Debug)]
-pub(crate) struct Repeat {
-    pub code: u32,
-    pub next: Instant,
+struct Repeat {
+    code: u32,
+    next: Instant,
+}
+
+#[derive(Debug)]
+pub(crate) struct Repeater {
+    held: Option<Repeat>,
+    every: Option<Duration>,
+    delay: Duration,
+}
+
+impl Default for Repeater {
+    fn default() -> Self {
+        Self {
+            held: None,
+            every: None,
+            delay: DEFAULT_REPEAT_DELAY,
+        }
+    }
+}
+
+impl Repeater {
+    pub fn set(&mut self, rate: i32, delay: i32) {
+        self.every = u32::try_from(rate)
+            .ok()
+            .filter(|rate| *rate > 0)
+            .map(|rate| Duration::from_secs(1) / rate);
+        self.delay = Duration::from_millis(u64::try_from(delay).unwrap_or(0));
+
+        if self.every.is_none() {
+            self.held = None;
+        }
+    }
+
+    pub fn press(&mut self, code: u32, now: Instant) {
+        if self.every.is_some() {
+            self.held = Some(Repeat {
+                code,
+                next: now + self.delay,
+            });
+        }
+    }
+
+    pub fn release(&mut self, code: u32) {
+        if self.held.as_ref().is_some_and(|held| held.code == code) {
+            self.held = None;
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.held = None;
+    }
+
+    pub fn next(&self) -> Option<Instant> {
+        self.every?;
+        self.held.as_ref().map(|held| held.next)
+    }
+
+    pub fn due(&mut self, now: Instant) -> Option<u32> {
+        let (Some(held), Some(every)) = (&mut self.held, self.every) else {
+            return None;
+        };
+
+        if now < held.next {
+            return None;
+        }
+
+        let code = held.code;
+
+        held.next = (held.next + every).max(now);
+        Some(code)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -112,9 +183,7 @@ pub struct State {
     pub(crate) activation: Option<XdgActivationV1>,
     pub(crate) keyboard: Option<WlKeyboard>,
     pub(crate) keys: Keys,
-    pub(crate) repeat: Option<Repeat>,
-    pub(crate) every: Option<Duration>,
-    pub(crate) delay: Duration,
+    pub(crate) repeater: Repeater,
     pub(crate) pointer: Option<WlPointer>,
     pub(crate) touch: Option<WlTouch>,
     pub(crate) shapes: Option<WpCursorShapeManagerV1>,
@@ -147,9 +216,7 @@ impl State {
             activation: None,
             keyboard: None,
             keys: Keys::read_by(set_to),
-            repeat: None,
-            every: None,
-            delay: Duration::from_millis(600),
+            repeater: Repeater::default(),
             pointer: None,
             touch: None,
             shapes: None,
@@ -210,18 +277,9 @@ impl State {
     }
 
     pub fn repeat_what_is_held(&mut self, now: Instant) {
-        let (Some(repeat), Some(every)) = (&mut self.repeat, self.every) else {
-            return;
-        };
-
-        if now < repeat.next {
-            return;
+        if let Some(code) = self.repeater.due(now) {
+            self.stroke(code, Stroke::Repeat);
         }
-
-        let code = repeat.code;
-
-        repeat.next = (repeat.next + every).max(now);
-        self.stroke(code, Stroke::Repeat);
     }
 
     fn stroke(&mut self, code: u32, stroke: Stroke) {
@@ -433,7 +491,7 @@ impl Dispatch<WlSeat, ()> for State {
             }
         } else if let Some(keyboard) = state.keyboard.take() {
             keyboard.release();
-            state.repeat = None;
+            state.repeater.stop();
         }
 
         if has.contains(wl_seat::Capability::Pointer) {
@@ -509,7 +567,7 @@ impl Dispatch<WlKeyboard, ()> for State {
 
             wl_keyboard::Event::Leave { surface, .. } if state.is_ours(&surface) => {
                 state.has_the_keys = false;
-                state.repeat = None;
+                state.repeater.stop();
 
                 state.keys.forget_what_is_composed();
                 state.events.push(Event::Focused(false));
@@ -524,21 +582,15 @@ impl Dispatch<WlKeyboard, ()> for State {
                 state.serial = serial;
 
                 if pressed == wl_keyboard::KeyState::Released {
-                    if state.repeat.as_ref().is_some_and(|held| held.code == key) {
-                        state.repeat = None;
-                    }
-
+                    state.repeater.release(key);
                     state.stroke(key, Stroke::Release);
                     return;
                 }
 
                 let repeats = state.keys.once_read().is_some_and(|keys| keys.repeats(key));
 
-                if repeats && state.every.is_some() {
-                    state.repeat = Some(Repeat {
-                        code: key,
-                        next: Instant::now() + state.delay,
-                    });
+                if repeats {
+                    state.repeater.press(key, Instant::now());
                 }
 
                 state.stroke(key, Stroke::Press);
@@ -565,11 +617,7 @@ impl Dispatch<WlKeyboard, ()> for State {
             }
 
             wl_keyboard::Event::RepeatInfo { rate, delay } => {
-                state.every = u32::try_from(rate)
-                    .ok()
-                    .filter(|rate| *rate > 0)
-                    .map(|rate| Duration::from_secs(1) / rate);
-                state.delay = Duration::from_millis(u64::try_from(delay).unwrap_or(0));
+                state.repeater.set(rate, delay);
             }
 
             _ => {}
@@ -903,5 +951,58 @@ const fn button_of(code: u32) -> Option<PointerButton> {
         0x113 | 0x116 => Some(PointerButton::Back),
         0x114 | 0x115 => Some(PointerButton::Forward),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::{Repeat, Repeater};
+
+    #[test]
+    fn a_repeat_rate_of_zero_forgets_the_held_key_and_stops_waiting() {
+        let now = Instant::now();
+        let mut repeater = Repeater::default();
+
+        repeater.set(20, 300);
+        repeater.press(30, now);
+
+        assert_eq!(repeater.next(), Some(now + Duration::from_millis(300)));
+
+        repeater.set(0, 300);
+
+        assert_eq!(repeater.next(), None);
+        assert_eq!(repeater.due(now + Duration::from_secs(1)), None);
+    }
+
+    #[test]
+    fn waiting_time_never_comes_from_a_repeat_without_a_rate() {
+        let now = Instant::now();
+        let repeater = Repeater {
+            held: Some(Repeat {
+                code: 30,
+                next: now,
+            }),
+            every: None,
+            delay: Duration::from_millis(300),
+        };
+
+        assert_eq!(repeater.next(), None);
+    }
+
+    #[test]
+    fn a_new_rate_while_a_key_is_held_keeps_repeating_at_the_new_pace() {
+        let start = Instant::now();
+        let mut repeater = Repeater::default();
+
+        repeater.set(10, 300);
+        repeater.press(30, start);
+        repeater.set(25, 300);
+
+        let first = start + Duration::from_millis(300);
+
+        assert_eq!(repeater.due(first), Some(30));
+        assert_eq!(repeater.next(), Some(first + Duration::from_millis(40)));
     }
 }

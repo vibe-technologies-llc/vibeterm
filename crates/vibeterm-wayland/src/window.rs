@@ -426,7 +426,7 @@ impl Window {
             return Ok(());
         }
 
-        let next = [until, self.state.repeat.as_ref().map(|held| held.next)]
+        let next = [until, self.state.repeater.next()]
             .into_iter()
             .flatten()
             .min();
