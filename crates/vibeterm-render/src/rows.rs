@@ -167,24 +167,29 @@ impl RowQuads {
                 apart_until = end;
             }
 
-            let known = if joined.is_empty() {
-                glyphs.known_plain(cell.letter, worn.manner, with)
-            } else {
-                None
+            let quad_of = |slot: &Slot| glyph_quad(slot, x, at.y, ink.letter, ink.behind, OPAQUE);
+
+            if joined.is_empty()
+                && let Some(known) = glyphs.known_plain(cell.letter, worn.manner, with)
+            {
+                self.glyphs.extend(known.map(quad_of));
+                continue;
+            }
+
+            let room = match cell.span {
+                Span::Two => Room::TwoCells,
+                _ if is_blank(seen, column + 1) => Room::OneCellAndABlankOne,
+                _ => Room::OneCell,
             };
-            let slot = known.unwrap_or_else(|| {
-                let room = match cell.span {
-                    Span::Two => Room::TwoCells,
-                    _ if is_blank(seen, column + 1) => Room::OneCellAndABlankOne,
-                    _ => Room::OneCell,
-                };
 
-                glyphs.cluster(cell.letter, joined, worn.manner, room, with)
-            });
+            if joined.is_empty() {
+                let slot = glyphs.letter(cell.letter, worn.manner, room, with);
 
-            if let Some(slot) = slot {
-                self.glyphs
-                    .push(glyph_quad(&slot, x, at.y, ink.letter, ink.behind, OPAQUE));
+                self.glyphs.extend(slot.map(quad_of));
+            } else {
+                let slot = glyphs.cluster(cell.letter, joined, worn.manner, room, with);
+
+                self.glyphs.extend(slot.as_ref().map(quad_of));
             }
         }
     }

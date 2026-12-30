@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -198,16 +198,18 @@ impl Written {
 struct Laid {
     view: u64,
     first: usize,
+    first_row: usize,
     rows: usize,
     columns: usize,
     at: (f32, f32),
 }
 
 impl Laid {
-    fn of(screen: &Screen<'_>, first: usize) -> Self {
+    fn of(screen: &Screen<'_>, before: Option<&Self>) -> Self {
         Self {
             view: screen.view.id,
-            first,
+            first: before.map_or(0, Self::after),
+            first_row: before.map_or(0, |before| before.first_row + before.rows),
             rows: screen.view.rows.len(),
             columns: usize::from(screen.view.size.columns.get()),
             at: (screen.on.x, screen.on.y - screen.view.shift as f32),
@@ -220,6 +222,17 @@ impl Laid {
 
     fn cells(&self) -> usize {
         self.rows * self.columns
+    }
+
+    fn what_is_filled(&self, rows: &[[usize; LAYERS]], layer: usize) -> Option<Range<u32>> {
+        let first = rows.iter().position(|filled| filled[layer] > 0)?;
+        let last = rows.iter().rposition(|filled| filled[layer] > 0)?;
+        let start = self.first + layer * self.cells();
+
+        let from = start + first * self.columns;
+        let to = start + last * self.columns + rows[last][layer];
+
+        Some(from as u32..to as u32)
     }
 }
 
@@ -400,14 +413,11 @@ impl Renderer {
     }
 
     fn lay_out(&mut self, screens: &[Screen<'_>]) {
-        let mut first = 0;
-
         let is_as_before = self.laid.len() == screens.len()
-            && screens.iter().zip(&self.laid).all(|(screen, before)| {
-                let laid = Laid::of(screen, first);
+            && screens.iter().enumerate().all(|(place, screen)| {
+                let beside = place.checked_sub(1).map(|beside| &self.laid[beside]);
 
-                first = laid.after();
-                laid == *before
+                Laid::of(screen, beside) == self.laid[place]
             });
 
         if is_as_before {
@@ -418,7 +428,7 @@ impl Renderer {
         self.laid.clear();
 
         for screen in screens {
-            self.laid.push(Laid::of(screen, self.first_loose()));
+            self.laid.push(Laid::of(screen, self.laid.last()));
         }
     }
 
@@ -428,15 +438,11 @@ impl Renderer {
 
     fn set_all_rows(&mut self, scene: &Scene<'_>) -> Result<()> {
         let rows = self.laid.iter().map(|laid| laid.rows).sum();
-        let mut first_row = 0;
 
         self.filled.resize(rows, [0; LAYERS]);
 
         for (place, screen) in scene.screens.iter().enumerate() {
-            let laid = self.laid[place];
-
-            self.set_rows(laid, first_row, screen, scene)?;
-            first_row += laid.rows;
+            self.set_rows(self.laid[place], screen, scene)?;
         }
 
         Ok(())
@@ -491,13 +497,7 @@ impl Renderer {
         self.batch(start, None, None, STILL);
     }
 
-    fn set_rows(
-        &mut self,
-        laid: Laid,
-        first_row: usize,
-        screen: &Screen<'_>,
-        scene: &Scene<'_>,
-    ) -> Result<()> {
+    fn set_rows(&mut self, laid: Laid, screen: &Screen<'_>, scene: &Scene<'_>) -> Result<()> {
         let metrics = self.metrics();
         let height = metrics.cell.height.get() as f32;
         let columns = laid.columns;
@@ -528,7 +528,7 @@ impl Renderer {
                 .set(seen, screen.view, &at, &mut self.cells, &mut with);
 
             let quads = self.painter.quads(count)?;
-            let filled = &mut self.filled[first_row + row];
+            let filled = &mut self.filled[laid.first_row + row];
 
             for (layer, set) in [&self.row.backs, &self.row.glyphs, &self.row.lines]
                 .into_iter()
@@ -550,7 +550,6 @@ impl Renderer {
     }
 
     fn draw_screen(&mut self, laid: Laid, screen: &Screen<'_>, scene: &Scene<'_>) -> Result<()> {
-        let cells = laid.cells() as u32;
         let cell = self.metrics().cell;
         let clip = clip_of(screen.clip(Rect {
             width: laid.columns as f32 * cell.width.get() as f32,
@@ -567,26 +566,29 @@ impl Renderer {
         self.draw_around_the_cells(laid, screen, scene);
 
         let between_lines = is_clipped.then_some(clip);
-        let first = laid.first as u32;
+        let filled = &self.filled[laid.first_row..][..laid.rows];
 
-        let layer = |from: u32, to: u32| Batch {
-            quads: first + from * cells..first + to * cells,
-            picture: None,
-            clip: between_lines,
-            moved,
-        };
+        let [backs, glyphs, lines] = [0, 1, 2].map(|layer| {
+            laid.what_is_filled(filled, layer).map(|quads| Batch {
+                quads,
+                picture: None,
+                clip: between_lines,
+                moved,
+            })
+        });
         let above = screen
             .view
             .pictures
             .partition_point(|shown| shown.depth < 0);
 
-        self.batches.push(layer(0, 1));
+        self.batches.extend(backs);
 
         for shown in &screen.view.pictures[..above] {
             self.draw_picture(laid, shown, screen, clip)?;
         }
 
-        self.batches.push(layer(1, 3));
+        self.batches.extend(glyphs);
+        self.batches.extend(lines);
 
         for shown in &screen.view.pictures[above..] {
             self.draw_picture(laid, shown, screen, clip)?;
@@ -1363,9 +1365,9 @@ fn write_prose(
                 glyphs.sign(glyph, manner, (part, parts), with)
             }
 
-            Letterform::Elsewhere { letter, cells } => {
-                glyphs.letter(letter, manner, Room::of(cells), with)
-            }
+            Letterform::Elsewhere { letter, cells } => glyphs
+                .letter(letter, manner, Room::of(cells), with)
+                .copied(),
         };
 
         onto.extend(slot.map(|slot| written.quad(&slot, whole, top - placed.y.round())));
@@ -1415,7 +1417,7 @@ fn write_in_cells(
 
         let slot = glyphs.letter(letter, manner, Room::of(cells), with);
 
-        onto.extend(slot.map(|slot| written.quad(&slot, x, y)));
+        onto.extend(slot.map(|slot| written.quad(slot, x, y)));
         x += cells as f32 * width;
     }
 }

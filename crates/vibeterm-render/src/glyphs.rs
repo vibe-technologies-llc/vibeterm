@@ -66,9 +66,10 @@ impl Recent {
         (letter as usize + APART * (manner as usize * 3 + room as usize)) % Self::PLACES
     }
 
-    fn get(&self, key: &Lettered) -> Option<Kept> {
+    fn get(&self, key: &Lettered) -> Option<&Kept> {
         self.0
             .get(Self::place_of(*key))?
+            .as_ref()
             .filter(|(held, _)| held == key)
             .map(|(_, kept)| kept)
     }
@@ -134,12 +135,14 @@ impl Glyphs {
         letter: char,
         manner: Manner,
         with: &mut Setting<'_>,
-    ) -> Option<Kept> {
+    ) -> Option<Option<&Slot>> {
         if !letter.is_ascii() {
             return None;
         }
 
-        self.ascii[manner as usize * ASCII + letter as usize].map(|kept| touched(kept, with))
+        self.ascii[manner as usize * ASCII + letter as usize]
+            .as_ref()
+            .map(|kept| touched(kept, with))
     }
 
     pub fn letter(
@@ -148,36 +151,34 @@ impl Glyphs {
         manner: Manner,
         room: Room,
         with: &mut Setting<'_>,
-    ) -> Kept {
-        let place = letter
-            .is_ascii()
-            .then_some(manner as usize * ASCII + letter as usize);
-        let key = (letter, manner, room);
-        let recent = match place {
-            Some(place) => self.ascii[place],
-            None => self.recent.get(&key),
-        };
+    ) -> Option<&Slot> {
+        let written = &mut [0; 4];
 
-        if let Some(kept) = recent {
-            return touched(kept, with);
-        }
+        if letter.is_ascii() {
+            let place = manner as usize * ASCII + letter as usize;
 
-        if let Some(kept) = self.letters.get(&key) {
-            self.recent.keep(key, *kept);
-            return touched(*kept, with);
-        }
-
-        let set = self.set(letter.encode_utf8(&mut [0; 4]), manner, room, with);
-
-        match place {
-            Some(place) => self.ascii[place] = Some(set),
-
-            None => {
-                self.letters.insert(key, set);
+            if self.ascii[place].is_none() {
+                self.ascii[place] = Some(self.set(letter.encode_utf8(written), manner, room, with));
             }
+
+            return touched(self.ascii[place].as_ref()?, with);
         }
 
-        set
+        let key = (letter, manner, room);
+
+        if self.recent.get(&key).is_none() {
+            let known = self.letters.get(&key).copied();
+            let kept =
+                known.unwrap_or_else(|| self.set(letter.encode_utf8(written), manner, room, with));
+
+            if known.is_none() {
+                self.letters.insert(key, kept);
+            }
+
+            self.recent.keep(key, kept);
+        }
+
+        touched(self.recent.get(&key)?, with)
     }
 
     pub fn sign(
@@ -188,7 +189,7 @@ impl Glyphs {
         with: &mut Setting<'_>,
     ) -> Kept {
         if let Some(kept) = self.signs.get(&(glyph, manner, part)) {
-            return touched(*kept, with);
+            return touched(kept, with).copied();
         }
 
         let set = self
@@ -209,13 +210,13 @@ impl Glyphs {
         with: &mut Setting<'_>,
     ) -> Kept {
         if joined.is_empty() {
-            return self.letter(letter, manner, room, with);
+            return self.letter(letter, manner, room, with).copied();
         }
 
         let key = (format!("{letter}{joined}").into_boxed_str(), manner, room);
 
         if let Some(kept) = self.clusters.get(&key) {
-            return touched(*kept, with);
+            return touched(kept, with).copied();
         }
 
         let set = self.set(&key.0, manner, room, with);
@@ -233,7 +234,7 @@ impl Glyphs {
 
         if let Some(joined) = self.joined.get(&key) {
             for (_, kept) in joined.iter().flat_map(|joined| joined.iter()) {
-                touched(*kept, with);
+                touched(kept, with);
             }
 
             return joined.clone();
@@ -256,7 +257,7 @@ impl Glyphs {
 
     pub fn icon(&mut self, icon: Icon, side: u32, with: &mut Setting<'_>) -> Kept {
         if let Some(kept) = self.icons.get(&(icon, side)) {
-            return touched(*kept, with);
+            return touched(kept, with).copied();
         }
 
         let pixels = icons::drawn(icon, side);
@@ -353,12 +354,11 @@ fn placed(glyph: &Glyph, with: &mut Setting<'_>) -> Kept {
     })
 }
 
-fn touched(kept: Kept, with: &mut Setting<'_>) -> Kept {
-    if let Some(slot) = &kept {
-        with.atlas.touch(slot);
-    }
+fn touched<'a>(kept: &'a Kept, with: &mut Setting<'_>) -> Option<&'a Slot> {
+    let slot = kept.as_ref()?;
 
-    kept
+    with.atlas.touch(slot);
+    Some(slot)
 }
 
 #[cfg(test)]
