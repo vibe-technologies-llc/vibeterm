@@ -19,13 +19,6 @@ The milestones are in order, and so are the items within each.
 Found by reading the whole code on 2026-12-30, the worst first in each part. Done when each has a test that fails without
 its mending.
 
-What a program or a file printed can do:
-
-- [M] The window thread never asks the file system where a pane is. `App::name` does at every title and OSC 7
-  (`Shell::folder`: `is_dir` on a path the program chose, and a walk through `/proc`), so a mount that hangs holds up the keys.
-- [M] Notifications and progress from a flood are gathered or dropped. The queues to the window and to the desktop have no
-  bound, and each notification waits for its answer over D-Bus, those of other tabs behind it.
-
 What is left behind:
 
 - [S] What is held is let go of when a touch is cancelled, the tab changes or the focus goes: the landing stays drawn, a
@@ -39,7 +32,6 @@ What is left behind:
 
 What programs are told and shown:
 
-- [S] OSC 99 says it can tell of a notification closed (`c=1`) and never does. It is told, or not promised.
 
 What is drawn:
 
