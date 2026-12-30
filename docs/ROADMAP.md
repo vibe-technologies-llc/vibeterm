@@ -42,15 +42,10 @@ What is left behind:
 
 What programs are told and shown:
 
-- [S] Turning off one kind of mouse reports leaves another that is on (`Modes::set`): `?1002h` and then `?1003l` ends both.
-- [S] Every mouse button held is remembered and its release told. A second button takes the place of the first, whose release
-  is then never sent, nor is any when the tab changes.
 - [S] OSC 99 says it can tell of a notification closed (`c=1`) and never does. It is told, or not promised.
-- [S] The kitty keyboard protocol asked only for events (flag 2) leaves Ctrl+A and Shift+Enter as they ever were.
 - [S] A sign that grows wide by what joins it (`widen`) keeps its own colours and link, not those of the pen.
 - [S] Small ones of the parser: turning wrapping on again after a full row (`?7l`, `?7h`) does not wrap the next letter;
-  `CSI Z` stops at the left margin; `CSI m` keeps the protection `CSI 0 m` keeps; the keypad's application mode, answered as
-  set, changes its keys.
+  `CSI Z` stops at the left margin; `CSI m` keeps the protection `CSI 0 m` keeps.
 - [S] A search as plain text finds letters with their accents apart, as one by regular expression does.
 - [S] bash before 5.1 with a `PROMPT_COMMAND` that ends in `;` gets no syntax error from `marks.bash`.
 
