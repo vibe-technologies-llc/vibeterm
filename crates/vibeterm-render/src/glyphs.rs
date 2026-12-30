@@ -380,7 +380,9 @@ mod tests {
         };
         let own = Arc::clone(glyphs.typesetter.typeface().face(Manner::Plain));
 
-        let found = ('\u{0300}'..='\u{036f}')
+        let found = ('\u{0300}'..='\u{033f}')
+            .chain('\u{0345}'..='\u{034e}')
+            .chain('\u{0350}'..='\u{036f}')
             .chain('\u{1dc0}'..='\u{1dff}')
             .chain('\u{20d0}'..='\u{20ff}')
             .find_map(|mark| {
@@ -388,7 +390,7 @@ mod tests {
                     return None;
                 }
 
-                let cluster = format!("a{mark}");
+                let cluster = format!("q{mark}");
                 let fallback = Arc::clone(glyphs.typesetter.typeface().fallback());
 
                 glyphs
@@ -402,7 +404,7 @@ mod tests {
             return;
         };
 
-        let bare = glyphs.typesetter.set("a", Manner::Plain, 1);
+        let bare = glyphs.typesetter.set("q", Manner::Plain, 1);
         let set = glyphs.typesetter.set(&cluster, Manner::Plain, 1);
         let elsewhere = glyphs.set_elsewhere(&cluster, Manner::Plain, Room::OneCell);
 
