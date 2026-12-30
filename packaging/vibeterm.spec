@@ -13,13 +13,18 @@ ExclusiveArch:  x86_64 aarch64
 %global rust_baseline generic
 %endif
 %global debug_package %{nil}
+%bcond distro_rust 1
 
 BuildRequires:  gcc
 BuildRequires:  pkgconf-pkg-config
 BuildRequires:  wayland-devel
+%if %{with distro_rust}
+BuildRequires:  cargo
+BuildRequires:  rust
+%endif
 Requires:       hicolor-icon-theme
 Requires:       vulkan-loader
-Requires:       font(:lang=en)
+Requires:       (dejavu-sans-mono-fonts or google-noto-sans-mono-vf-fonts or google-noto-sans-mono-fonts or liberation-mono-fonts or adwaita-mono-fonts or jetbrains-mono-fonts)
 Recommends:     mesa-vulkan-drivers
 Recommends:     google-noto-color-emoji-fonts
 Recommends:     xdg-utils

@@ -40,7 +40,6 @@ libraries=$(cd "$work/links" && dpkg-shlibdeps -O -e"$program" | sed -n 's/^shli
     printf 'Installed-Size: %s\n' "$(du -sk "$stage" | cut -f1)"
     printf 'Depends: %s, hicolor-icon-theme, libvulkan1, fonts-dejavu-core | fonts-noto-mono\n' "$libraries"
     printf 'Recommends: mesa-vulkan-drivers, fonts-noto-color-emoji, xdg-utils\n'
-    printf 'Provides: x-terminal-emulator\n'
     printf 'Homepage: https://github.com/vibe-technologies-llc/vibeterm\n'
     printf 'Description: terminal for Wayland, drawn with Vulkan and built for low latency\n'
     printf ' It shows a key pressed at the next refresh, and has the pictures, keys and\n'

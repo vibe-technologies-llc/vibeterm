@@ -93,8 +93,12 @@ handed to others is built for a baseline.
   `flake.lock` at the root (for `x86_64-linux` and `aarch64-linux`, reading `Cargo.lock` directly and
   adding `vulkan-loader` to the binary's `RUNPATH` so `libvulkan.so.1` loads without touching
   `LD_LIBRARY_PATH`), `release/PKGBUILD` (a tagged source, `native`), `release/bin/PKGBUILD` (the tarball),
-  `vibeterm.spec`, `deb/build.sh`, `tarball.sh`. The last four are built for `x86-64-v3`, on Debian 12 where
-  the libc must be old enough.
+  `vibeterm.spec`, `deb/build.sh`, `tarball.sh`. The last four are built for `x86-64-v3`; the DEB and the tarball
+  on Debian 12, where the libc is old enough, and the RPM on Fedora.
+- **The RPM names packages of Fedora**: a monospace font by their names, since `font(:lang=en)` is met by any,
+  and `cargo` and `rust` unless `--without distro_rust` says the compiler is rustup's, as in `packages.yml`.
+- **The DEB does not say it provides `x-terminal-emulator`**: Debian asks `-T` of one, which our command line
+  does not take.
 - **The Flatpak** (`flatpak/org.vibeterm.Vibeterm.yml`) builds offline from `flatpak/cargo-sources.json`
   (written by `cargo xtask flatpak-sources`). It starts every program on the host (`start_on_the_host`), in the host's
   environment, and needs the permission that takes. So it is a way to install vibeterm and no sandbox around a
