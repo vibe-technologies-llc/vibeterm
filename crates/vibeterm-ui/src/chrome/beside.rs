@@ -1,6 +1,6 @@
 use super::{
-    Chrome, ChromeLook, Part, Placed, STATE, Seen, draw_closing, draw_host, draw_state,
-    parts_from_the_right, scrolled_to_show, width_of_a_host, window_parts,
+    Chrome, ChromeLook, Part, Placed, STATE, Seen, SettingsPlaced, draw_closing, draw_host,
+    draw_state, parts_from_the_right, scrolled_to_show, width_of_a_host, window_parts,
 };
 use crate::{
     Coming, Entrance, Glider, Host, Icon, Ink, Measure, Moving, Name, Rect, Sketch, State, Tab,
@@ -14,6 +14,7 @@ const BUTTON: f32 = 28.0;
 const ASIDE: f32 = 9.0;
 const FOOT: f32 = 9.0;
 const GAP: f32 = 2.0;
+const PARTING: f32 = 18.0;
 const LEAST_TO_MOVE_BY: f32 = 60.0;
 const WIDEST: f32 = 260.0;
 const NARROWEST: f32 = 34.0;
@@ -60,55 +61,40 @@ pub fn laid_out(tabs: &Tabs, window: Rect, measure: &Measure, look: ChromeLook) 
         gap,
     );
 
-    let settings_width = if look.has_the_settings {
-        width_of_the_settings(measure)
-    } else {
-        0.0
-    };
-    let room = (right - left - button.0 - gap - measure.of(LEAST_TO_MOVE_BY) - settings_width)
-        .max(button.0);
+    let room = (right - left - button.0 - gap - measure.of(LEAST_TO_MOVE_BY)).max(button.0);
     let widths = widths(tabs, room, measure, look);
     let whole: f32 = widths.iter().sum::<f32>() + gap * (widths.len() - 1) as f32;
 
     let shown = whole.min(room);
 
-    let place = tabs.focused_place();
+    let place = place_of_what_is_open(tabs, look);
     let start = widths[..place].iter().sum::<f32>() + gap * place as f32;
 
     let scrolled = scrolled_to_show((start, start + widths[place]), shown, whole);
 
     let mut at = left - scrolled;
 
+    let mut places = widths.into_iter().enumerate().map(|(number, width)| {
+        let rect = Rect::new(at.round(), top, width, tall);
+        let can_close = number == place || width > measure.of(3.0 * NARROWEST);
+
+        at += width + gap;
+        (rect, can_close.then(|| closing_in(rect, measure)))
+    });
+
     let placed = tabs
         .open()
         .iter()
-        .zip(widths)
-        .enumerate()
-        .map(|(number, (tab, width))| {
-            let rect = Rect::new(at.round(), top, width, tall);
-            let can_close = number == place || width > measure.of(3.0 * NARROWEST);
-
-            at += width + gap;
-
-            Placed {
-                id: tab.id,
-                rect,
-                closing: can_close.then(|| closing_in(rect, measure)),
-            }
+        .zip(places.by_ref())
+        .map(|(tab, (rect, closing))| Placed {
+            id: tab.id,
+            rect,
+            closing,
         })
         .collect();
-
-    let settings = look.has_the_settings.then(|| {
-        let foot = measure.of(FOOT);
-        let width = settings_width - foot;
-
-        Rect::new((right - foot - width).round(), top, width, tall)
-    });
-
-    if let Some(settings) = settings {
-        parts.push((Part::LeaveSettings, closing_in(settings, measure)));
-        parts.push((Part::SettingsTab, settings));
-    }
+    let settings = places
+        .next()
+        .map(|(rect, closing)| SettingsPlaced { rect, closing });
 
     parts.push((
         Part::OpenTab,
@@ -146,22 +132,44 @@ fn closing_in(tab: Rect, measure: &Measure) -> Rect {
     )
 }
 
-fn width_of_the_settings(measure: &Measure) -> f32 {
-    let around = measure.of(LEFT + STATE + BETWEEN + CLOSING + BETWEEN + FOOT);
+fn place_of_what_is_open(tabs: &Tabs, look: ChromeLook) -> usize {
+    if look.has_the_settings && look.is_in_the_settings {
+        tabs.open().len()
+    } else {
+        tabs.focused_place()
+    }
+}
 
-    (around + measure.width_of(SETTINGS)).ceil()
+fn wanted_by_the_settings(is_open: bool, measure: &Measure) -> f32 {
+    let around = measure.of(LEFT + STATE + BETWEEN + RIGHT);
+
+    (around + measure.width_of(SETTINGS) + room_to_close(is_open, measure))
+        .max(measure.of(NARROWEST_WITH_ROOM))
+        .ceil()
+}
+
+fn room_to_close(is_open: bool, measure: &Measure) -> f32 {
+    if is_open {
+        measure.of(CLOSING + 2.0)
+    } else {
+        0.0
+    }
 }
 
 fn widths(tabs: &Tabs, room: f32, measure: &Measure, look: ChromeLook) -> Vec<f32> {
     let gap = measure.of(GAP);
     let least = measure.of(NARROWEST);
-    let focused = tabs.focused_place();
+    let focused = place_of_what_is_open(tabs, look);
+    let settings = look
+        .has_the_settings
+        .then(|| wanted_by_the_settings(look.is_in_the_settings, measure));
 
     let wanted: Vec<f32> = tabs
         .open()
         .iter()
         .enumerate()
         .map(|(place, tab)| wanted(tab, place == focused, measure, look))
+        .chain(settings)
         .collect();
 
     let gaps = gap * (wanted.len() - 1) as f32;
@@ -199,11 +207,7 @@ fn wanted(tab: &Tab, is_focused: bool, measure: &Measure, look: ChromeLook) -> f
 
         _ => 0.0,
     };
-    let closing = if is_focused {
-        measure.of(CLOSING + 2.0)
-    } else {
-        0.0
-    };
+    let closing = room_to_close(is_focused, measure);
     let together = if tab.is_typing_in_all() {
         measure.of(14.0 + 5.0)
     } else {
@@ -235,25 +239,16 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
 
     on.fill(chrome.whole, wear.bar, 0.0);
 
-    let up_to = |right: f32| Rect {
+    on.clip_to(Some(Rect {
         x: chrome.strip.x - foot,
-        width: right - chrome.strip.x + 2.0 * foot,
+        width: chrome.strip.width + 2.0 * foot,
         ..chrome.strip
-    };
-    let tabs = up_to(chrome.strip.right());
-    let all = up_to(
-        chrome
-            .settings
-            .map_or(chrome.strip.right(), |tab| tab.right()),
-    );
-
-    on.clip_to(Some(tabs));
+    }));
 
     chrome.draw_tabs(
         seen,
         on,
         |rect, is_held, on| {
-            on.clip_to(Some(all));
             on.moving(Moving::Joined {
                 who: Glider::Lens,
                 rect,
@@ -262,7 +257,6 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
                 radius: foot,
                 is_held,
             });
-            on.clip_to(Some(tabs));
         },
         |place, tab, placed, on| {
             let is_parted = place > 0
@@ -279,29 +273,41 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     );
 
     if let Some(settings) = chrome.settings {
-        on.clip_to(Some(all));
-        draw_the_settings(settings, seen, on);
+        let is_parted = !seen.look.is_in_the_settings
+            && chrome.held.is_none()
+            && !seen
+                .tabs
+                .open()
+                .last()
+                .is_some_and(|tab| seen.is_focused(tab));
+
+        draw_the_settings(settings, is_parted, seen, on);
     }
 
     on.clip_to(None);
     chrome.draw_buttons(on.of(7.0), wear.bar, seen, on);
 }
 
-fn draw_the_settings(tab: Rect, seen: &Seen<'_>, on: &mut Sketch<'_>) {
+fn draw_the_settings(
+    placed: SettingsPlaced,
+    is_parted: bool,
+    seen: &Seen<'_>,
+    on: &mut Sketch<'_>,
+) {
     let wear = *on.wear;
+    let tab = placed.rect;
     let icon = Rect {
         x: tab.x + on.of(LEFT),
         width: on.of(STATE),
         ..tab
     };
     let left = icon.right() + on.of(BETWEEN);
-    let closing = closing_in(tab, on.measure);
 
     let is_focused = seen.look.is_in_the_settings;
     let is_pointed = seen.is_at_the_settings();
 
     let (behind, colour) = match (is_focused, is_pointed) {
-        (true, _) => (wear.ground, wear.text),
+        (true, _) => (seen.ground(&wear), wear.text),
         (_, true) => (wear.raised, wear.text),
         _ => (wear.bar, wear.faint),
     };
@@ -313,6 +319,11 @@ fn draw_the_settings(tab: Rect, seen: &Seen<'_>, on: &mut Sketch<'_>) {
             .at((tab.x, tab.y))
             .unfolding(tab.width),
     );
+
+    if is_parted {
+        draw_what_parts(tab, on);
+    }
+
     on.glow(
         Part::SettingsTab,
         Rect {
@@ -324,35 +335,31 @@ fn draw_the_settings(tab: Rect, seen: &Seen<'_>, on: &mut Sketch<'_>) {
         is_pointed && !is_focused,
     );
     on.icon_within(icon, 14.0, Icon::Settings, sign, behind);
+
+    let mut right = tab.right() - on.of(RIGHT);
+
+    if let Some(closing) = placed.closing.filter(|_| is_focused || is_pointed) {
+        draw_closing(Part::LeaveSettings, closing, behind, seen, on);
+        right = closing.x - on.of(3.0);
+    }
+
     on.left(
         Rect {
             x: left,
-            width: (closing.x - left).max(0.0),
+            width: (right - left).max(0.0),
             ..tab
         },
         SETTINGS,
         Ink::of(colour, behind),
     );
-
-    if is_focused || is_pointed {
-        draw_closing(Part::LeaveSettings, closing, behind, seen, on);
-    }
-
     on.entered();
 }
 
 fn draw_what_parts(tab: Rect, on: &mut Sketch<'_>) {
     let thin = on.thin();
-    let line = tab.centered(thin, on.of(14.0));
+    let line = tab.centered(thin, on.of(PARTING));
 
-    on.fill(
-        Rect {
-            x: tab.x - (on.of(GAP) / 2.0).round(),
-            ..line
-        },
-        on.wear.line,
-        0.0,
-    );
+    on.fill(Rect { x: tab.x, ..line }, on.wear.off, 0.0);
 }
 
 fn draw_tab(tab: &Tab, placed: &Placed, seen: &Seen<'_>, on: &mut Sketch<'_>) {

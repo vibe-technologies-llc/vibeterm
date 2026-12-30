@@ -46,7 +46,8 @@ paths:
   has its middle cut, since a path differs at its end. A tab has a least width where there is room, and the focused one
   always shows what closes it. A tab dragged is under the pointer (`Chrome::hold`) and the others make way.
 - **The focused tab is the terminal's own ground**, joined to it in one shape (`Moving::Joined`), and the
-  others are words on the strip. A split tab shows its panes as a map, each in the colour of its state.
+  others are words on the strip, with a line between two of them (`draw_what_parts`). The line is within its tab, since what
+  moves with a tab is cut at its sides. A split tab shows its panes as a map, each in the colour of its state.
 - **The `Palette` finds everything by typing**: actions with their chords, tabs, themes, which are tried on as the
   keys pass them and never by the pointer, and settings. A switch is turned there and then; any other setting opens where it is set.
   Its rows come one after another only as it opens. From then on they are one list (`Entrance::List`), scrolled by pixels with
@@ -81,8 +82,8 @@ paths:
   It keeps the words of the program, and one that only says "password" is named by who asks. A `Secret` holds how many
   letters were typed and never which, and a program that says a star back for each is believed before that count.
 - **What is asked is laid out in a `Room`**: the window, what is under the strip, and the tab a question hangs from.
-- **The settings are a `Page` in place of the terminal**, with a tab of their own at the right end
-  (`Part::SettingsTab`). Going to any other tab sets them aside as they are (`leave_the_settings`), and only their own end,
+- **The settings are a `Page` in place of the terminal**, with a tab like the others (`Part::SettingsTab`), always after
+  the last: it narrows, scrolls and is parted as they are, and only cannot be dragged. Going to any other tab sets them aside as they are (`leave_the_settings`), and only their own end,
   Escape or their chord closes them. The sections are at the left, the open one with its groups under it, and one is shown at
   a time (`Shown`). One table (`PLACES`) says where every setting is, and a test that each is somewhere. `Changed` at the foot lists
   only what the file says otherwise, with a way to the file. What is found is headed by where it belongs, and the heading leads there. A change is seen at once and written to the settings file. There is no Apply, and each setting has a way

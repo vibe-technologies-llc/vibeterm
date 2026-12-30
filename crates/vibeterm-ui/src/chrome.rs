@@ -47,6 +47,12 @@ struct Placed {
     closing: Option<Rect>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SettingsPlaced {
+    rect: Rect,
+    closing: Option<Rect>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chrome {
     pub whole: Rect,
@@ -54,7 +60,7 @@ pub struct Chrome {
     strip: Rect,
     tabs: Vec<Placed>,
     parts: Vec<(Part, Rect)>,
-    settings: Option<Rect>,
+    settings: Option<SettingsPlaced>,
     held: Option<TabId>,
 }
 
@@ -106,11 +112,21 @@ impl Chrome {
             return None;
         }
 
-        let tab = self
-            .tabs
-            .iter()
-            .filter(|_| self.strip.holds(x, y))
-            .find(|placed| placed.rect.holds(x, y));
+        if !self.strip.holds(x, y) {
+            return Some(Part::Empty);
+        }
+
+        if let Some(settings) = self.settings.filter(|settings| settings.rect.holds(x, y)) {
+            let is_closing = settings.closing.is_some_and(|closing| closing.holds(x, y));
+
+            return Some(if is_closing {
+                Part::LeaveSettings
+            } else {
+                Part::SettingsTab
+            });
+        }
+
+        let tab = self.tabs.iter().find(|placed| placed.rect.holds(x, y));
 
         Some(match tab {
             Some(placed) if placed.closing.is_some_and(|closing| closing.holds(x, y)) => {
@@ -132,12 +148,15 @@ impl Chrome {
 
     pub fn hold(&mut self, tab: TabId, left: f32) {
         let strip = self.strip;
+        let end = self
+            .settings
+            .map_or(strip.right(), |settings| settings.rect.x.min(strip.right()));
 
         let Some(placed) = self.tabs.iter_mut().find(|placed| placed.id == tab) else {
             return;
         };
         let rect = placed.rect;
-        let farthest = (strip.right() - rect.width).max(strip.x);
+        let farthest = (end - rect.width).max(strip.x);
 
         let x = left.clamp(strip.x, farthest).round();
 
@@ -161,7 +180,7 @@ impl Chrome {
             .placed(seen.tabs)
             .find(|(tab, _)| seen.is_focused(tab))
             .map(|(_, placed)| (placed.rect, self.is_held(placed)))
-            .or(self.settings.map(|settings| (settings, false)));
+            .or(self.settings.map(|settings| (settings.rect, false)));
         let draw_all = |is_held: bool, on: &mut Sketch<'_>| {
             for (place, (tab, placed)) in self.placed(seen.tabs).enumerate() {
                 if self.is_held(placed) == is_held {
@@ -231,18 +250,16 @@ impl Chrome {
 
     fn draw_buttons(&self, radius: f32, ground: Rgb, seen: &Seen<'_>, on: &mut Sketch<'_>) {
         for (part, rect) in &self.parts {
-            if !matches!(part, Part::Tab(_) | Part::SettingsTab | Part::LeaveSettings) {
-                if *part == Part::OpenTab {
-                    let at = (rect.x, rect.y);
+            if *part == Part::OpenTab {
+                let at = (rect.x, rect.y);
 
-                    on.come(Coming::from(Entrance::OpenTab, (0.0, 0.0)).at(at));
-                }
+                on.come(Coming::from(Entrance::OpenTab, (0.0, 0.0)).at(at));
+            }
 
-                draw_button(*part, *rect, radius, ground, seen, on);
+            draw_button(*part, *rect, radius, ground, seen, on);
 
-                if *part == Part::OpenTab {
-                    on.entered();
-                }
+            if *part == Part::OpenTab {
+                on.entered();
             }
         }
     }
@@ -394,7 +411,9 @@ mod tests {
     use vibeterm_theme::Catalog;
 
     use super::{Chrome, ChromeLook, Part};
-    use crate::{Host, Measure, Name, Pane, Rect, Shape, Sketch, Tab, TabId, Tabs, Wear, Working};
+    use crate::{
+        Host, Measure, Moving, Name, Pane, Rect, Shape, Sketch, Tab, TabId, Tabs, Wear, Working,
+    };
 
     const WINDOW: Rect = Rect::new(0.0, 0.0, 1140.0, 680.0);
     const LOOK: ChromeLook = ChromeLook {
@@ -470,26 +489,122 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_are_a_tab_of_their_own_that_is_left_by_its_end() {
+    fn the_settings_are_a_tab_after_the_last_that_is_left_by_its_end() {
         let tabs = many(3);
+        let last = tabs.open()[2].id;
         let look = ChromeLook {
             has_the_settings: true,
+            is_in_the_settings: true,
             ..LOOK
         };
 
         for width in [320.0, 700.0, 1140.0] {
             let chrome = chrome(&tabs, Rect { width, ..WINDOW }, look);
             let settings = chrome.settings.unwrap();
-            let (x, y) = middle_of(chrome.part_rect(Part::LeaveSettings).unwrap());
-            let close = chrome.part_rect(Part::Settings).unwrap();
+            let (x, y) = middle_of(settings.closing.unwrap());
+            let before = chrome.tabs.iter().find(|tab| tab.id == last).unwrap().rect;
+            let opens = chrome.part_rect(Part::OpenTab).unwrap();
 
             assert_eq!(chrome.part_at(x, y), Some(Part::LeaveSettings));
-            assert_eq!(chrome.part_at(settings.x + 3.0, y), Some(Part::SettingsTab));
-            assert!(settings.x >= chrome.strip.right() && settings.right() < close.x);
-            assert!(close.x - settings.right() < 16.0, "{width}");
+            assert_eq!(
+                chrome.part_at(settings.rect.x + 3.0, y),
+                Some(Part::SettingsTab)
+            );
+            assert!((settings.rect.x - before.right()).abs() < 4.0, "{width}");
+            assert!((settings.rect.y, settings.rect.height) == (before.y, before.height));
+            assert!((0.0..16.0).contains(&(opens.x - settings.rect.right())));
         }
 
         assert_eq!(chrome(&tabs, WINDOW, LOOK).settings, None);
+    }
+
+    #[test]
+    fn the_settings_are_in_sight_while_open_and_make_way_like_a_tab_otherwise() {
+        let tabs = many(40);
+        let look = ChromeLook {
+            has_the_settings: true,
+            is_in_the_settings: true,
+            ..LOOK
+        };
+        let aside = ChromeLook {
+            is_in_the_settings: false,
+            ..look
+        };
+
+        let open = chrome(&tabs, WINDOW, look);
+        let settings = open.settings.unwrap().rect;
+        let narrow = chrome(&tabs, WINDOW, aside).settings.unwrap();
+
+        assert!(settings.x >= open.strip.x && settings.right() <= open.strip.right() + 0.5);
+        assert!(narrow.rect.width < settings.width);
+        assert_eq!(narrow.closing, None);
+    }
+
+    #[test]
+    fn a_tab_held_never_covers_the_settings() {
+        let tabs = many(3);
+        let look = ChromeLook {
+            has_the_settings: true,
+            ..LOOK
+        };
+
+        let mut chrome = chrome(&tabs, WINDOW, look);
+
+        chrome.hold(tabs.open()[0].id, 9000.0);
+
+        assert!(chrome.tabs[0].rect.right() <= chrome.settings.unwrap().rect.x);
+    }
+
+    #[test]
+    fn a_line_parts_tabs_that_are_not_open_and_is_drawn_within_its_tab() {
+        let catalog = Catalog::shipped();
+        let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
+        let measure = measure();
+        let mut tabs = many(4);
+
+        tabs.focus(tabs.open()[0].id);
+
+        let lines = |look: ChromeLook| -> Vec<f32> {
+            let chrome = chrome(&tabs, WINDOW, look);
+            let mut sketch = Sketch::new(&wear, &measure);
+
+            chrome.draw(&tabs, None, look, &mut sketch);
+
+            let mut within = None;
+            let mut lines = Vec::new();
+
+            for shape in &sketch.shapes {
+                match shape {
+                    Shape::Moving(Moving::Enter(coming)) => {
+                        within = coming.width.map(|width| (coming.at.0, coming.at.0 + width));
+                    }
+
+                    Shape::Fill { rect, .. } if rect.width <= 1.0 => {
+                        let (left, right) = within.unwrap();
+
+                        assert!(rect.x >= left && rect.right() <= right, "{rect:?}");
+
+                        lines.push(rect.x);
+                    }
+
+                    _ => {}
+                }
+            }
+
+            lines
+        };
+        let aside = ChromeLook {
+            has_the_settings: true,
+            ..LOOK
+        };
+        let open = ChromeLook {
+            is_in_the_settings: true,
+            ..aside
+        };
+
+        assert_eq!(lines(LOOK).len(), 2);
+        assert_eq!(lines(aside).len(), 3);
+        assert_eq!(lines(open).len(), 3);
     }
 
     #[test]
