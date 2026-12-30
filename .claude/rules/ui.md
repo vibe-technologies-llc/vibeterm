@@ -105,8 +105,7 @@ paths:
   what is not chosen yet. The fonts read for it are let go of with the page. The families are searched in a field above them,
   which the arrows pass through on their way into the list and out of its top.
 - **An open list has a field to search it and scrolls by itself** (`list.rs`): while it is open the wheel never moves the page
-  behind it. It
-  opens where there is room, and is cut to it in a low window.
+  behind it. It opens where there is room, and is cut to it in a low window.
 - **A number is stepped by a press, runs while the button is held, and is written by pressing on it.** It is seen at once and
   said to the settings file once, when it is let go of.
 - **Every field of the interface is one `TextField`**, selected in with Shift by letter, word and to its ends, and all of it by Ctrl+A.
