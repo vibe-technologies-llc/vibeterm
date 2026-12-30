@@ -18,6 +18,8 @@ The milestones are in order, and so are the items within each.
 
 What only use on real desktops shows. Done when nothing here is a guess any more.
 
+- [S] `vibeterm latency` measured again on a quiet machine: the loop that draws has changed since (faults of the GPU
+  mended, saved windows, typing into several panes).
 - [S] Other compositors: Mutter, Hyprland, niri, and Sway beyond its input methods. Only KWin was tried, and so were tabs
   dragged between windows, which go another way where `xdg_toplevel_drag_manager_v1` is missing.
 - [S] Input methods with IBus; Fcitx was tried in KWin with Pinyin and Anthy, in the terminal and in the palette.
@@ -33,10 +35,9 @@ The recipes are in `packaging/`. The DEB, the RPM, the tarball and the Arch pack
 built and installed in a container by hand; the workflows that do it have not run yet.
 
 - [S] The `packages` and `release` workflows run once on GitHub, and what that shows put right.
-- [S] The `vibeterm-git` PKGBUILD built from `master` once this is on it, and its `.SRCINFO`.
 - [S] ARM64 builds of the same packages.
-- [S] A Nix flake.
-- [S] The Flatpak on Flathub, which builds without a network and so wants a list of every crate beside the manifest.
+- [S] The Flatpak on Flathub. The crates are listed beside the manifest and the build was tried without a network, by hand
+  in a container; `flatpak-builder` itself has not run it since, and nothing was submitted.
 - [M] Profile-guided builds for every package and for an install from source: built once to measure, trained, and
   built again by what was seen, in one script the recipes share. What it trains on needs no window: the recorded sessions
   and the text of the parser's bench, and frames drawn off screen where there is a Vulkan device. It needs `llvm-profdata`
