@@ -105,7 +105,7 @@ pub fn fit_to_name_a_file(typed: &str) -> Option<String> {
         .collect();
     let fit = fit.trim_start_matches('.').trim();
 
-    (!fit.is_empty()).then(|| fit.to_owned())
+    (!fit.is_empty() && !fit.starts_with('.')).then(|| fit.to_owned())
 }
 
 fn read(path: &Path) -> Result<SavedTab> {
@@ -238,5 +238,7 @@ mod tests {
         );
         assert_eq!(fit_to_name_a_file(" .. "), None);
         assert_eq!(fit_to_name_a_file(""), None);
+        assert_eq!(fit_to_name_a_file(". ."), None);
+        assert_eq!(fit_to_name_a_file(". .hidden"), None);
     }
 }
