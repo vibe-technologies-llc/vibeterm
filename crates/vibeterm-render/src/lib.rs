@@ -1,5 +1,4 @@
 mod atlas;
-mod edges;
 mod error;
 mod glyphs;
 mod icons;
@@ -8,6 +7,7 @@ mod marks;
 mod renderer;
 mod rows;
 mod samples;
+mod surround;
 
 pub use crate::{
     error::{Error, Result},

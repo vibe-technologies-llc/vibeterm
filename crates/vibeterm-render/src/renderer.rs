@@ -16,12 +16,12 @@ use vibeterm_vt::{Attributes, Colours, CursorSeen, CursorShape, Shown, Span, Vie
 use crate::{
     Result,
     atlas::{Atlas, Slot},
-    edges::{Edges, runs_of},
     glyphs::{Glyphs, Room, Setting},
     inked::{inked, screen_ground},
     marks::{Annotation, Marks},
     rows::{MAY_JOIN, Placing, RowQuads, glyph_quad, highlighted, manner_of, packed},
     samples::Samples,
+    surround::Surround,
 };
 
 const LAYERS: usize = 3;
@@ -619,7 +619,7 @@ impl Renderer {
     }
 
     fn draw_around_the_cells(&mut self, laid: Laid, screen: &Screen<'_>, scene: &Scene<'_>) {
-        let Some(edges) = Edges::of(screen.view) else {
+        let Some(surround) = Surround::of(screen.view) else {
             return;
         };
 
@@ -649,36 +649,30 @@ impl Renderer {
             });
         };
 
-        for (row, colours) in [(whole.y, &edges.above), (bottom, &edges.below)] {
-            let tall = if row == bottom { below } else { above };
+        for (first, count, colour) in surround.runs() {
+            let left = x + first as f32 * width;
+            let wide = count as f32 * width;
 
-            for (first, count, colour) in runs_of(colours) {
-                let left = x + first as f32 * width;
-
-                fill(Rect::new(left, row, count as f32 * width, tall), colour);
-            }
+            fill(Rect::new(left, whole.y, wide, above), colour);
+            fill(Rect::new(left, bottom, wide, below), colour);
         }
 
-        for (column, colours) in [(whole.x, &edges.left), (right, &edges.right)] {
-            let wide = if column == right { after } else { before };
-
-            for (first, count, colour) in runs_of(colours) {
-                let top = y + first as f32 * height;
-
-                fill(Rect::new(column, top, wide, count as f32 * height), colour);
+        for (column, wide, colour) in [
+            (whole.x, before, surround.left()),
+            (right, after, surround.right()),
+        ] {
+            if let Some(colour) = colour {
+                fill(Rect::new(column, y, wide, bottom - y), colour);
             }
         }
 
         self.batch(start, None, Some(clip_of(screen.clip(whole))), moved);
 
         let corners = [
-            (
-                Rect::new(whole.x, whole.y, before, above),
-                edges.left.first(),
-            ),
-            (Rect::new(right, whole.y, after, above), edges.right.first()),
-            (Rect::new(whole.x, bottom, before, below), edges.left.last()),
-            (Rect::new(right, bottom, after, below), edges.right.last()),
+            (Rect::new(whole.x, whole.y, before, above), surround.left()),
+            (Rect::new(right, whole.y, after, above), surround.right()),
+            (Rect::new(whole.x, bottom, before, below), surround.left()),
+            (Rect::new(right, bottom, after, below), surround.right()),
         ];
 
         for (corner, colour) in corners {
@@ -687,7 +681,7 @@ impl Renderer {
             };
             let start = self.loose.len();
 
-            self.loose.push(boxed(whole, Tint::solid(*colour), radius));
+            self.loose.push(boxed(whole, Tint::solid(colour), radius));
             self.batch(start, None, Some(clip_of(screen.clip(corner))), moved);
         }
     }

@@ -70,8 +70,9 @@ paths:
 - **A screen between two lines** has a row more, drawn shifted and clipped to the cells.
 - **A pane on its way is moved as a whole** by its batches (`Look::moved`) and cut to its `Tile`, so its rows are not set
   again. Its ground, its veil and the edge of its card are drawn with it.
-- **What a full-screen program paints at its edge goes on through the padding** (`Edges`), corners included. A cell alone
-  in its colour, as a bracket lit by an editor, takes that of the nearest cells beside it that share one. On the first
+- **The ground of a full-screen program goes on through the padding** (`Surround`), corners included: above and below, each
+  column takes the colour most of its rows have, and the sides those of the first and the last. So a panel at one side keeps
+  its own, and a bar on the first or the last row, as the keys of htop, stays as tall as a row. On the first
   screen the padding stays the theme's, or a prompt with colours would bleed.
 - **A cursor on its way** is a `Smear`: the hull of where it is and where its tail is, fainter toward the tail.
 - **How commands went is drawn in the margin** (`Marks`) and never over the

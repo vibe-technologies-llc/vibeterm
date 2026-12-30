@@ -323,7 +323,7 @@ fn a_cursor_as_light_as_the_letters_is_seen_on_an_inverse_cell() {
 }
 
 #[test]
-fn what_a_full_screen_program_paints_at_its_edge_goes_on_to_the_edge_of_the_pane() {
+fn the_ground_of_a_full_screen_program_goes_on_to_the_edge_of_the_pane_and_its_bars_do_not() {
     const PAPER: Rgb = Rgb::new(40, 44, 52);
     const BAR: Rgb = Rgb::new(200, 10, 30);
 
@@ -361,11 +361,18 @@ fn what_a_full_screen_program_paints_at_its_edge_goes_on_to_the_edge_of_the_pane
         (width - 2, height - 2),
         (width / 2, height - 2),
     ] {
-        assert_eq!(at(&pixels, x, y), BAR, "{x} {y}");
+        assert_eq!(at(&pixels, x, y), PAPER, "{x} {y}");
     }
 
     assert_eq!(at(&pixels, 1, second_row), PAPER);
     assert_eq!(stand.middle_of(&pixels, 1, 0), Rgb::new(1, 2, 3));
+    assert_eq!(stand.middle_of(&pixels, u32::from(crate::ROWS) - 1, 1), BAR);
+
+    stand.write(b"\x1b[m\x1b[2J\x1b[99;1H\x1b[48;2;200;10;30mF1Help\x1b[K");
+
+    let with_a_bar_of_keys = stand.draw(&[]);
+
+    assert_eq!(at(&with_a_bar_of_keys, width / 2, height - 2), ground);
 
     stand.write(b"\x1b[m\x1b[?1049l");
 
