@@ -19,11 +19,6 @@ The milestones are in order, and so are the items within each.
 Found by reading the whole code on 2026-12-30, the worst first in each part. Done when each has a test that fails without
 its mending.
 
-The interface, the settings and the desktop:
-
-- [S] An action nobody knows under `[keys]` takes no chord from the others, and a chord written exactly wins over one met by its
-  shifted sign (`ctrl+shift+=` over `ctrl+plus`).
-
 The recipes and the checks:
 
 - [S] The Flatpak names the processor it is built for. It takes `native` from `.cargo/config.toml`, and so would run only on
