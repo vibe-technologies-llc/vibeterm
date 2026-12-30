@@ -486,7 +486,7 @@ fn panes_typing_in_all_wear_their_own_edge_colour_and_signs() {
 
         let tabs = Tabs::with(tab.clone());
         let chrome = Chrome::laid_out(&tabs, whole, &measure, look);
-        let parted = in_cards(tab.split(), chrome.body, &measure);
+        let parted = in_cards(tab.split(), chrome.body, (0.0, 0.0), &measure);
         let bars: Vec<PaneBar> = parted
             .panes
             .iter()
