@@ -67,6 +67,20 @@ if [[ "${PS1-}${PS0-}${PROMPT_COMMAND[*]-}" != *'133;'* ]]; then
     if ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501)); then
         PROMPT_COMMAND=(__vibeterm_ended "${PROMPT_COMMAND[@]}" __vibeterm_begins)
     else
-        PROMPT_COMMAND="__vibeterm_ended${PROMPT_COMMAND:+; $PROMPT_COMMAND}; __vibeterm_begins"
+        __vibeterm_prompt=${PROMPT_COMMAND-}
+
+        while [[ $__vibeterm_prompt == *[[:space:]\;] ]]; do
+            __vibeterm_prompt=${__vibeterm_prompt%?}
+        done
+
+        if [[ -z $__vibeterm_prompt ]]; then
+            PROMPT_COMMAND="__vibeterm_ended; __vibeterm_begins"
+        elif [[ $__vibeterm_prompt == *\& ]]; then
+            PROMPT_COMMAND="__vibeterm_ended; $__vibeterm_prompt __vibeterm_begins"
+        else
+            PROMPT_COMMAND="__vibeterm_ended; $__vibeterm_prompt; __vibeterm_begins"
+        fi
+
+        unset __vibeterm_prompt
     fi
 fi

@@ -104,6 +104,7 @@ mod tests {
 
     use vibeterm_core::{CellSize, GridSize};
 
+    use super::{BASH, BASH_STARTS_FROM};
     use crate::{Program, Session};
 
     const GRID: GridSize = GridSize {
@@ -311,5 +312,90 @@ mod tests {
                 ("ZDOTDIR".into(), home.0.join("zsh").into_os_string()),
             ]
         );
+    }
+
+    #[test]
+    fn bash_before_five_one_joins_prompt_command_without_syntax_errors() {
+        let Some(path) = ["/usr/bin/bash", "/bin/bash"]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|path| path.exists())
+        else {
+            return;
+        };
+
+        let older = BASH.replace(">= 501", ">= 99999");
+
+        assert_ne!(older, BASH);
+
+        for (case, setup, expected) in [
+            (
+                "semi",
+                "PROMPT_COMMAND='printf \"[mine]\"; '\n",
+                Some("[mine]"),
+            ),
+            (
+                "newline",
+                "PROMPT_COMMAND=$'printf \"[mine]\";\\n'\n",
+                Some("[mine]"),
+            ),
+            ("amp", "PROMPT_COMMAND='true & '\n", None),
+            ("blank", "PROMPT_COMMAND=' ; '\n", None),
+        ] {
+            let home = Home::with(&format!("older-bash-{case}"), ".bashrc", setup);
+            let script = home.0.join("marks.bash");
+
+            fs::write(&script, &older).unwrap();
+
+            let environment = [
+                ("HOME".into(), home.0.clone().into()),
+                ("PATH".into(), "/usr/bin:/bin".into()),
+            ];
+            let program = Program {
+                args: vec![BASH_STARTS_FROM.into(), script.into()],
+                ..Program::shell(path.clone())
+            };
+
+            let session = Session::start(&program, None, Some(&environment), GRID, CELL).unwrap();
+            let start = Instant::now();
+            let mut said = String::new();
+            let mut bytes = [0; 4096];
+
+            session.write(b"echo ok\nexit\n").unwrap();
+
+            while !said.contains("cmdline_url=exit\x07")
+                && start.elapsed() < Duration::from_secs(10)
+            {
+                let length = session.read(&mut bytes).unwrap();
+
+                if length == 0 {
+                    break;
+                }
+
+                said.push_str(&String::from_utf8_lossy(&bytes[..length]));
+            }
+
+            session.hang_up();
+
+            assert!(
+                !said.contains("syntax error"),
+                "{case}: syntax error in {said:?}"
+            );
+            assert!(
+                said.contains("\x1b]133;A\x07"),
+                "{case}: missing 133;A in {said:?}"
+            );
+            assert!(
+                said.contains("\x1b]133;D;0\x07"),
+                "{case}: missing 133;D;0 in {said:?}"
+            );
+
+            if let Some(expected) = expected {
+                assert!(
+                    said.contains(expected),
+                    "{case}: missing {expected:?} in {said:?}"
+                );
+            }
+        }
     }
 }
