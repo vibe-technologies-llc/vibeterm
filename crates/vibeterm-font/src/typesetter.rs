@@ -403,7 +403,7 @@ impl Typesetter {
                 .any(|at| !is_within_reach(*at, pixels))
         });
 
-        if is_too_large {
+        if is_too_large || !face.claims_no_picture_too_large_to_decode(glyph) {
             return None;
         }
 
@@ -1209,6 +1209,27 @@ mod tests {
             metrics.underline <= metrics.cell.height.get(),
             "{metrics:?}"
         );
+    }
+
+    #[test]
+    fn a_picture_claiming_more_than_its_strike_allows_is_not_decoded() {
+        let rgba = [255, 255, 255, 255].repeat(100 * 100);
+        let mut too_large = synthetic_typesetter(sbix_font(16, 100, 100, &rgba), 16.0);
+
+        assert_eq!(too_large.set("A", Manner::Plain, 1), Set::Blank);
+
+        for claimed in [u32::from(u16::MAX), u32::MAX] {
+            let mut font = sbix_font(16, 16, 16, &[255; 4 * 16 * 16]);
+
+            let header = font.windows(4).position(|bytes| bytes == b"IHDR").unwrap();
+
+            font[header + 4..header + 8].copy_from_slice(&claimed.to_be_bytes());
+            font[header + 8..header + 12].copy_from_slice(&claimed.to_be_bytes());
+
+            let mut claiming = synthetic_typesetter(font, 16.0);
+
+            assert_eq!(claiming.set("A", Manner::Plain, 1), Set::Blank);
+        }
     }
 
     #[test]

@@ -4,7 +4,11 @@ use std::{
 };
 
 use harfrust::{Font, Tag, font::Blob};
-use skrifa::{MetadataProvider, instance::Size};
+use skrifa::{
+    GlyphId, MetadataProvider,
+    bitmap::{BitmapData, BitmapFormat, BitmapStrikes},
+    instance::Size,
+};
 use swash::{CacheKey, FontRef, Setting, tag_from_bytes};
 
 use crate::{
@@ -17,6 +21,8 @@ use crate::{
 const BOLD_ENOUGH: u16 = 600;
 const LEAST_OF_THE_SIZE: f32 = 1.0 / 8.0;
 const MOST_TIMES_THE_SIZE: f32 = 4.0;
+const MOST_TIMES_ITS_STRIKE: f32 = 4.0;
+const WIDEST_PICTURE: f32 = 2048.0;
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 pub enum Manner {
@@ -152,6 +158,31 @@ impl Face {
             && parts.iter().all(|part| part.abs() <= MOST_TIMES_THE_SIZE)
     }
 
+    pub(crate) fn claims_no_picture_too_large_to_decode(&self, glyph: u16) -> bool {
+        let Some(font) = self.outlines() else {
+            return true;
+        };
+        let glyph = GlyphId::new(u32::from(glyph));
+
+        [BitmapFormat::Sbix, BitmapFormat::Cbdt]
+            .into_iter()
+            .filter_map(|format| BitmapStrikes::with_format(&font, format))
+            .flat_map(|strikes| strikes.iter())
+            .filter_map(|strike| Some((strike.ppem(), strike.get(glyph)?)))
+            .all(|(ppem, picture)| {
+                let most = (ppem * MOST_TIMES_ITS_STRIKE).min(WIDEST_PICTURE);
+                let sides = match picture.data {
+                    BitmapData::Png(png) => sides_said_by_a_png(png),
+
+                    BitmapData::Bgra(_) | BitmapData::Mask(_) => {
+                        Some((picture.width, picture.height))
+                    }
+                };
+
+                sides.is_some_and(|(width, height)| width.max(height) as f32 <= most)
+            })
+    }
+
     pub fn is_coloured(&self) -> bool {
         self.is_coloured
     }
@@ -216,6 +247,15 @@ impl Face {
             .chars()
             .all(|letter| is_ignorable(letter) || self.has(letter))
     }
+}
+
+fn sides_said_by_a_png(png: &[u8]) -> Option<(u32, u32)> {
+    const WHERE_THE_SIDES_ARE: usize = 16;
+
+    let (width, rest) = png.get(WHERE_THE_SIDES_ARE..)?.split_first_chunk()?;
+    let height = rest.first_chunk()?;
+
+    Some((u32::from_be_bytes(*width), u32::from_be_bytes(*height)))
 }
 
 #[cfg(test)]

@@ -85,6 +85,15 @@ fn face_at(file: &File, offset: u64, is_kept: impl Fn(&[u8]) -> bool) -> io::Res
         })
         .collect();
 
+    let claimed: u64 = kept
+        .iter()
+        .map(|record| u64::from(number(record, 12)))
+        .sum();
+
+    if claimed > end_of_the_file {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+
     let first_table = HEADER + RECORD * kept.len();
     let tables: usize = kept.iter().map(|record| room_for(record)).sum();
 
@@ -173,6 +182,61 @@ mod tests {
 
         file.extend(tables.iter().flat_map(|(_, table)| table.iter()));
         file
+    }
+
+    #[test]
+    fn a_face_out_of_a_collection_is_never_longer_than_its_file() {
+        let path = env::temp_dir().join(format!("vibeterm-overlapping-{}", process::id()));
+        let table = vec![7; 4096];
+        let tables: Vec<(&[u8; 4], &[u8])> = vec![(b"glyf", &table); 2];
+        let mut file = collection(&tables);
+        let first_record = HEADER + 8 + HEADER;
+        let second_offset = first_record + RECORD + 8;
+
+        file.truncate(file.len() - table.len());
+        file.copy_within(first_record + 8..first_record + 12, second_offset);
+        fs::write(&path, &file).unwrap();
+
+        let taken = face_out_of_a_collection(&path, 0);
+
+        fs::remove_file(&path).unwrap();
+
+        assert!(
+            taken.is_err(),
+            "{:?}",
+            taken.map(|face| face.map(|face| face.len()))
+        );
+    }
+
+    #[test]
+    fn a_collection_pointing_outside_its_file_gives_no_bytes_of_it() {
+        let path = env::temp_dir().join(format!("vibeterm-outside-{}", process::id()));
+        let file = collection(&[(b"glyf", b"outlines")]);
+        let first_face = HEADER;
+        let first_record = HEADER + 8 + HEADER;
+
+        for outside in [file.len() as u32, u32::MAX] {
+            let mut pointing = file.clone();
+
+            pointing[first_face..first_face + 4].copy_from_slice(&outside.to_be_bytes());
+            fs::write(&path, &pointing).unwrap();
+
+            assert!(face_out_of_a_collection(&path, 0).is_err(), "{outside}");
+
+            for field in [8, 12] {
+                let mut pointing = file.clone();
+                let at = first_record + field;
+
+                pointing[at..at + 4].copy_from_slice(&outside.to_be_bytes());
+                fs::write(&path, &pointing).unwrap();
+
+                let face = face_out_of_a_collection(&path, 0).unwrap().unwrap();
+
+                assert_eq!(face.len(), HEADER, "{outside} at {field}");
+            }
+        }
+
+        fs::remove_file(&path).unwrap();
     }
 
     #[test]
