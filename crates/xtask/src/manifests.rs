@@ -114,6 +114,26 @@ impl Workspace {
         self.members.iter().filter_map(Manifest::name).collect()
     }
 
+    pub fn reached<'a>(&'a self, member: &'a Manifest) -> Vec<&'a str> {
+        member
+            .dependencies()
+            .into_iter()
+            .map(|(name, declared)| self.crate_behind(name, declared))
+            .collect()
+    }
+
+    fn crate_behind<'a>(&'a self, name: &'a str, declared: &'a Value) -> &'a str {
+        let is_inherited = within_value(declared, "workspace") == Some(&Value::Boolean(true));
+        let pinned = self
+            .shared()
+            .filter(|_| is_inherited)
+            .and_then(|shared| shared.get(name));
+
+        within_value(pinned.unwrap_or(declared), "package")
+            .and_then(Value::as_str)
+            .unwrap_or(name)
+    }
+
     fn shared(&self) -> Option<&Table> {
         within(&self.root.table, &["workspace", "dependencies"])?.as_table()
     }

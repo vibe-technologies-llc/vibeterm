@@ -121,6 +121,32 @@ fn an_edge_outside_the_graph_is_refused_whatever_table_declares_it() {
 }
 
 #[test]
+fn an_edge_to_a_crate_reached_under_another_name_is_refused() {
+    let alias = "gpu = { package = \"vibeterm-vk\", path = \"../vibeterm-vk\" }\n";
+    let shared = ROOT_MANIFEST.replace(
+        "[workspace.dependencies]\n",
+        "[workspace.dependencies]\ngpu = { package = \"vibeterm-vk\", path = \"crates/vibeterm-vk\" }\n",
+    );
+
+    for (root, declared) in [
+        (ROOT_MANIFEST, alias),
+        (shared.as_str(), "gpu.workspace = true\n"),
+    ] {
+        let core =
+            CORE_MANIFEST.replace("[dependencies]\n", &format!("[dependencies]\n{declared}"));
+
+        assert_eq!(
+            strays(&workspace(root, &core, VK_MANIFEST), SMALL),
+            [Stray::Edge {
+                from: "vibeterm-core".to_owned(),
+                to: "vibeterm-vk".to_owned(),
+            }],
+            "{declared}"
+        );
+    }
+}
+
+#[test]
 fn a_member_the_graph_does_not_place_is_refused() {
     let without_vk: Allowed<'static> = &[("vibeterm-core", &[])];
 

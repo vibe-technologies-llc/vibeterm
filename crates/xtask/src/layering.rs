@@ -45,7 +45,7 @@ pub fn strays(workspace: &Workspace, allowed: Allowed<'_>) -> Vec<Stray> {
             continue;
         };
 
-        for (to, _) in member.dependencies() {
+        for to in workspace.reached(member) {
             if names.contains(to) && !reachable.contains(&to) {
                 found.push(Stray::Edge {
                     from: from.to_owned(),
