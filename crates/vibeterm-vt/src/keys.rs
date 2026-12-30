@@ -69,6 +69,17 @@ fn as_kitty(event: &KeyEvent, modes: &Modes, flags: u8) -> Option<Vec<u8>> {
         if event.key == Key::Escape && flags & DISAMBIGUATES == 0 {
             return as_xterm(event, modes, 0);
         }
+
+        if flags & DISAMBIGUATES == 0 && !is_release {
+            let is_legacy = matches!(event.key, Key::Enter | Key::Tab | Key::Backspace)
+                || matches!(event.key, Key::Letter(_))
+                    && (held & !(Modifiers::SHIFT | Modifiers::CONTROL | Modifiers::ALT))
+                        .is_empty();
+
+            if is_legacy && let Some(bytes) = as_xterm(event, modes, 0) {
+                return Some(bytes);
+            }
+        }
     }
 
     let is_a_letter = matches!(event.key, Key::Letter(_));
@@ -701,5 +712,131 @@ mod tests {
             tell(&keypad(Keypad::Enter, "", NONE), &application, 1),
             "\x1b[57414u"
         );
+    }
+
+    #[test]
+    fn kitty_events_alone_leave_legacy_presses_as_xterm() {
+        let with = |stroke, event: KeyEvent| KeyEvent { stroke, ..event };
+        let key = |key, modifiers, stroke| with(stroke, KeyEvent::pressed(key, modifiers));
+
+        for (event, flags_0, flags_1, flags_2, flags_3) in [
+            (
+                with(Stroke::Press, letter('a', CONTROL)),
+                "\x01",
+                "\x1b[97;5u",
+                "\x01",
+                "\x1b[97;5u",
+            ),
+            (
+                with(Stroke::Repeat, letter('a', CONTROL)),
+                "\x01",
+                "\x1b[97;5u",
+                "\x01",
+                "\x1b[97;5:2u",
+            ),
+            (
+                with(Stroke::Release, letter('a', CONTROL)),
+                "nothing",
+                "nothing",
+                "\x1b[97;5:3u",
+                "\x1b[97;5:3u",
+            ),
+            (
+                with(Stroke::Press, letter('a', ALT)),
+                "\x1ba",
+                "\x1b[97;3u",
+                "\x1ba",
+                "\x1b[97;3u",
+            ),
+            (
+                with(Stroke::Release, letter('a', ALT)),
+                "nothing",
+                "nothing",
+                "\x1b[97;3:3u",
+                "\x1b[97;3:3u",
+            ),
+            (
+                key(Key::Enter, SHIFT, Stroke::Press),
+                "\r",
+                "\x1b[13;2u",
+                "\r",
+                "\x1b[13;2u",
+            ),
+            (
+                key(Key::Enter, SHIFT, Stroke::Repeat),
+                "\r",
+                "\x1b[13;2u",
+                "\r",
+                "\x1b[13;2:2u",
+            ),
+            (
+                key(Key::Enter, SHIFT, Stroke::Release),
+                "nothing",
+                "nothing",
+                "nothing",
+                "nothing",
+            ),
+            (
+                key(Key::Tab, SHIFT, Stroke::Press),
+                "\x1b[Z",
+                "\x1b[9;2u",
+                "\x1b[Z",
+                "\x1b[9;2u",
+            ),
+            (
+                key(Key::Backspace, CONTROL, Stroke::Press),
+                "\x08",
+                "\x1b[127;5u",
+                "\x08",
+                "\x1b[127;5u",
+            ),
+            (
+                key(Key::Escape, NONE, Stroke::Press),
+                "\x1b",
+                "\x1b[27u",
+                "\x1b",
+                "\x1b[27u",
+            ),
+            (
+                key(Key::Escape, ALT, Stroke::Press),
+                "\x1b\x1b",
+                "\x1b[27;3u",
+                "\x1b\x1b",
+                "\x1b[27;3u",
+            ),
+            (
+                key(Key::Up, NONE, Stroke::Press),
+                "\x1b[A",
+                "\x1b[A",
+                "\x1b[A",
+                "\x1b[A",
+            ),
+            (
+                key(Key::Up, NONE, Stroke::Repeat),
+                "\x1b[A",
+                "\x1b[A",
+                "\x1b[1;1:2A",
+                "\x1b[1;1:2A",
+            ),
+            (
+                key(Key::Up, NONE, Stroke::Release),
+                "nothing",
+                "nothing",
+                "\x1b[1;1:3A",
+                "\x1b[1;1:3A",
+            ),
+            (
+                key(Key::Insert, NONE, Stroke::Release),
+                "nothing",
+                "nothing",
+                "\x1b[2;1:3~",
+                "\x1b[2;1:3~",
+            ),
+        ] {
+            assert_eq!(said(&event, 0, 0), flags_0, "flags 0 {event:?}");
+            assert_eq!(said(&event, 1, 0), flags_1, "flags 1 {event:?}");
+            assert_eq!(said(&event, 2, 0), flags_2, "flags 2 {event:?}");
+            assert_eq!(said(&event, 3, 0), flags_3, "flags 3 {event:?}");
+        }
     }
 }
