@@ -25,14 +25,9 @@ What a program or a file printed can do:
   (`Shell::folder`: `is_dir` on a path the program chose, and a walk through `/proc`), so a mount that hangs holds up the keys.
 - [M] Notifications and progress from a flood are gathered or dropped. The queues to the window and to the desktop have no
   bound, and each notification waits for its answer over D-Bus, those of other tabs behind it.
-- [S] Children that a thread of a program started are seen (`children_of` reads those of its first thread alone), or an ssh begun
-  by one is not known to lead elsewhere, and its host's files are taken for ours.
 
 What is left behind:
 
-- [M] A closed pane whose program is deaf to SIGHUP lets go of its thread, its pseudo-terminal and its scrollback. `Session::read`
-  looks at `is_hung_up` only when there is nothing to read, so `trap '' HUP; yes` is parsed for ever at full speed, and a
-  silent one is waited for in `bury` with the terminal still open.
 - [S] A keyboard told not to repeat while a key is held (`RepeatInfo` with a rate of 0) forgets the key, or the window
   thread spins until it is let go of.
 - [S] `WpViewporter` and `WpPresentation` are destroyed with their window, as all else is, since the connection outlives it.
