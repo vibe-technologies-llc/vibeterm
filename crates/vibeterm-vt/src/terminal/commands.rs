@@ -11,6 +11,7 @@ use crate::{
 const LONGEST_TITLE: usize = 1024;
 const LONGEST_NOTIFICATION: usize = 8192;
 const LONGEST_ADDRESS: usize = 4096;
+const LONGEST_NAME_SAID_BACK: usize = 64;
 const LONGEST_ID_OF_A_LINK: usize = 256;
 const CONEMU_COMMANDS: std::ops::RangeInclusive<u8> = 1..=12;
 const WHAT_NOTIFICATIONS_CAN: &str =
@@ -151,7 +152,10 @@ impl Terminal {
                     answers.push_str(&format!(";{key}={}", told(now)));
                 }
 
-                (Some("?"), None, None) => answers.push_str(&format!(";{key}=?")),
+                (Some("?"), None, None) if can_be_said_back(key) => {
+                    answers.push_str(&format!(";{key}=?"));
+                }
+
                 (said, Some((place, _)), _) => *place = said.and_then(read),
 
                 (said, None, Some(index)) => {
@@ -398,6 +402,13 @@ impl Terminal {
             });
         }
     }
+}
+
+fn can_be_said_back(name: &str) -> bool {
+    name.len() <= LONGEST_NAME_SAID_BACK
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 fn cut(bytes: &[u8], at: u8) -> (&[u8], &[u8]) {

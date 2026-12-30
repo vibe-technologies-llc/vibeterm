@@ -89,6 +89,7 @@ paths:
   matched outside it (`match_lines`). An invalid or oversized pattern clears matches without raising an error.
 - **What is never answered**, since the answer is typed into the shell: the window's title, the clipboard
   (OSC 52 writes, and reading is passed over), and the checksum of a rectangle, which reads the screen.
+  What was asked is said back only where it is a short, plain name (`can_be_said_back`): an Enter in it would run a command.
 - **A paste is stripped of control characters**, the end of a bracketed paste above all. `Pasting` says before that whether
   it would run at once or hides something, and the window asks.
 - **What is on screen is found by one finder** (`everything_found`, `paths_at`): addresses, paths with their line, commits.

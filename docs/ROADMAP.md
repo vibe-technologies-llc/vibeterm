@@ -21,9 +21,6 @@ its mending.
 
 What a program or a file printed can do:
 
-- [S] **What is answered to a question about colours is only what may be typed.** OSC 21 sends a name it does not know back
-  as it came (`set_or_tell_keyed`). A name is answered only where it is short and made of letters, digits, `_` and `-`;
-  then every other answer that repeats what was asked is looked over for the same. Before all else here.
 - [S] A picture's sides are looked at before it is decoded and widened to RGBA. A grey PNG of 20 000 by 20 000 passes the
   bound on bytes, takes 400 MB and then 1.6 GB, and only then is refused (`png`, `jpeg`, `Picture::from_rgb`).
 - [M] The window thread never asks the file system where a pane is. `App::name` does at every title and OSC 7

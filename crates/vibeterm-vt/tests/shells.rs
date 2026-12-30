@@ -168,6 +168,26 @@ fn a_prompt_ends_the_progress_and_the_work_of_a_program_that_died() {
 }
 
 #[test]
+fn a_question_about_a_colour_never_puts_what_it_likes_at_the_prompt() {
+    let mut terminal = fed(20, 4, "");
+
+    let long = "a".repeat(5000);
+
+    for name in ["\x15echo typed\r", "\n", "two words", "$(id)", "é", &long] {
+        assert_eq!(
+            answered(&mut terminal, &format!("\x1b]21;{name}=?\x07")),
+            "",
+            "{name:?}"
+        );
+    }
+
+    assert_eq!(
+        answered(&mut terminal, "\x1b]21;\r=?;visual_bell=?;1\r=?\x07"),
+        "\x1b]21;visual_bell=?\x07"
+    );
+}
+
+#[test]
 fn colours_are_set_asked_and_forgotten_by_their_names() {
     let mut terminal = fed(20, 4, "\x1b]21;foreground=#102030;1=rgb:ff/00/00\x07");
 
