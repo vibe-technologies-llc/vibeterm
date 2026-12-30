@@ -27,19 +27,9 @@ What is drawn:
 
 The interface, the settings and the desktop:
 
-- [S] A setting chosen in the palette is shown, whatever the settings were left at. Its name is typed into the field that was
-  open, or after what was sought before (`Choice::Set`).
-- [S] The field that searches the fonts is reached by the keyboard, and a list keeps its place as the arrows go through it.
-- [S] A pane keeps room for its bar and a cell when its divider is moved or the window shrinks. Only a new split asks
-  (`has_room_beside`).
-- [S] In a window of the least height an open list and a question with six lines stay within it.
 - [S] Text fields go by grapheme and not by `char`, select with Shift, and copy and cut.
-- [S] Small ones: Ctrl+N goes round in the palette as Down does, the card chosen begins anew when the kind of themes
-  changes, and a layout cannot be named `. .`, which is saved and never seen again.
 - [S] An action nobody knows under `[keys]` takes no chord from the others, and a chord written exactly wins over one met by its
   shifted sign (`ctrl+shift+=` over `ctrl+plus`).
-- [S] The panel sets all that the file can (`font.size` to 144, more than 100 000 lines), and has a place for `[send]` and
-  `[hosts]`. The test of `PLACES` passes over `send` only because it is empty.
 
 The recipes and the checks:
 
@@ -135,3 +125,5 @@ What people coming from kitty, Ghostty, WezTerm, foot or Konsole will look for a
 - [M] What runs where, as systemd tells it (OSC 3008): a container, another user, another host.
 - [S] GIF and WebP by iTerm2's protocol.
 - [S] The screen kept awake where asked for (`zwp_idle_inhibit_manager_v1`).
+- [S] An entry of `[send]` and `[hosts]` is added and changed in the panel. It lists and removes them now, and opens the file
+  for the rest.
