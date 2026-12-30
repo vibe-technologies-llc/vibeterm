@@ -134,16 +134,15 @@ impl Scrollbar {
             is_held: false,
         });
 
-        let tick = on.of(4.0);
-        let tall = on.of(2.0).max(1.0);
+        let dot = on.of(4.0).max(1.0);
 
         for place in at.failed {
-            let top = self.within.y + (self.within.height - tall) * place;
+            let top = self.within.y + (self.within.height - dot) * place;
 
             on.fill(
-                Rect::new(right - tick, top.round(), tick, tall),
+                Rect::new(right - dot, top.round(), dot, dot),
                 on.wear.danger,
-                0.0,
+                dot / 2.0,
             );
         }
     }
