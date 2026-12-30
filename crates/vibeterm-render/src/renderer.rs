@@ -981,7 +981,10 @@ impl Renderer {
             (CursorLook::Solid, CursorShape::Block) => {
                 self.loose.push(fill([x, y], [wide, height]));
 
-                if cell.attributes.has(Attributes::HIDDEN) || cell.span == Span::LeftForTheNextRow {
+                if cell.attributes.has(Attributes::HIDDEN)
+                    || cell.span == Span::LeftForTheNextRow
+                    || cell.letter == vibeterm_vt::PLACEHOLDER
+                {
                     return;
                 }
 

@@ -803,3 +803,24 @@ fn an_opaque_picture_comes_out_unchanged() {
         assert_eq!(stand.middle_of(&pixels, 0, index as u32 * 3), colour);
     }
 }
+
+#[test]
+fn a_block_cursor_on_a_placeholder_draws_no_letter_there() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+
+    stand.write("\u{10eeee}\x1b[1;1H".as_bytes());
+
+    let pixels = stand.draw(&[]);
+    let cursor = stand.terminal.colours().cursor;
+    let inset = crate::INSET as u32;
+
+    for y in inset..inset + stand.cell.height.get() {
+        for x in inset..inset + stand.cell.width.get() {
+            let [red, green, blue, _] = pixels[(y * stand.size.0 + x) as usize];
+
+            assert_eq!(Rgb::new(red, green, blue), cursor, "{x} {y}");
+        }
+    }
+}
