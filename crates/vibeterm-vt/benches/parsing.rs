@@ -1,6 +1,6 @@
 use std::{
     env, fs,
-    num::NonZeroU32,
+    num::{NonZeroU16, NonZeroU32},
     path::Path,
     time::{Duration, Instant},
 };
@@ -9,8 +9,12 @@ use vibeterm_core::{CellSize, GridSize};
 use vibeterm_vt::{Colours, CursorShape, Settings, Terminal};
 
 const LENGTH: usize = 16 << 20;
-const PIECE: usize = 1 << 12;
+const PIECE: usize = 1 << 15;
 const LASTS: Duration = Duration::from_secs(1);
+const SIZE: GridSize = GridSize {
+    columns: NonZeroU16::new(120).unwrap(),
+    rows: NonZeroU16::new(36).unwrap(),
+};
 const CELL: CellSize = CellSize {
     width: NonZeroU32::new(10).unwrap(),
     height: NonZeroU32::new(20).unwrap(),
@@ -71,7 +75,7 @@ fn speed_over(sample: &[u8]) -> f64 {
     while begun.elapsed() < LASTS {
         let mut terminal = Terminal::new(
             Settings {
-                size: GridSize::CLASSIC,
+                size: SIZE,
                 cell: CELL,
                 scrollback_lines: 10_000,
                 cursor: CursorShape::Block,

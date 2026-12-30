@@ -10,10 +10,11 @@ mod marking;
 mod pictures;
 mod prompts;
 mod searching;
+mod skimming;
 mod viewing;
 mod writing;
 
-use std::{collections::BTreeMap, mem, ops::Range, time::Instant};
+use std::{collections::BTreeMap, mem, time::Instant};
 
 pub use aloud::{Caret, LineAloud, ScreenAloud};
 use coasting::Coast;
@@ -32,7 +33,7 @@ use crate::{
     Colours, CursorShape, Event, Folder, Grid, Match, Modes, Notification, Parser, Progress,
     Selection, Status,
     history::History,
-    parser::{Actor, Sequence},
+    parser::{Actor, Sequence, Skimmed},
     reflow::{Mark, wrapped_again},
     screen::{Cursor, Margins, Screen},
     status::Statuses,
@@ -109,7 +110,7 @@ pub struct Terminal {
     seen_in: u64,
     selection: Option<Selection>,
     marker: Option<marking::Marker>,
-    skimmed: Vec<Range<usize>>,
+    skimming: skimming::Skimming,
     matches: Vec<Match>,
     match_shown: usize,
     lines_era: u64,
@@ -165,7 +166,7 @@ impl Terminal {
             seen_in: 0,
             selection: None,
             marker: None,
-            skimmed: Vec::new(),
+            skimming: skimming::Skimming::default(),
             matches: Vec::new(),
             match_shown: 0,
             lines_era: 0,
@@ -434,6 +435,10 @@ impl Actor for Terminal {
         self.write(run);
     }
 
+    fn plain_text(&mut self, run: &[u8]) {
+        self.write_ascii(run);
+    }
+
     fn control(&mut self, control: u8) {
         self.do_control(control);
     }
@@ -458,7 +463,7 @@ impl Actor for Terminal {
         self.do_picture_command(command);
     }
 
-    fn skim_whole_lines(&mut self, bytes: &[u8]) -> usize {
+    fn skim_whole_lines(&mut self, bytes: &[u8]) -> Skimmed {
         self.skim(bytes)
     }
 

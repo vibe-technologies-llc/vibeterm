@@ -8,16 +8,18 @@ const KEPT_BETWEEN_STRINGS: usize = 1 << 16;
 const LONGEST_LETTER: usize = 4;
 const CANCEL: u8 = 0x18;
 const SUBSTITUTE: u8 = 0x1a;
-const ESCAPE: u8 = 0x1b;
+pub(crate) const ESCAPE: u8 = 0x1b;
 const BELL: u8 = 0x07;
 const DELETE: u8 = 0x7f;
 const IN_EACH_BYTE: u64 = 0x0101_0101_0101_0101;
 const HIGHEST_BITS: u64 = IN_EACH_BYTE * 0x80;
 const NOT_A_LETTER: &str = "\u{fffd}";
 const BETWEEN_SKIMS: usize = 512;
+const LONGEST_REST: u32 = 5;
 
 pub trait Actor {
     fn text(&mut self, run: &str);
+    fn plain_text(&mut self, run: &[u8]);
     fn control(&mut self, control: u8);
     fn escape(&mut self, intermediates: &[u8], last: u8);
     fn control_sequence(&mut self, sequence: &Sequence);
@@ -25,13 +27,19 @@ pub trait Actor {
     fn system_command(&mut self, command: &[u8], ended_by_bell: bool);
     fn application_command(&mut self, command: &[u8]);
 
-    fn skim_whole_lines(&mut self, _bytes: &[u8]) -> usize {
-        0
+    fn skim_whole_lines(&mut self, _bytes: &[u8]) -> Skimmed {
+        Skimmed::default()
     }
 
     fn wants_a_pause(&self) -> bool {
         false
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Skimmed {
+    pub taken: usize,
+    pub looked_at: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -70,14 +78,54 @@ impl Parameters {
                 return None;
             }
 
-            let end = (start + 1..self.count)
-                .find(|place| self.joined_to_the_last & 1 << place == 0)
-                .unwrap_or(self.count);
+            let joined = u64::from(self.joined_to_the_last) >> (start + 1);
+            let end = (start + 1 + joined.trailing_ones() as usize).min(self.count);
             let group = &self.values[start..end];
 
             start = end;
             Some(group)
         })
+    }
+
+    pub fn read_again(&mut self, bytes: &[u8]) -> usize {
+        self.clear();
+
+        let read = self.read(bytes);
+
+        self.finish();
+        read
+    }
+
+    fn read(&mut self, bytes: &[u8]) -> usize {
+        let mut value = None;
+
+        for (place, byte) in bytes.iter().enumerate() {
+            if byte.is_ascii_digit() {
+                value = Some(longer_by(value, *byte));
+                continue;
+            }
+
+            self.say(value.take());
+
+            if !matches!(byte, b';' | b':') {
+                return place;
+            }
+
+            self.separate(*byte == b':');
+        }
+
+        self.say(value);
+        bytes.len()
+    }
+
+    fn say(&mut self, value: Option<u16>) {
+        if value.is_some() {
+            self.count = self.count.max(1);
+
+            if let Some(place) = self.values.get_mut(self.count - 1) {
+                *place = value;
+            }
+        }
     }
 
     fn digit(&mut self, digit: u8) {
@@ -89,9 +137,7 @@ impl Parameters {
             return;
         };
 
-        let longer = u32::from(value.unwrap_or(0)) * 10 + u32::from(digit - b'0');
-
-        *value = Some(longer.min(u32::from(u16::MAX)) as u16);
+        *value = Some(longer_by(*value, digit));
     }
 
     fn separate(&mut self, joined: bool) {
@@ -132,6 +178,10 @@ pub struct Sequence {
 impl Sequence {
     pub fn intermediates(&self) -> &[u8] {
         &self.intermediates[..self.intermediate_count]
+    }
+
+    pub fn is(&self, last: u8) -> bool {
+        self.last == last && self.private.is_none() && self.intermediate_count == 0
     }
 
     fn intermediate(&mut self, byte: u8) -> bool {
@@ -185,6 +235,8 @@ pub struct Parser {
     is_too_long: bool,
     half_a_letter: [u8; LONGEST_LETTER],
     half_length: usize,
+    skims_after: usize,
+    skimmed_in_vain: u32,
 }
 
 impl Parser {
@@ -193,17 +245,31 @@ impl Parser {
 
         while read < bytes.len() && !actor.wants_a_pause() {
             let rest = &bytes[read..];
-
-            read += match self.state {
+            let taken = match self.state {
                 State::Ground => self.ground(rest, actor),
                 State::Text(kind) => self.string(kind, rest, actor),
                 State::Escape => self.escape(rest[0], actor),
                 State::Header(kind) => self.header(kind, rest[0], actor),
                 State::Ignored(kind) => self.ignored(kind, rest[0], actor),
             };
+
+            self.skims_after = self.skims_after.saturating_sub(taken);
+            read += taken;
         }
 
         read
+    }
+
+    fn rest_after(&mut self, skimmed: &Skimmed, read: usize) {
+        if skimmed.taken > 0 {
+            self.skimmed_in_vain = 0;
+            self.skims_after = read + skimmed.looked_at;
+        } else {
+            let rests = skimmed.looked_at.max(BETWEEN_SKIMS) << self.skimmed_in_vain;
+
+            self.skimmed_in_vain = (self.skimmed_in_vain + 1).min(LONGEST_REST);
+            self.skims_after = read + rests;
+        }
     }
 
     fn ground(&mut self, bytes: &[u8], actor: &mut impl Actor) -> usize {
@@ -212,27 +278,41 @@ impl Parser {
         }
 
         let mut read = 0;
-        let mut skims_from = 0;
 
         loop {
             let rest = &bytes[read..];
-            let end = length_before_a_control(rest);
+            let mut end = length_of_plain_text(rest);
 
-            if end > 0 {
+            if rest.get(end).is_some_and(|byte| !byte.is_ascii()) {
+                end += length_before_a_control(&rest[end..]);
                 self.text(&rest[..end], end == rest.len(), actor);
+            } else if end > 0 {
+                actor.plain_text(&rest[..end]);
             }
 
             match rest.get(end) {
                 None => return bytes.len(),
-                Some(&ESCAPE) => return read + end + self.escape_at(&rest[end..], actor),
+
+                Some(&ESCAPE) => {
+                    read += end + self.escape_at(&rest[end..], actor);
+
+                    if self.state != State::Ground || actor.wants_a_pause() {
+                        return read;
+                    }
+
+                    continue;
+                }
+
                 Some(control) => self.control(*control, actor),
             }
 
             read += end + 1;
 
-            if rest[end] == b'\n' && read >= skims_from {
-                read += actor.skim_whole_lines(&bytes[read..]);
-                skims_from = read + BETWEEN_SKIMS;
+            if rest[end] == b'\n' && read >= self.skims_after {
+                let skimmed = actor.skim_whole_lines(&bytes[read..]);
+
+                self.rest_after(&skimmed, read);
+                read += skimmed.taken;
             }
         }
     }
@@ -253,19 +333,10 @@ impl Parser {
             read += 1;
         }
 
-        while let Some(byte) = bytes.get(read) {
-            match byte {
-                b'0'..=b'9' => self.sequence.parameters.digit(*byte),
-                b';' | b':' => self.sequence.parameters.separate(*byte == b':'),
+        read += self.sequence.parameters.read(&bytes[read..]);
 
-                b'@'..=b'~' => {
-                    self.finish_header(Headed::Control, *byte, actor);
-                    return read + 1;
-                }
-
-                _ => break,
-            }
-
+        if let Some(last @ b'@'..=b'~') = bytes.get(read) {
+            self.finish_header(Headed::Control, *last, actor);
             read += 1;
         }
 
@@ -507,11 +578,17 @@ impl Parser {
     }
 }
 
+fn longer_by(value: Option<u16>, digit: u8) -> u16 {
+    let longer = u32::from(value.unwrap_or(0)) * 10 + u32::from(digit - b'0');
+
+    longer.min(u32::from(u16::MAX)) as u16
+}
+
 fn is_control(byte: u8) -> bool {
     byte < b' ' || byte == DELETE
 }
 
-fn as_letters(bytes: &[u8]) -> Result<&str, Utf8Error> {
+pub(crate) fn as_letters(bytes: &[u8]) -> Result<&str, Utf8Error> {
     const WORTH_MANY_AT_ONCE: usize = 64;
 
     if bytes.len() >= WORTH_MANY_AT_ONCE
@@ -529,7 +606,7 @@ pub(crate) fn length_of_plain_text(bytes: &[u8]) -> usize {
     })
 }
 
-fn length_before_a_control(bytes: &[u8]) -> usize {
+pub(crate) fn length_before_a_control(bytes: &[u8]) -> usize {
     length_before(bytes, 0, is_control)
 }
 
@@ -560,6 +637,8 @@ fn length_before(bytes: &[u8], also: u64, ends: impl Fn(u8) -> bool) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use std::str;
+
     use super::{
         Actor, LONGEST_COMMAND, MOST_PARAMETERS, Parser, Sequence, is_control,
         length_before_a_control,
@@ -586,6 +665,10 @@ mod tests {
             } else {
                 self.0.push(Did::Text(run.to_owned()));
             }
+        }
+
+        fn plain_text(&mut self, run: &[u8]) {
+            self.text(str::from_utf8(run).unwrap());
         }
 
         fn control(&mut self, control: u8) {

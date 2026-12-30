@@ -224,7 +224,7 @@ fn nothing_a_program_writes_breaks_the_terminal() {
 
 #[test]
 fn many_lines_at_once_leave_what_the_same_lines_leave_byte_by_byte() {
-    const BEFORE: [&str; 9] = [
+    const BEFORE: [&str; 13] = [
         "",
         "",
         "\x1b[2;5r\x1b[5H",
@@ -234,6 +234,36 @@ fn many_lines_at_once_leave_what_the_same_lines_leave_byte_by_byte() {
         "\x1b[?7l",
         "\x1b[2;9r\x1b[9;3H",
         "\x1b[4h",
+        "\x1b[1;32m",
+        "\x1b[?2027h",
+        "\x1b[4G\x1bH\x1b[9G\x1bH\r",
+        "\x1b[?5W\x1b[3g",
+    ];
+    const WITHIN: [&str; 24] = [
+        "\x1b[31m",
+        "\x1b[1;38;5;9m",
+        "\x1b[38;2;1;2;3m",
+        "\x1b[m",
+        "\x1b[0m",
+        "\x1b[39;22m",
+        "\x1b[m\x1b[K",
+        "\x1b[K",
+        "\x1b[48;5;4m\x1b[K",
+        "\x1b[42m\x1b[K\x1b[49m",
+        "\x1b[4:3m",
+        "\x1b[1\"q",
+        "\t",
+        "\t\t",
+        "\x1b[9G",
+        "\x1b[2C",
+        "é─✓",
+        "漢字",
+        "\x1b[44m",
+        "\x1b[58;5;3m",
+        "e\u{301}",
+        "🇫🇷👩\u{200d}👧",
+        "\r",
+        "\x1b[2D",
     ];
 
     for seed in 1..=LEAST_ROUNDS {
@@ -244,12 +274,32 @@ fn many_lines_at_once_leave_what_the_same_lines_leave_byte_by_byte() {
         for _ in 0..4 {
             let mut text = BEFORE[random.below(BEFORE.len())].to_owned();
 
+            let is_styled = random.below(3) > 0;
+
             for _ in 0..random.below(200) {
                 let letter = char::from(b'!' + random.below(94) as u8);
                 let is_long = random.below(40) == 0;
                 let length = random.below(if is_long { 20 } else { 13 });
 
                 text.extend((0..length).map(|place| if place % 5 == 3 { ' ' } else { letter }));
+
+                if is_styled {
+                    let common = if random.below(60) == 0 {
+                        WITHIN.len()
+                    } else {
+                        18
+                    };
+
+                    for _ in 0..random.below(4) {
+                        text.push_str(WITHIN[random.below(common)]);
+                        text.extend((0..random.below(5)).map(|_| letter));
+                    }
+
+                    if random.below(30) > 0 {
+                        text.push_str("\x1b[m");
+                    }
+                }
+
                 text.push_str(if random.below(90) == 0 {
                     "é\n"
                 } else {

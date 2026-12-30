@@ -1,13 +1,12 @@
 use std::{
     collections::{BTreeMap, VecDeque},
-    mem,
-    ops::Range,
-    str,
+    mem, str,
 };
 
 use crate::{
-    Attributes, Colour, More, Row,
+    Attributes, Colour, More, Pen, Row,
     cell::{BLANK, Cell, Span},
+    parser::length_of_plain_text,
     row::Marks,
 };
 
@@ -19,7 +18,7 @@ const SECOND_HALF: char = '\u{2}';
 const LEFT_FOR_THE_NEXT_ROW: char = '\u{3}';
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Style {
+pub struct Style {
     foreground: Colour,
     background: Colour,
     attributes: Attributes,
@@ -56,6 +55,19 @@ struct Page {
     stretches: Vec<Stretch>,
 }
 
+#[derive(Debug, Default)]
+pub struct Gathered {
+    page: Page,
+    rows: Vec<Place>,
+    letters_begin: usize,
+    stretches_begin: usize,
+    stretch_begins: u16,
+    cells: u16,
+    style: Style,
+    fill: Style,
+    has_other_letters: bool,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Packed<'a> {
     place: Place,
@@ -83,6 +95,24 @@ impl Style {
             background: cell.background,
             attributes: cell.attributes,
         }
+    }
+
+    pub fn of_pen(pen: &Pen) -> Self {
+        Self {
+            foreground: pen.foreground,
+            background: pen.background,
+            attributes: pen.attributes,
+        }
+    }
+
+    pub fn has_a_background(self) -> bool {
+        self.background != Colour::DEFAULT
+    }
+
+    pub fn wear(self, pen: &mut Pen) {
+        pen.foreground = self.foreground;
+        pen.background = self.background;
+        pen.attributes = self.attributes;
     }
 
     fn cell(self, letter: char, span: Span) -> Cell {
@@ -203,6 +233,209 @@ impl Page {
 
         self.letters.truncate(end);
         false
+    }
+}
+
+impl Place {
+    fn letters_end(&self) -> usize {
+        self.letters as usize + self.length as usize
+    }
+
+    fn stretches_end(&self) -> usize {
+        self.stretches as usize + usize::from(self.stretch_count)
+    }
+}
+
+impl Gathered {
+    pub fn begin_again(&mut self) {
+        self.page.begin_again();
+        self.rows.clear();
+        self.begin_a_row();
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn cells(&self) -> u16 {
+        self.cells
+    }
+
+    pub fn lines_of_plain_text(&mut self, bytes: &[u8], columns: u16, most: usize) -> usize {
+        const ENDS: &[u8] = b"\r\n";
+
+        let begun = self.page.letters.len();
+        let stretches = self.page.stretches.len() as u32;
+        let mut read = 0;
+
+        for _ in 0..most {
+            let rest = &bytes[read..];
+            let length = length_of_plain_text(rest);
+
+            if length > usize::from(columns) || !rest[length..].starts_with(ENDS) {
+                break;
+            }
+
+            let used = rest[..length]
+                .iter()
+                .rposition(|letter| *letter != BLANK as u8)
+                .map_or(0, |last| last + 1);
+
+            self.rows.push(Place {
+                page: 0,
+                letters: (begun + read) as u32,
+                length: used as u32,
+                stretches,
+                stretch_count: 0,
+                used: used as u16,
+                is_plain: true,
+                goes_on: false,
+                has_beside: false,
+            });
+            read += length + ENDS.len();
+        }
+
+        self.page.letters.extend_from_slice(&bytes[..read]);
+        self.letters_begin = self.page.letters.len();
+        read
+    }
+
+    pub fn plain(&mut self, letters: &[u8], style: Style) {
+        self.go_on_in(style);
+        self.page.letters.extend_from_slice(letters);
+        self.cells += letters.len() as u16;
+    }
+
+    pub fn letters(
+        &mut self,
+        letters: &str,
+        columns: u16,
+        style: Style,
+        width_of: impl Fn(char) -> Option<u16>,
+    ) -> usize {
+        self.go_on_in(style);
+        self.has_other_letters = true;
+
+        let mut taken = 0;
+        let mut end = self.page.letters.len();
+
+        self.page
+            .letters
+            .resize(end + letters.len() + usize::from(columns) + LONGEST_CELL, 0);
+
+        for letter in letters.chars() {
+            let Some(width) = width_of(letter).filter(|width| self.cells + width <= columns) else {
+                break;
+            };
+            let Some(room) = self.page.letters[end..].first_chunk_mut::<{ LONGEST_CELL + 1 }>()
+            else {
+                break;
+            };
+            let (bytes, length) = in_bytes(letter);
+
+            if width == 1 {
+                room[..4].copy_from_slice(&bytes);
+                end += length;
+            } else {
+                room[0] = WIDE as u8;
+                room[1..5].copy_from_slice(&bytes);
+                room[1 + length] = SECOND_HALF as u8;
+                end += length + 2;
+            }
+
+            self.cells += width;
+            taken += length;
+        }
+
+        self.page.letters.truncate(end);
+        taken
+    }
+
+    pub fn leave_the_last_cell(&mut self) {
+        self.go_on_in(Style::default());
+        self.has_other_letters = true;
+        self.page.letters.push(LEFT_FOR_THE_NEXT_ROW as u8);
+        self.cells += 1;
+    }
+
+    pub fn blanks(&mut self, count: u16) {
+        let end = self.page.letters.len() + usize::from(count);
+
+        self.go_on_in(self.fill);
+        self.page.letters.resize(end, BLANK as u8);
+        self.cells += count;
+    }
+
+    pub fn fill_the_rest(&mut self, background: Colour) {
+        self.fill = Style {
+            background,
+            ..Style::default()
+        };
+    }
+
+    pub fn end_the_row(&mut self, goes_on: bool, columns: u16) {
+        if self.fill != Style::default() {
+            self.blanks(columns - self.cells);
+        }
+
+        if self.style == Style::default() {
+            let written = usize::from(self.cells - self.stretch_begins);
+            let blanks = self
+                .page
+                .letters
+                .iter()
+                .rev()
+                .take(written)
+                .take_while(|letter| **letter == BLANK as u8)
+                .count();
+
+            self.page.letters.truncate(self.page.letters.len() - blanks);
+            self.cells -= blanks as u16;
+        }
+
+        if self.style != Style::default() || self.page.stretches.len() > self.stretches_begin {
+            self.end_the_stretch();
+        }
+
+        self.rows.push(Place {
+            page: 0,
+            letters: self.letters_begin as u32,
+            length: (self.page.letters.len() - self.letters_begin) as u32,
+            stretches: self.stretches_begin as u32,
+            stretch_count: (self.page.stretches.len() - self.stretches_begin) as u16,
+            used: self.cells,
+            is_plain: !self.has_other_letters,
+            goes_on,
+            has_beside: false,
+        });
+        self.begin_a_row();
+    }
+
+    fn begin_a_row(&mut self) {
+        self.letters_begin = self.page.letters.len();
+        self.stretches_begin = self.page.stretches.len();
+        self.stretch_begins = 0;
+        self.cells = 0;
+        self.style = Style::default();
+        self.fill = Style::default();
+        self.has_other_letters = false;
+    }
+
+    fn go_on_in(&mut self, style: Style) {
+        if style != self.style {
+            self.end_the_stretch();
+            self.style = style;
+        }
+    }
+
+    fn end_the_stretch(&mut self) {
+        if self.cells > self.stretch_begins {
+            self.page.stretches.push(Stretch {
+                cells: self.cells - self.stretch_begins,
+                style: self.style,
+            });
+            self.stretch_begins = self.cells;
+        }
     }
 }
 
@@ -382,42 +615,38 @@ impl History {
         self.drop_what_is_over();
     }
 
-    pub fn push_lines(&mut self, bytes: &[u8], mut lines: &[Range<usize>]) {
-        while let Some(first) = lines.first() {
-            let number = self.page_with_room_for(first.len());
+    pub fn push_gathered(&mut self, gathered: &Gathered, count: usize) {
+        let mut rows = &gathered.rows[..count];
+
+        while let Some(first) = rows.first() {
+            let number = self.page_with_room_for(usize::from(first.used));
             let page = &mut self.pages[number.wrapping_sub(self.first_page) as usize];
-            let begun = page.letters.len();
-            let room = PAGE.saturating_sub(begun);
-            let fitting = lines
-                .partition_point(|line| line.end - first.start <= room)
+            let letters = page.letters.len() as u32;
+            let stretches = page.stretches.len() as u32;
+            let room = PAGE.saturating_sub(page.letters.len());
+
+            let fitting = rows
+                .partition_point(|row| row.letters_end() - first.letters as usize <= room)
                 .max(1);
-            let (taken, rest) = lines.split_at(fitting);
+            let (taken, rest) = rows.split_at(fitting);
 
-            page.letters
-                .extend_from_slice(&bytes[first.start..taken[fitting - 1].end]);
+            let last = taken[fitting - 1];
 
-            let places = taken.iter().map(|line| {
-                let used = bytes[line.clone()]
-                    .iter()
-                    .rposition(|letter| *letter != b' ')
-                    .map_or(0, |last| last + 1);
+            page.letters.extend_from_slice(
+                &gathered.page.letters[first.letters as usize..last.letters_end()],
+            );
+            page.stretches.extend_from_slice(
+                &gathered.page.stretches[first.stretches as usize..last.stretches_end()],
+            );
 
-                Place {
-                    page: number,
-                    letters: (begun + line.start - first.start) as u32,
-                    length: used as u32,
-                    stretches: page.stretches.len() as u32,
-                    stretch_count: 0,
-                    used: used as u16,
-                    is_plain: true,
-                    goes_on: false,
-                    has_beside: false,
-                }
-            });
-
-            self.rows.extend(places);
+            self.rows.extend(taken.iter().map(|row| Place {
+                page: number,
+                letters: letters + row.letters - first.letters,
+                stretches: stretches + row.stretches - first.stretches,
+                ..*row
+            }));
             self.drop_what_is_over();
-            lines = rest;
+            rows = rest;
         }
     }
 
@@ -501,17 +730,19 @@ impl History {
     }
 
     fn drop_what_is_over(&mut self) {
-        while self.rows.len() > self.most {
-            self.rows.pop_front();
-            self.gone += 1;
+        let over = self.rows.len().saturating_sub(self.most);
 
-            while self.has_a_page_left_behind()
-                && let Some(mut page) = self.pages.pop_front()
-            {
-                page.begin_again();
-                self.spare = Some(page);
-                self.first_page = self.first_page.wrapping_add(1);
-            }
+        if over > 0 {
+            self.rows.drain(..over);
+            self.gone += over as u64;
+        }
+
+        while self.has_a_page_left_behind()
+            && let Some(mut page) = self.pages.pop_front()
+        {
+            page.begin_again();
+            self.spare = Some(page);
+            self.first_page = self.first_page.wrapping_add(1);
         }
 
         while self

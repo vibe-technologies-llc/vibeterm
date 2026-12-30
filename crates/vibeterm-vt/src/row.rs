@@ -536,7 +536,7 @@ impl Row {
     }
 
     fn forget_more_in(&mut self, columns: Range<u16>) {
-        if !self.more.is_empty() {
+        if self.more.range(columns.clone()).next().is_some() {
             self.more.retain(|column, _| !columns.contains(column));
         }
     }

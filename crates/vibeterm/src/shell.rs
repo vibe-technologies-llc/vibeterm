@@ -25,7 +25,7 @@ use crate::{
 };
 
 const PIECE: usize = 1 << 16;
-const LONGEST_HOLD: usize = 1 << 14;
+const LONGEST_HOLD: usize = 1 << 15;
 const LONGEST_PROMPT: usize = 4096;
 const LONGEST_UPDATE: Duration = Duration::from_millis(150);
 const LATEST_END: Duration = Duration::from_millis(200);

@@ -19,22 +19,22 @@ the next refresh.
 7600): from a key to its presentation 1.0 ms at least, 8.9 ms in the median and 16.9 ms at most over 200
 keys, so every key made the next refresh. On a real display at 144 and 180 Hz: 2.0, 6.0 and 9.1 ms.
 
-Beside Alacritty 0.17 and Ghostty 1.4 there, each with the same font, 120 by 36 cells and 10 000 lines kept:
+Beside others there on 2026-12-30, each with the same font, 120 by 36 cells and 10 000 lines kept, but Ghostty, which counts
+bytes. A key is timed to the first frame handed over after its answer, since some draw for the key alone:
 
-| | vibeterm | Alacritty | Ghostty |
-|---|---|---|---|
-| from its start to the shell running | 9 ms | 56 ms | 170 ms |
-| from its start to the first frame | 19 ms | 69 ms | 143 ms |
-| from a key to the frame handed over | 0.2 ms | 0.3 ms | 18 ms |
-| a log, MB a second | 564 | 125 | 539 |
-| coloured source, MB a second | 300 | 126 | 264 |
-| a harness, MB a second | 397 | 165 | 310 |
-| many languages, MB a second | 428 | 151 | 401 |
-| every letter of Unicode, MB a second | 542 | 129 | 527 |
-| lines of one letter, MB a second | 539 | 139 | 62 |
-| memory with the scrollback full | 49 MB | 70 MB | 111 MB |
+| | vibeterm | Alacritty 0.17 | Ghostty 1.4 | WezTerm | foot 1.29 | kitty 0.51 |
+|---|---|---|---|---|---|---|
+| from its start to the first text, ms | 17 | 68 | 168 | 62 | 18 | 114 |
+| from a key to the frame handed over, ms | 0.23 | 0.29 | 0.78 | 3.49 | 0.62 | 0.31 |
+| a log, MB a second | 564 | 113 | 518 | 33 | 270 | 202 |
+| coloured source, MB a second | 565 | 122 | 264 | 40 | 223 | 131 |
+| a harness, its live screen, MB a second | 431 | 163 | 293 | 25 | 162 | 121 |
+| a harness, a session shown again, MB a second | 491 | 140 | 307 | 43 | 184 | 145 |
+| many languages, MB a second | 478 | 149 | 433 | 50 | 169 | 163 |
+| lines of one letter, MB a second | 556 | 137 | 61 | 26 | 94 | 19 |
+| memory with the scrollback full, MB | 33 | 69 | 91 | 77 | 38 | 151 |
 
-A pseudo-terminal alone carries some 590 MB a second, so plain text cannot come much faster.
+A pseudo-terminal alone carries some 590 MB a second, so nothing can come much faster than that.
 
 ## Threads
 
@@ -90,7 +90,8 @@ started. Loading the driver is more than half of what is left, and nothing here 
   changed is taken as it was, its files unseen, as fontconfig does; in one that has, only a file that is new or
   changed is read.
 - **Only the plain face is read at first**, and a bold or a slanted one when a letter first needs it, which takes a
-  millisecond once and saves some 3 MB for each that is never used. What each font covers is read once the first frame
+  millisecond once and saves some 3 MB for each that is never used. Of a collection only the face that is wanted is read
+  (`face_out_of_a_collection`): Inter's holds 36 in 12 MB. What each font covers is read once the first frame
   has been seen (`learn_the_fonts`), or when a letter needs it sooner.
 
 ## When a frame is drawn
@@ -117,8 +118,9 @@ started. Loading the driver is more than half of what is left, and nothing here 
 **How it is presented.** Mailbox where offered, so handing over a frame never blocks and the newest one
 is shown; else FIFO. One frame is in flight either way.
 
-**Memory.** A frame allocates next to nothing once warm. Buffers are sized to the grid and kept. Three panes take some
-32 MB of our own; as much again is the driver's files, which other programs share.
+**Memory.** A frame allocates next to nothing once warm. Buffers are sized to the grid and kept. A window takes some 17 MB
+of our own; as much again is the driver's files, which other programs share. A font is read whole, so the first Chinese
+letter shown costs its font's 16 MB.
 
 ## Measuring
 

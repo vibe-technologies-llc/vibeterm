@@ -1,5 +1,3 @@
-use std::{mem, ops::Range};
-
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use vibeterm_core::Position;
@@ -8,28 +6,30 @@ use super::Terminal;
 use crate::{
     Cell, Span,
     charset::Charset,
-    parser::length_of_plain_text,
-    screen::{Cursor, Margins},
+    screen::Margins,
     width::{is_apart, is_half_a_flag, width_of},
 };
 
 const MOST_JOINED: usize = 64;
-const FEWEST_LINES: usize = 8;
-const SHORTEST_LINE: usize = 2;
 const SHOWN_AS_AN_EMOJI: char = '\u{fe0f}';
 
 impl Terminal {
-    pub(super) fn write(&mut self, run: &str) {
-        let is_plain = self.screen().cursor.charset() == Charset::Ascii && !self.modes.inserts;
-        let is_simple = is_plain && !self.screen().cursor.pen.writes_more();
-
-        if is_plain && run.is_ascii() {
-            if !run.is_empty() {
-                self.write_plain(run.as_bytes());
-            }
-
-            return;
+    pub(super) fn write_ascii(&mut self, run: &[u8]) {
+        if self.writes_letters_as_they_are() {
+            self.write_plain(run);
+        } else {
+            run.iter()
+                .for_each(|letter| self.write_letter(char::from(*letter)));
         }
+    }
+
+    pub(super) fn writes_letters_as_they_are(&self) -> bool {
+        self.screen().cursor.charset() == Charset::Ascii && !self.modes.inserts
+    }
+
+    pub(super) fn write(&mut self, run: &str) {
+        let is_simple =
+            self.writes_letters_as_they_are() && !self.screen().cursor.pen.writes_more();
 
         let mut rest = run;
         let mut follows_one_apart = false;
@@ -364,83 +364,7 @@ impl Terminal {
         }
     }
 
-    pub(super) fn skim(&mut self, bytes: &[u8]) -> usize {
-        let Margins { top, bottom, .. } = self.margins;
-        let columns = usize::from(self.settings.size.columns.get());
-
-        let shown = usize::from(bottom - top);
-
-        if bytes.len() < SHORTEST_LINE * FEWEST_LINES.max(2 * shown) || !self.can_skim() {
-            return 0;
-        }
-
-        let mut lines = mem::take(&mut self.skimmed);
-        let mut read = 0;
-
-        lines.clear();
-
-        loop {
-            let end = read + length_of_plain_text(&bytes[read..]);
-
-            if end - read > columns || !bytes[end..].starts_with(b"\r\n") {
-                break;
-            }
-
-            lines.push(read..end);
-            read = end + 2;
-        }
-
-        let is_worth_it = lines.len() >= FEWEST_LINES.max(2 * shown);
-
-        if is_worth_it {
-            self.take_lines(bytes, &lines, shown);
-        }
-
-        self.skimmed = lines;
-
-        if is_worth_it { read } else { 0 }
-    }
-
-    fn can_skim(&self) -> bool {
-        let Cursor { at, pen, .. } = &self.screen().cursor;
-
-        at.row == self.margins.bottom
-            && self.margins.top < self.margins.bottom
-            && at.column == 0
-            && self.has_whole_rows()
-            && self.screen().cursor.charset() == Charset::Ascii
-            && !self.modes.inserts
-            && pen.is_plain()
-            && self.placements.is_empty()
-            && self.grid().whole_row(at.row).is_as_new()
-    }
-
-    fn take_lines(&mut self, bytes: &[u8], lines: &[Range<usize>], shown: usize) {
-        let (passed, last) = lines.split_at(lines.len() - shown);
-
-        self.scroll_off(shown as u16);
-
-        if self.keeps_what_scrolls_off() {
-            self.history.push_lines(bytes, passed);
-            self.stay_where_scrolled_to(passed.len());
-        }
-
-        let top = self.margins.top;
-        let screen = self.screen_mut();
-
-        for (row, line) in (top..).zip(last) {
-            screen
-                .grid
-                .row_mut(row)
-                .write_plain(0, &bytes[line.clone()], &screen.cursor.pen);
-        }
-
-        if let Some(written) = lines.iter().rfind(|line| !line.is_empty()) {
-            self.last_letter = Some(char::from(bytes[written.end - 1]));
-        }
-    }
-
-    fn keeps_what_scrolls_off(&self) -> bool {
+    pub(super) fn keeps_what_scrolls_off(&self) -> bool {
         self.margins.top == 0
             && self.has_whole_rows()
             && !self.is_alternate
@@ -522,7 +446,7 @@ impl Terminal {
         self.stay_where_scrolled_to(usize::from(count));
     }
 
-    fn stay_where_scrolled_to(&mut self, count: usize) {
+    pub(super) fn stay_where_scrolled_to(&mut self, count: usize) {
         if self.offset > 0 {
             self.offset = (self.offset + count).min(self.history.len());
             self.is_all_changed = true;

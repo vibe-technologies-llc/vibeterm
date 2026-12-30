@@ -53,9 +53,12 @@ paths:
   at one. The alternate screen has none. A resize wraps lines again, and a `Mark` carries the cursor and the
   pictures to where their text went. `Copying` reads it or the last command's output in bounded pieces, joining
   wrapped rows and cutting trailing blanks.
-- **Lines that would scroll by unseen are never written to the grid** (`Terminal::skim`): where plain lines follow one
-  another at the bottom margin, all but the last screenful go to the history as they came, or nowhere where none is
-  kept. What is left is the same as line by line, which a test holds for random text and margins.
+- **Lines that would scroll by unseen are never written to the grid** (`Terminal::skim`): where whole lines follow one
+  another at the bottom margin, all but about the last screenful are packed at once (`Gathered`) and go to the history, or
+  nowhere where none is kept; the parser then writes the rest as ever. It reads letters of any script that join nothing,
+  colours, tabs, moves to the right and an erased end of line, wraps what is long, and stops at anything else. A look that
+  came to nothing is followed by a longer and longer rest (`skimmed_in_vain`). What is left is the same as byte by byte, which
+  a test holds for random lines, modes and margins; whatever is added there is added to that test.
 - **A shell that marks its prompts (OSC 133)** leaves `Marks` on the rows, with the code and the time of a
   command that ended, which go with them into the scrollback and over a resize. By them one goes from prompt
   to prompt, takes a command's output, sees beside a prompt how its command went, and is told when a long one

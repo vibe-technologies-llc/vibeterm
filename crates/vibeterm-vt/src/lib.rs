@@ -9,6 +9,7 @@ mod modes;
 mod mouse;
 mod parser;
 mod paste;
+mod pen;
 mod reflow;
 mod row;
 mod screen;

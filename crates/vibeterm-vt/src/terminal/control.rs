@@ -5,7 +5,7 @@ use vibeterm_image::sixel;
 
 use super::Terminal;
 use crate::{
-    Attributes, Cell, Colour, ColourKind, CursorShape, Event, Modes, Pen, Row, Underline,
+    Attributes, Cell, ColourKind, CursorShape, Event, Modes, Pen, Row, Underline,
     charset::Charset,
     parser::Sequence,
     screen::{Cursor, Margins, Screen},
@@ -77,6 +77,12 @@ impl Terminal {
 
     pub(super) fn do_sequence(&mut self, sequence: &Sequence) {
         let said = &sequence.parameters;
+
+        if sequence.is(b'm') {
+            self.screen_mut().cursor.pen.change(said);
+            return;
+        }
+
         let count = said.count(0);
 
         match (sequence.private, sequence.intermediates(), sequence.last) {
@@ -127,7 +133,6 @@ impl Terminal {
             (Some(b'?'), [], b'r') => self.restore_modes(sequence),
             (None, [b'$'], b'p') => self.tell_mode(said.or(0, 0)),
             (Some(b'?'), [b'$'], b'p') => self.tell_private_mode(said.or(0, 0)),
-            (None, [], b'm') => self.set_pen(sequence),
             (Some(b'>'), [], b'm') => self.set_other_keys(sequence),
             (Some(b'?'), [], b'm') => self.tell_other_keys(said.or(0, 0)),
 
@@ -933,102 +938,6 @@ impl Terminal {
         self.forget_what_left_the_history();
     }
 
-    fn set_pen(&mut self, sequence: &Sequence) {
-        let pen = &mut self.screen_mut().cursor.pen;
-
-        if sequence.parameters.is_empty() {
-            *pen = Pen {
-                link: pen.link.take(),
-                ..Pen::default()
-            };
-
-            return;
-        }
-
-        let mut groups = sequence.parameters.groups();
-
-        while let Some(group) = groups.next() {
-            let code = group[0].unwrap_or(0);
-
-            match code {
-                0 => {
-                    *pen = Pen {
-                        attributes: if pen.attributes.has(Attributes::PROTECTED) {
-                            Attributes::PROTECTED
-                        } else {
-                            Attributes::default()
-                        },
-                        link: pen.link.take(),
-                        ..Pen::default()
-                    };
-                }
-
-                1 => pen.attributes |= Attributes::BOLD,
-                2 => pen.attributes |= Attributes::DIM,
-                3 => pen.attributes |= Attributes::ITALIC,
-
-                4 => {
-                    let underline = match group.get(1).copied().flatten().unwrap_or(1) {
-                        0 => Underline::None,
-                        2 => Underline::Double,
-                        3 => Underline::Curly,
-                        4 => Underline::Dotted,
-                        5 => Underline::Dashed,
-                        _ => Underline::Single,
-                    };
-
-                    pen.attributes = pen.attributes.underlined(underline);
-                }
-
-                5 | 6 => pen.attributes |= Attributes::BLINKING,
-                7 => pen.attributes |= Attributes::INVERSE,
-                8 => pen.attributes |= Attributes::HIDDEN,
-                9 => pen.attributes |= Attributes::STRUCK,
-                21 => pen.attributes = pen.attributes.underlined(Underline::Double),
-
-                22 => {
-                    pen.attributes = pen.attributes.without(Attributes::BOLD | Attributes::DIM);
-                }
-
-                23 => pen.attributes = pen.attributes.without(Attributes::ITALIC),
-                24 => pen.attributes = pen.attributes.underlined(Underline::None),
-                25 => pen.attributes = pen.attributes.without(Attributes::BLINKING),
-                27 => pen.attributes = pen.attributes.without(Attributes::INVERSE),
-                28 => pen.attributes = pen.attributes.without(Attributes::HIDDEN),
-                29 => pen.attributes = pen.attributes.without(Attributes::STRUCK),
-                30..=37 => pen.foreground = Colour::indexed(code as u8 - 30),
-                39 => pen.foreground = Colour::DEFAULT,
-                40..=47 => pen.background = Colour::indexed(code as u8 - 40),
-                49 => pen.background = Colour::DEFAULT,
-                53 => pen.attributes |= Attributes::OVERLINED,
-                55 => pen.attributes = pen.attributes.without(Attributes::OVERLINED),
-                59 => pen.underline = Colour::DEFAULT,
-                90..=97 => pen.foreground = Colour::indexed(code as u8 - 90 + 8),
-                100..=107 => pen.background = Colour::indexed(code as u8 - 100 + 8),
-
-                38 | 48 | 58 => {
-                    let colour = if group.len() > 1 {
-                        colour_within(&group[1..])
-                    } else {
-                        colour_after(&mut groups)
-                    };
-
-                    let Some(colour) = colour else {
-                        continue;
-                    };
-
-                    match code {
-                        38 => pen.foreground = colour,
-                        48 => pen.background = colour,
-                        _ => pen.underline = colour,
-                    }
-                }
-
-                _ => {}
-            }
-        }
-    }
-
     pub(super) fn do_device_string(&mut self, sequence: &Sequence, data: &[u8]) {
         match (sequence.private, sequence.intermediates(), sequence.last) {
             (None, [b'$'], b'q') => self.tell_setting(data),
@@ -1183,40 +1092,6 @@ const fn told_mode(on: Option<bool>) -> u8 {
         None => 0,
         Some(true) => 1,
         Some(false) => 2,
-    }
-}
-
-fn colour_within(said: &[Option<u16>]) -> Option<Colour> {
-    let part = |value: &Option<u16>| u8::try_from(value.unwrap_or(0)).ok();
-
-    match said {
-        [Some(5), index, ..] => part(index).map(Colour::indexed),
-
-        [Some(2), red, green, blue] | [Some(2), _, red, green, blue, ..] => Some(Colour::direct(
-            Rgb::new(part(red)?, part(green)?, part(blue)?),
-        )),
-
-        _ => None,
-    }
-}
-
-fn colour_after<'a>(groups: &mut impl Iterator<Item = &'a [Option<u16>]>) -> Option<Colour> {
-    let mut next = || groups.next().map(|group| group[0].unwrap_or(0));
-
-    match next()? {
-        5 => u8::try_from(next()?).ok().map(Colour::indexed),
-
-        2 => {
-            let (red, green, blue) = (next()?, next()?, next()?);
-
-            Some(Colour::direct(Rgb::new(
-                u8::try_from(red).ok()?,
-                u8::try_from(green).ok()?,
-                u8::try_from(blue).ok()?,
-            )))
-        }
-
-        _ => None,
     }
 }
 
