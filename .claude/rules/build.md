@@ -99,7 +99,8 @@ handed to others is built for a baseline.
   (written by `cargo xtask flatpak-sources`). It starts every program on the host (`start_on_the_host`), in the host's
   environment, and needs the permission that takes. So it is a way to install vibeterm and no sandbox around a
   shell. The host makes the terminal the program's own, which a program that already has one could not be given. What
-  runs in it cannot be looked up, so the folder and the title are those the shell says.
+  runs in it cannot be looked up, so the folder and the title are those the shell says. It names its processor in
+  `build-options`, `x86-64-v3` or `generic`, or `.cargo/config.toml` would build it for the builder's own.
 - **Every recipe but the flake builds through `packaging/trained.sh`**, which runs the cargo command it is given, `cargo install`
   too, with a profile of what the program does most. It builds the example `training` of the binary's crate to count, runs
   it and merges what it saw. Without an `llvm-profdata` of the compiler's own LLVM, a Vulkan device or a font it says so and

@@ -38,6 +38,13 @@ modules:
       env:
         CARGO_HOME: /run/build/vibeterm/cargo
         SLANGC: /app/slang/bin/slangc
+      arch:
+        x86_64:
+          env:
+            RUSTFLAGS: -C target-cpu=x86-64-v3
+        aarch64:
+          env:
+            RUSTFLAGS: -C target-cpu=generic
     build-commands:
       - sed -i '/^trim-paths/d' Cargo.toml
       - sh packaging/trained.sh cargo build --release --locked --offline --package vibeterm
