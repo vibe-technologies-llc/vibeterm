@@ -1609,6 +1609,7 @@ dependencies = [
  "skrifa",
  "swash",
  "thiserror",
+ "tracing",
  "unicode-width",
  "vibeterm-core",
 ]

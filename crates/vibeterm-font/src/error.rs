@@ -16,6 +16,8 @@ pub enum Error {
     },
     #[error("{} is not a font", path.display())]
     NotAFont { path: PathBuf },
+    #[error("the font {} gives a cell no size could use", path.display())]
+    MetricsOutOfBounds { path: PathBuf },
 }
 
 #[cfg(test)]

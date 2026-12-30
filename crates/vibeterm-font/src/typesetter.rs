@@ -16,7 +16,7 @@ use crate::{
     srgb,
 };
 
-const WIDTH_IS_THAT_OF: char = '0';
+pub(crate) const WIDTH_IS_THAT_OF: char = '0';
 const SLANT: f32 = 14.0;
 const THICKENED_BY: f32 = 1.0 / 28.0;
 const MAY_OVERHANG: f32 = 1.12;
@@ -492,7 +492,7 @@ pub(crate) fn measured(face: &Face, lettering: Lettering) -> Metrics {
     let baseline = above + (line_spacing as f32 / 2.0).floor();
 
     let baseline = (baseline as u32).min(height.get());
-    let line = whole_pixels(lines.stroke_size.round()).get();
+    let line = whole_pixels(lines.stroke_size.round()).min(height).get();
     let below = whole_pixels(-lines.underline_offset.round()).get();
     let capital = face.capital_at(pixels).unwrap_or(lines.cap_height);
     let struck = if lines.strikeout_offset > 0.0 {
@@ -509,7 +509,7 @@ pub(crate) fn measured(face: &Face, lettering: Lettering) -> Metrics {
         aside: letter_spacing.div_euclid(2),
         baseline,
         capital: (capital.round() as u32).clamp(1, baseline.max(1)),
-        underline: (baseline + below).min(height.get().saturating_sub(line)),
+        underline: baseline.saturating_add(below).min(height.get() - line),
         strike: baseline.saturating_sub(struck.round() as u32),
         line,
     }
@@ -1190,6 +1190,25 @@ mod tests {
         let face = Face::of((font, 0), &installed, Manner::Plain, 400).unwrap();
 
         Typesetter::new(Typeface::of_one(face, &installed), Lettering::of(pixels))
+    }
+
+    #[test]
+    fn lines_a_font_claims_to_be_thicker_than_its_cell_are_as_thick_as_the_cell() {
+        let mut tables = base_tables();
+        let mut post = vec![0u8; 32];
+
+        post[0..4].copy_from_slice(&0x0003_0000u32.to_be_bytes());
+        post[8..10].copy_from_slice(&i16::MIN.to_be_bytes());
+        post[10..12].copy_from_slice(&i16::MAX.to_be_bytes());
+        tables.push((*b"post", post));
+
+        let metrics = synthetic_typesetter(sfnt(tables), 20.0).metrics();
+
+        assert!(metrics.line <= metrics.cell.height.get(), "{metrics:?}");
+        assert!(
+            metrics.underline <= metrics.cell.height.get(),
+            "{metrics:?}"
+        );
     }
 
     #[test]

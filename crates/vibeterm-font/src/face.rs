@@ -11,9 +11,12 @@ use crate::{
     Error, Result,
     fonts::{Installed, is_ignorable},
     sfnt::face_out_of_a_collection,
+    typesetter::WIDTH_IS_THAT_OF,
 };
 
 const BOLD_ENOUGH: u16 = 600;
+const LEAST_OF_THE_SIZE: f32 = 1.0 / 8.0;
+const MOST_TIMES_THE_SIZE: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 pub enum Manner {
@@ -122,6 +125,31 @@ impl Face {
     #[cfg(test)]
     pub(crate) fn data(&self) -> &[u8] {
         &self.data
+    }
+
+    pub(crate) fn gives_a_cell_of_a_usable_size(&self) -> bool {
+        const AT_A_SIZE_OF: f32 = 1.0;
+
+        let font = self.font();
+        let coords: Vec<_> = font
+            .variations()
+            .normalized_coords(self.variations())
+            .collect();
+
+        let lines = font.metrics(&coords).scale(AT_A_SIZE_OF);
+        let width = font
+            .glyph_metrics(&coords)
+            .scale(AT_A_SIZE_OF)
+            .advance_width(font.charmap().map(WIDTH_IS_THAT_OF));
+        let height = lines.ascent + lines.descent + lines.leading;
+
+        let usable = LEAST_OF_THE_SIZE..=MOST_TIMES_THE_SIZE;
+        let parts = [lines.ascent, lines.descent, lines.leading];
+
+        usable.contains(&width)
+            && usable.contains(&height)
+            && lines.ascent > 0.0
+            && parts.iter().all(|part| part.abs() <= MOST_TIMES_THE_SIZE)
     }
 
     pub fn is_coloured(&self) -> bool {

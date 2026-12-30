@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::{
@@ -37,6 +37,15 @@ pub(crate) struct Installed {
     pub is_monospaced: bool,
 }
 
+struct Wanted<'a> {
+    letters: Vec<u32>,
+    first: u32,
+    manner: Manner,
+    is_wide: bool,
+    is_in_colour: bool,
+    before: &'a [String],
+}
+
 #[derive(Debug, Default)]
 struct Coverage {
     ranges: Vec<(u32, u32)>,
@@ -49,6 +58,8 @@ pub struct Fonts {
     installed: Vec<Installed>,
     coverage: OnceLock<Vec<Coverage>>,
     read: Mutex<HashMap<(usize, Manner), Arc<Face>>>,
+    unreadable: Mutex<HashSet<usize>>,
+    passed_over: Mutex<HashSet<String>>,
     typefaces: Mutex<HashMap<(String, Styles), Weak<Faces>>>,
 }
 
@@ -136,6 +147,8 @@ impl Fonts {
             installed,
             coverage: OnceLock::new(),
             read: Mutex::default(),
+            unreadable: Mutex::default(),
+            passed_over: Mutex::default(),
             typefaces: Mutex::default(),
         }
     }
@@ -165,7 +178,11 @@ impl Fonts {
         FIRST
             .into_iter()
             .chain(self.preferences.proportional.iter().map(String::as_str))
-            .find_map(|family| self.typeface(family, &Styles::default())?.ok())
+            .find_map(|family| {
+                self.typeface(family, &Styles::default())?
+                    .inspect_err(|error| self.pass_over(family, error))
+                    .ok()
+            })
     }
 
     pub fn monospace(&self) -> Result<Typeface> {
@@ -173,21 +190,43 @@ impl Fonts {
     }
 
     pub fn monospace_in(&self, styles: &Styles) -> Result<Typeface> {
-        for family in &self.preferences.monospace {
-            if self.writes_letters(family)
-                && let Some(found) = self.typeface(family, styles)
-            {
-                return found;
-            }
-        }
-
-        self.installed
+        let preferred = self.preferences.monospace.iter().map(String::as_str);
+        let said_to_be = self
+            .installed
             .iter()
             .filter(|face| face.is_monospaced)
             .filter_map(|face| face.families.first())
-            .find(|family| self.writes_letters(family))
-            .and_then(|family| self.typeface(family, styles))
-            .ok_or(Error::NoMonospace)?
+            .map(String::as_str);
+
+        let mut tried = HashSet::new();
+        let mut first_failure = None;
+
+        for family in preferred.chain(said_to_be) {
+            if !tried.insert(family) || !self.writes_letters(family) {
+                continue;
+            }
+
+            match self.typeface(family, styles) {
+                Some(Ok(found)) => return Ok(found),
+
+                Some(Err(error)) => {
+                    self.pass_over(family, &error);
+                    first_failure.get_or_insert(error);
+                }
+
+                None => {}
+            }
+        }
+
+        Err(first_failure.unwrap_or(Error::NoMonospace))
+    }
+
+    fn pass_over(&self, family: &str, error: &Error) {
+        if self.passed_over.lock().insert(family.to_owned()) {
+            let error: &dyn std::error::Error = error;
+
+            tracing::info!(family, error, "passed over a font");
+        }
     }
 
     pub fn monospace_families(&self) -> Vec<&str> {
@@ -227,14 +266,50 @@ impl Fonts {
         before: &[String],
     ) -> Option<Arc<Face>> {
         let coverage = self.coverage.get_or_init(|| self.read_coverage());
-        let wants_colour = !letters.contains('\u{fe0e}')
+        let is_in_colour = !letters.contains('\u{fe0e}')
             && (letters.contains('\u{fe0f}') || letters.chars().any(is_an_emoji));
-        let wanted: Vec<u32> = letters
+        let letters: Vec<u32> = letters
             .chars()
             .filter(|letter| !is_ignorable(*letter))
             .map(u32::from)
             .collect();
-        let first = wanted.first()?;
+
+        let wanted = Wanted {
+            first: *letters.first()?,
+            letters,
+            manner,
+            is_wide,
+            is_in_colour,
+            before,
+        };
+
+        loop {
+            let (place, face) = self.best_for(&wanted, coverage)?;
+
+            if let Some(face) = self.read.lock().get(&(place, manner)) {
+                return Some(Arc::clone(face));
+            }
+
+            match Face::read(face, manner, Weights::default().of(manner)) {
+                Ok(read) => {
+                    let read = Arc::new(read);
+
+                    self.read.lock().insert((place, manner), Arc::clone(&read));
+                    return Some(read);
+                }
+
+                Err(error) => {
+                    let error: &dyn std::error::Error = &error;
+
+                    tracing::info!(error, "passed over a font");
+                    self.unreadable.lock().insert(place);
+                }
+            }
+        }
+    }
+
+    fn best_for(&self, wanted: &Wanted<'_>, coverage: &[Coverage]) -> Option<(usize, &Installed)> {
+        let unreadable = self.unreadable.lock();
 
         let (place, face, _) = self
             .installed
@@ -242,34 +317,31 @@ impl Fonts {
             .zip(coverage)
             .enumerate()
             .map(|(place, (face, coverage))| (place, face, coverage))
-            .filter(|(.., coverage)| coverage.has(*first))
+            .filter(|(place, _, coverage)| {
+                coverage.has(wanted.first) && !unreadable.contains(place)
+            })
             .min_by_key(|(_, face, coverage)| {
                 let missing = wanted
+                    .letters
                     .iter()
                     .filter(|letter| !coverage.has(**letter))
                     .count();
 
                 (
-                    coverage.is_coloured != wants_colour,
+                    coverage.is_coloured != wanted.is_in_colour,
                     missing,
-                    before
+                    wanted
+                        .before
                         .iter()
                         .position(|family| face.is_of(family))
-                        .unwrap_or(before.len()),
-                    !is_wide && face.is_wide(),
-                    self.rank(face, wants_colour),
-                    face.distance(manner, Weights::default()),
+                        .unwrap_or(wanted.before.len()),
+                    !wanted.is_wide && face.is_wide(),
+                    self.rank(face, wanted.is_in_colour),
+                    face.distance(wanted.manner, Weights::default()),
                 )
             })?;
 
-        if let Some(face) = self.read.lock().get(&(place, manner)) {
-            return Some(Arc::clone(face));
-        }
-
-        let face = Arc::new(Face::read(face, manner, Weights::default().of(manner)).ok()?);
-
-        self.read.lock().insert((place, manner), Arc::clone(&face));
-        Some(face)
+        Some((place, face))
     }
 
     pub fn learn_what_each_covers(&self) {
@@ -344,7 +416,14 @@ impl Fonts {
         }
 
         let read = match Face::read(plain, Manner::Plain, styles.weights.plain) {
-            Ok(read) => read,
+            Ok(read) if read.gives_a_cell_of_a_usable_size() => read,
+
+            Ok(_) => {
+                return Some(Err(Error::MetricsOutOfBounds {
+                    path: plain.path.clone(),
+                }));
+            }
+
             Err(error) => return Some(Err(error)),
         };
         let faces = Arc::new(Faces {
@@ -688,7 +767,8 @@ mod tests {
 
     use std::{
         env, fs,
-        path::PathBuf,
+        ops::Range,
+        path::{Path, PathBuf},
         process,
         sync::{Arc, OnceLock},
     };
@@ -917,6 +997,166 @@ mod tests {
         assert_eq!(taken("\u{a9}\u{fe0f}", true), "Coloured");
         assert_eq!(taken("\u{a9}\u{fe0e}", true), "Plain");
         assert_eq!(taken("\u{26a1}\u{fe0e}", false), "Coloured");
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn table_of(font: &[u8], tag: &[u8; 4]) -> Option<Range<usize>> {
+        let number = |at: usize| u32::from_be_bytes(font[at..at + 4].try_into().unwrap()) as usize;
+        let count = usize::from(u16::from_be_bytes([font[4], font[5]]));
+
+        (0..count)
+            .map(|place| 12 + 16 * place)
+            .find(|record| font[*record..][..4] == *tag)
+            .map(|record| number(record + 8)..number(record + 8) + number(record + 12))
+    }
+
+    fn claiming(font: &[u8], fields: &[(&[u8; 4], usize)], value: u16) -> Vec<u8> {
+        let mut damaged = font.to_vec();
+
+        for (tag, at) in fields {
+            if let Some(table) = table_of(font, tag) {
+                damaged[table][*at..*at + 2].copy_from_slice(&value.to_be_bytes());
+            }
+        }
+
+        damaged
+    }
+
+    fn with_every_advance(font: &[u8], advance: u16) -> Vec<u8> {
+        let header = table_of(font, b"hhea").unwrap();
+        let count = u16::from_be_bytes([font[header.start + 34], font[header.start + 35]]);
+        let fields: Vec<_> = (0..usize::from(count))
+            .map(|glyph| (b"hmtx", 4 * glyph))
+            .collect();
+
+        claiming(font, &fields, advance)
+    }
+
+    fn damaged_first(folder: &Path, damaged: &[u8], whole: &[u8]) -> Fonts {
+        let broken = folder.join("broken.ttf");
+        let sound = folder.join("whole.ttf");
+
+        fs::write(&broken, damaged).unwrap();
+        fs::write(&sound, whole).unwrap();
+
+        let mut fonts = Fonts {
+            installed: vec![installed_as("Broken", broken), installed_as("Whole", sound)],
+            ..Fonts::default()
+        };
+
+        fonts.preferences.monospace = vec!["Broken".to_owned(), "Whole".to_owned()];
+        fonts
+    }
+
+    #[test]
+    fn a_font_claiming_a_cell_no_size_could_use_is_passed_over_for_the_next() {
+        const UNITS_AN_EM: [(&[u8; 4], usize); 1] = [(b"head", 18)];
+        const HEIGHTS: [(&[u8; 4], usize); 8] = [
+            (b"hhea", 4),
+            (b"hhea", 6),
+            (b"hhea", 8),
+            (b"OS/2", 68),
+            (b"OS/2", 70),
+            (b"OS/2", 72),
+            (b"OS/2", 74),
+            (b"OS/2", 76),
+        ];
+
+        let Some(font) = a_font_found() else {
+            return;
+        };
+        let folder = scratch("claims");
+        let damages = [
+            ("no units an em", claiming(&font, &UNITS_AN_EM, 0)),
+            ("most units an em", claiming(&font, &UNITS_AN_EM, u16::MAX)),
+            ("no heights", claiming(&font, &HEIGHTS, 0)),
+            ("negative heights", claiming(&font, &HEIGHTS, u16::MAX)),
+            ("tallest heights", claiming(&font, &HEIGHTS, 0x7fff)),
+            ("no advances", with_every_advance(&font, 0)),
+            ("widest advances", with_every_advance(&font, u16::MAX)),
+        ];
+
+        for (damage, damaged) in damages {
+            let fonts = damaged_first(&folder, &damaged, &font);
+
+            assert_eq!(fonts.monospace().unwrap().family, "Whole", "{damage}");
+            assert!(
+                matches!(
+                    fonts.family("Broken"),
+                    Err(Error::MetricsOutOfBounds { .. })
+                ),
+                "{damage}"
+            );
+        }
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_font_cut_short_is_passed_over_or_read_and_never_more() {
+        let Some(font) = a_font_found() else {
+            return;
+        };
+        let folder = scratch("cut-short");
+        let header = table_of(&font, b"head").unwrap().start;
+
+        for length in [0, 3, 12, 40, header, font.len() / 3, font.len() / 2] {
+            let fonts = damaged_first(&folder, &font[..length], &font);
+
+            let taken = fonts.monospace().unwrap();
+
+            assert!(
+                taken.family == "Whole" || fonts.family("Broken").is_ok(),
+                "{length}"
+            );
+        }
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_first_failure_is_told_where_no_family_can_be_read() {
+        let Some(font) = a_font_found() else {
+            return;
+        };
+        let folder = scratch("none-readable");
+        let damaged = claiming(&font, &[(b"head", 18)], 0);
+
+        let fonts = damaged_first(&folder, &damaged, &damaged);
+
+        let failed = fonts.monospace();
+
+        assert!(matches!(
+            failed,
+            Err(Error::MetricsOutOfBounds { path }) if path.ends_with("broken.ttf")
+        ));
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_font_that_cannot_be_read_for_a_letter_is_passed_over_and_not_read_again() {
+        let Some(font) = a_font_found() else {
+            return;
+        };
+        let folder = scratch("unreadable");
+
+        let fonts = damaged_first(&folder, &font, &font);
+        let broken = fonts.installed[0].path.clone();
+
+        fonts.learn_what_each_covers();
+        fs::remove_file(&broken).unwrap();
+
+        let taken = fonts.covering("M", Manner::Plain, false, &[]).unwrap();
+
+        fs::write(&broken, &font).unwrap();
+
+        let again = fonts.covering("M", Manner::Plain, false, &[]).unwrap();
+
+        assert!(Arc::ptr_eq(&taken, &again));
+        assert!(fonts.read.lock().contains_key(&(1, Manner::Plain)));
+        assert!(!fonts.read.lock().contains_key(&(0, Manner::Plain)));
 
         fs::remove_dir_all(folder).unwrap();
     }

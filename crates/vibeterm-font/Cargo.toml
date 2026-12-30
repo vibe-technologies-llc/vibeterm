@@ -14,6 +14,7 @@ parking_lot.workspace = true
 skrifa.workspace = true
 swash.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 unicode-width.workspace = true
 vibeterm-core.workspace = true
 

@@ -60,6 +60,12 @@ paths:
 - **A monospace font is one that writes letters** (`Fonts::monospace`). Noto Color Emoji calls itself
   monospace and has digits, for its keycaps, so neither alone is believed. Every family fontconfig
   prefers is tried, in its order.
+- **A font that cannot be read is passed over for the next.** A family whose plain face fails, or claims a cell
+  outside what the size asked for allows (`gives_a_cell_of_a_usable_size`), is told of at info once and the next
+  is taken; the first failure is the error only where none is left. A face that fails when a letter is looked for
+  is remembered and not read again. Lines are no thicker than their cell.
+- **U+FE0E asks for a font without colour**, and U+FE0F and emoji for one with it. Where only the other kind has
+  the letter, it is drawn by that.
 - **`Atlas`** holds glyphs rasterized by `swash`, keyed by letter, manner and room. Coverage and colour (emoji)
   are pages apart. A full one drops the page least lately used, and with it the copies to it still waiting
   (`forget_what_was_put`), since those of one frame have no order between them.
