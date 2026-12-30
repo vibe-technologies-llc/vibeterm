@@ -4,6 +4,7 @@ mod manifests;
 mod packages;
 mod processor;
 mod rules;
+mod trained;
 
 use std::{
     collections::BTreeSet,

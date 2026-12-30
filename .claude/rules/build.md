@@ -109,6 +109,8 @@ handed to others is built for a baseline.
   too, with a profile of what the program does most. It builds the example `training` of the binary's crate to count, runs
   it and merges what it saw. Without an `llvm-profdata` of the compiler's own LLVM, a Vulkan device or a font it says so and
   builds as ever. A profile newer than what was trained is used again, so a DEB and a tarball train once.
+  - **Its flags go by `CARGO_ENCODED_RUSTFLAGS`**, since a path in `RUSTFLAGS` is parted at its spaces, and it wins
+    over `RUSTFLAGS`. It trains offline where the command it is given, or `CARGO_NET_OFFLINE`, says so.
   - **`training` is an example and not a bench**, since a bench is built to unwind and with the features of the tests, and
     a profile fits only the same crates built the same way.
   - **It runs the benches themselves**, so what matters has a bench. **All of it or nothing**: code that is linked and
