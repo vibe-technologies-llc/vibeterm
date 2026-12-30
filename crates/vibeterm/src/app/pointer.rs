@@ -643,7 +643,7 @@ impl App {
             .parted
             .dividers
             .get(place)
-            .map(|divider| divider.share_at(x, y));
+            .and_then(|divider| divider.held(divider.share_at(x, y)));
 
         if let Some(share) = share {
             self.tabs.focused_mut().split_mut().set_share(place, share);

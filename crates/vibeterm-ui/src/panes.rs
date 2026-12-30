@@ -1,6 +1,6 @@
 use crate::{
-    Along, Divider, Entrance, Glider, Icon, Ink, Landing, Measure, Moving, PaneId, Rect, Size,
-    Sketch, Split, State, Tab, Tint,
+    Along, Divider, Entrance, Glider, Icon, Ink, Landing, Measure, Moving, PaneId, Rect, Side,
+    Size, Sketch, Split, State, Tab, Tint,
     chrome::{draw_host, draw_name, draw_state, width_of_a_host},
     split::Parted,
 };
@@ -273,8 +273,18 @@ impl Landing {
     }
 }
 
-pub fn in_cards(split: &Split, body: Rect, measure: &Measure) -> Parted {
-    split.laid_out(one_card(body, measure), measure.of(AROUND))
+pub fn in_cards(split: &Split, body: Rect, least: (f32, f32), measure: &Measure) -> Parted {
+    split.laid_out_with_least(one_card(body, measure), measure.of(AROUND), least)
+}
+
+pub fn has_room_to_part(card: Rect, side: Side, least: (f32, f32), measure: &Measure) -> bool {
+    let (whole, least) = if side.is_across() {
+        (card.width, least.0)
+    } else {
+        (card.height, least.1)
+    };
+
+    whole >= 2.0 * least + measure.of(AROUND)
 }
 
 pub fn one_card(body: Rect, measure: &Measure) -> Rect {
@@ -347,7 +357,7 @@ mod tests {
         for is_filled in [true, false] {
             tab.is_filled_by_one = is_filled;
 
-            let parted = in_cards(tab.split(), BODY, &measure);
+            let parted = in_cards(tab.split(), BODY, (0.0, 0.0), &measure);
             let bars: Vec<PaneBar> = parted
                 .panes
                 .iter()
@@ -392,7 +402,7 @@ mod tests {
 
         let first = tab.panes()[0].id;
         let second = tab.panes()[1].id;
-        let parted = in_cards(tab.split(), BODY, &measure);
+        let parted = in_cards(tab.split(), BODY, (0.0, 0.0), &measure);
         let bars: Vec<PaneBar> = parted
             .panes
             .iter()

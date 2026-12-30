@@ -44,6 +44,9 @@ pub struct Divider {
     pub is_across: bool,
     pub rect: Rect,
     pub within: Rect,
+    share: f32,
+    least_share: f32,
+    most_share: f32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -281,41 +284,80 @@ impl Split {
         }
     }
 
-    pub fn nudge(&mut self, pane: PaneId, side: Side, by: f32) -> bool {
-        let Self::Two {
-            is_across,
-            share,
-            both,
-        } = self
+    pub fn nudge(&mut self, pane: PaneId, side: Side, by: f32, dividers: &[Divider]) -> bool {
+        let Some(divider) = self
+            .divider_of(pane, side.is_across(), 0)
+            .and_then(|place| dividers.get(place))
         else {
             return false;
         };
-        let Some(within) = both.iter_mut().find(|part| part.holds(pane)) else {
+        let by = if side.is_before() { -by } else { by };
+
+        let Some(share) = divider.held(divider.share + by) else {
             return false;
         };
 
-        if within.nudge(pane, side, by) {
-            return true;
-        }
-
-        if *is_across != side.is_across() {
-            return false;
-        }
-
-        let by = if side.is_before() { -by } else { by };
-
-        *share = (*share + by).clamp(LEAST_SHARE, 1.0 - LEAST_SHARE);
+        self.set_share(divider.place, share);
         true
     }
 
+    fn divider_of(&self, pane: PaneId, wanted: bool, place: usize) -> Option<usize> {
+        let Self::Two {
+            is_across, both, ..
+        } = self
+        else {
+            return None;
+        };
+        let [first, second] = &**both;
+
+        let within = if first.holds(pane) {
+            first.divider_of(pane, wanted, place + 1)
+        } else if second.holds(pane) {
+            second.divider_of(pane, wanted, place + 1 + first.count_dividers())
+        } else {
+            return None;
+        };
+
+        within.or((*is_across == wanted).then_some(place))
+    }
+
+    fn count_dividers(&self) -> usize {
+        match self {
+            Self::One(_) => 0,
+            Self::Two { both, .. } => 1 + both.iter().map(Self::count_dividers).sum::<usize>(),
+        }
+    }
+
+    fn lanes(&self, wanted: bool) -> usize {
+        match self {
+            Self::One(_) => 1,
+
+            Self::Two {
+                is_across, both, ..
+            } => {
+                let [first, second] = both.each_ref().map(|part| part.lanes(wanted));
+
+                if *is_across == wanted {
+                    first + second
+                } else {
+                    first.max(second)
+                }
+            }
+        }
+    }
+
     pub fn laid_out(&self, within: Rect, gap: f32) -> Parted {
+        self.laid_out_with_least(within, gap, (0.0, 0.0))
+    }
+
+    pub fn laid_out_with_least(&self, within: Rect, gap: f32, least: (f32, f32)) -> Parted {
         let mut parted = Parted::default();
 
-        self.lay_out(within, gap, &mut parted);
+        self.lay_out(within, gap, least, &mut parted);
         parted
     }
 
-    fn lay_out(&self, within: Rect, gap: f32, into: &mut Parted) {
+    fn lay_out(&self, within: Rect, gap: f32, least: (f32, f32), into: &mut Parted) {
         let (is_across, share, both) = match self {
             Self::One(pane) => {
                 into.panes.push((*pane, within));
@@ -329,14 +371,31 @@ impl Split {
             } => (*is_across, *share, both),
         };
         let [first, second] = &**both;
-        let whole = if is_across {
-            within.width
+        let (whole, least_length) = if is_across {
+            (within.width, least.0)
         } else {
-            within.height
+            (within.height, least.1)
         };
+        let room = (whole - gap).max(0.0);
 
-        let before = ((whole - gap) * share).round().max(0.0);
-        let after = (whole - gap - before).max(0.0);
+        let lanes = [first, second].map(|part| part.lanes(is_across) as f32);
+        let [first_least, second_least] = lanes.map(|lanes| lanes * (least_length + gap) - gap);
+
+        let has_room = first_least + second_least <= room;
+
+        let before = if has_room {
+            (room * share)
+                .round()
+                .min(room - second_least)
+                .max(first_least)
+        } else {
+            let [one, other] = lanes;
+
+            let each = (whole - (one + other - 1.0) * gap).max(0.0) / (one + other);
+
+            (one * each + (one - 1.0) * gap).round().min(room)
+        };
+        let after = room - before;
 
         let part = |from: f32, length: f32| {
             if is_across {
@@ -354,14 +413,29 @@ impl Split {
             }
         };
 
+        let laid = before / room.max(1.0);
+        let (least_share, most_share) = if has_room {
+            let least_share = first_least / room.max(1.0);
+
+            (
+                least_share,
+                (1.0 - second_least / room.max(1.0)).max(least_share),
+            )
+        } else {
+            (laid, laid)
+        };
+
         into.dividers.push(Divider {
             place: into.dividers.len(),
             is_across,
             rect: part(before, gap),
             within,
+            share: laid,
+            least_share,
+            most_share,
         });
-        first.lay_out(part(0.0, before), gap, into);
-        second.lay_out(part(before + gap, after), gap, into);
+        first.lay_out(part(0.0, before), gap, least, into);
+        second.lay_out(part(before + gap, after), gap, least, into);
     }
 }
 
@@ -384,6 +458,12 @@ impl Divider {
                 ..self.rect
             }
         }
+    }
+
+    pub fn held(&self, wanted: f32) -> Option<f32> {
+        let held = wanted.max(self.least_share).min(self.most_share);
+
+        (held != self.share).then_some(held)
     }
 
     pub fn share_at(&self, x: f32, y: f32) -> f32 {
@@ -510,14 +590,101 @@ mod tests {
 
         split.set_share(down.place, down.share_at(700.0, 190.0));
 
+        let dividers = |split: &Split| split.laid_out(WHOLE, 1.0).dividers;
+
         let height = |split: &Split| split.laid_out(WHOLE, 1.0).panes[1].1.height;
 
         assert_eq!(height(&split), 150.0);
-        assert!(split.nudge(below, Side::Below, 0.25));
+        assert!(split.nudge(below, Side::Below, 0.25, &dividers(&split)));
         assert!(height(&split) > 290.0);
-        assert!(split.nudge(above, Side::Left, 0.1));
+        assert!(split.nudge(above, Side::Left, 0.1, &dividers(&split)));
         assert!(split.laid_out(WHOLE, 1.0).panes[0].1.width < 410.0);
-        assert!(!split.nudge(left, Side::Above, 0.1));
+        assert!(!split.nudge(left, Side::Above, 0.1, &dividers(&split)));
+    }
+
+    const LEAST: (f32, f32) = (100.0, 60.0);
+
+    #[test]
+    fn a_smaller_window_holds_each_pane_to_its_least_and_keeps_the_shares() {
+        let (mut split, _) = three();
+
+        split.set_share(0, 0.1);
+
+        let kept = split.clone();
+        let narrow = Rect::new(0.0, 0.0, 301.0, 201.0);
+
+        let held = split.laid_out_with_least(narrow, 1.0, LEAST);
+        let grown = split.laid_out_with_least(WHOLE, 1.0, LEAST);
+
+        assert_eq!(held.panes[0].1.width, LEAST.0);
+        assert_eq!(held.panes[1].1.width, 200.0);
+        assert_eq!(grown.panes[0].1.width, 100.0);
+        assert_eq!(split, kept);
+    }
+
+    #[test]
+    fn panes_without_room_for_all_share_what_there_is_evenly() {
+        let panes = [(); 3].map(|()| PaneId::another());
+        let mut split = Split::One(panes[0]);
+
+        split.join(panes[0], Side::Right, Split::One(panes[1]));
+        split.join(panes[1], Side::Right, Split::One(panes[2]));
+        split.set_share(0, 0.9);
+
+        for width in [152.0, 2.0, 1.0, 0.0] {
+            let parted = split.laid_out_with_least(Rect::new(0.0, 0.0, width, 201.0), 1.0, LEAST);
+            let widths: Vec<f32> = parted.panes.iter().map(|(_, rect)| rect.width).collect();
+
+            assert!(widths.iter().all(|pane| *pane >= 0.0), "{widths:?}");
+            assert!(
+                parted
+                    .dividers
+                    .iter()
+                    .all(|divider| divider.held(0.5).is_none())
+            );
+
+            if width == 152.0 {
+                assert_eq!(widths, [50.0; 3]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_divider_stops_where_a_pane_is_at_its_least() {
+        let (mut split, [left, _, below]) = three();
+        let dividers = |split: &Split| split.laid_out_with_least(WHOLE, 1.0, LEAST).dividers;
+
+        let across = dividers(&split)[0];
+
+        split.set_share(0, across.held(across.share_at(0.0, 0.0)).unwrap());
+
+        let width = |split: &Split| split.laid_out(WHOLE, 1.0).panes[0].1.width;
+
+        assert_eq!(width(&split), LEAST.0);
+        assert!(!split.nudge(left, Side::Left, 0.04, &dividers(&split)));
+
+        let down = dividers(&split)[1];
+
+        split.set_share(1, down.held(down.share_at(0.0, 9000.0)).unwrap());
+
+        let heights = |split: &Split| split.laid_out(WHOLE, 1.0).panes[2].1.height;
+
+        assert_eq!(heights(&split), LEAST.1);
+        assert!(!split.nudge(below, Side::Below, 0.04, &dividers(&split)));
+    }
+
+    #[test]
+    fn a_key_that_cannot_move_a_held_divider_leaves_the_share_as_it_was_set() {
+        let (mut split, [left, ..]) = three();
+
+        split.set_share(0, 0.1);
+
+        let kept = split.clone();
+        let narrow = Rect::new(0.0, 0.0, 301.0, 201.0);
+        let dividers = split.laid_out_with_least(narrow, 1.0, LEAST).dividers;
+
+        assert!(!split.nudge(left, Side::Left, 0.04, &dividers));
+        assert_eq!(split, kept);
     }
 
     #[test]

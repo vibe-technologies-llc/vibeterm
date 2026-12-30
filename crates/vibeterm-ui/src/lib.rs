@@ -31,7 +31,10 @@ pub use crate::{
         Renamed, Room, Search, Searched, Secret,
     },
     panel::{Around, Asked, Knob, Panel, Section, Told, icon_of_an_item, knobs, wearing},
-    panes::{CARD_RADIUS, PaneBar, PanePart, Panes, draw_what_is_pulled, in_cards, one_card},
+    panes::{
+        CARD_RADIUS, PaneBar, PanePart, Panes, draw_what_is_pulled, has_room_to_part, in_cards,
+        one_card,
+    },
     progress::{Meter, Track},
     reading::{OutOfSight, Reading, ReadingPart},
     scrollbar::{Position, Scrollbar, Stirred},

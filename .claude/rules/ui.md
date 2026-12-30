@@ -31,6 +31,9 @@ paths:
 - **A card is named by a bar at its top** (`PaneBar`): the state, what runs and where, and buttons to fill the tab and to
   close, seen where the pointer or the keys are. It is what a pane is dragged by. The gap between two cards is pulled to
   move it, and shows a grip under the pointer.
+- **A pane has a least size** (`least_pane`): its bar and a few cells. Only where there is room for two is one split
+  (`has_room_beside`), and a divider stops there, pulled or moved by keys. A window that shrinks leaves the shares as
+  they were set and holds only what is laid out (`laid_out_with_least`); where not all have room they share it evenly.
 - **What is dragged shows where it lands** (`Landing`): beside a pane near one of its edges (`Side::nearest`), and in the
   middle nothing for a window, which is only being moved, or another pane's place for a pane. The panes make way while it
   is held, and a pane held goes to its place itself, over the others. A tab torn out passes the edge under the strip, so

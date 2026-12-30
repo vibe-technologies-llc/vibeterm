@@ -1,6 +1,9 @@
+use std::num::NonZeroU16;
+
 use vibeterm_core::{CellSize, GridSize, PixelSize};
 use vibeterm_ui::{
-    Chrome, ChromeLook, Measure, PaneBar, PaneId, Parted, Rect, Room, Tab, Tabs, in_cards, one_card,
+    Chrome, ChromeLook, Measure, PaneBar, PaneId, Parted, Rect, Room, Side, Tab, Tabs,
+    has_room_to_part, in_cards, one_card,
 };
 use vibeterm_wayland::{Can, Margins, SCALE_ONE, Sides, States};
 
@@ -9,6 +12,8 @@ const GRIP: u32 = 8;
 const CORNER: f64 = 18.0;
 const EDGE: f32 = 2.0;
 const UNDER_A_NAME: f32 = 2.0;
+const LEAST_COLUMNS: u16 = 8;
+const LEAST_ROWS: u16 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Extent {
@@ -192,6 +197,7 @@ pub struct Layout {
     pub places: Vec<Place>,
     pub margin: f32,
     pub cell: CellSize,
+    pub least: (f32, f32),
 }
 
 impl Layout {
@@ -215,6 +221,7 @@ impl Layout {
         let body = if has_tabs_shown { around } else { window };
 
         let tab = tabs.focused();
+        let least = least_pane(cell, arranged, measure);
         let whole = |rect: Rect| Parted {
             panes: vec![(tab.focused(), rect)],
             dividers: Vec::new(),
@@ -225,7 +232,7 @@ impl Layout {
         } else if tab.is_filled_by_one {
             whole(one_card(body, measure))
         } else {
-            in_cards(tab.split(), body, measure)
+            in_cards(tab.split(), body, least, measure)
         };
 
         let margin = arranged.margin(measure);
@@ -279,7 +286,25 @@ impl Layout {
             bars,
             margin,
             cell,
+            least,
         }
+    }
+
+    pub fn has_room_beside(&self, pane: PaneId, side: Side, measure: &Measure) -> bool {
+        let card = self
+            .parted
+            .panes
+            .iter()
+            .find(|(id, _)| *id == pane)
+            .map(|(_, rect)| {
+                if self.has_cards() {
+                    *rect
+                } else {
+                    one_card(self.body, measure)
+                }
+            });
+
+        card.is_some_and(|card| has_room_to_part(card, side, self.least, measure))
     }
 
     pub fn has_cards(&self) -> bool {
@@ -360,7 +385,7 @@ impl Layout {
             return vec![(tab.focused(), grid)];
         }
 
-        let parted = in_cards(tab.split(), self.body, measure);
+        let parted = in_cards(tab.split(), self.body, self.least, measure);
         let filled = tab
             .is_filled_by_one
             .then(|| (tab.focused(), one_card(self.body, measure)));
@@ -390,6 +415,23 @@ impl Layout {
             })
             .collect()
     }
+}
+
+fn least_pane(cell: CellSize, arranged: &Arranged, measure: &Measure) -> (f32, f32) {
+    let padding = measure.of(f32::from(arranged.padding));
+    let top = padding.min(measure.of(UNDER_A_NAME));
+    let edge = measure.of(EDGE);
+
+    let text = GridSize {
+        columns: NonZeroU16::MIN.saturating_add(LEAST_COLUMNS - 1),
+        rows: NonZeroU16::MIN.saturating_add(LEAST_ROWS - 1),
+    }
+    .in_pixels(cell);
+
+    (
+        (text.width as f32 + arranged.margin(measure) + padding + 2.0 * edge).ceil(),
+        (text.height as f32 + PaneBar::height(measure) + top + padding + edge).ceil(),
+    )
 }
 
 #[cfg(test)]
@@ -548,6 +590,88 @@ mod tests {
         assert_eq!(one.places[0].pane, right);
         assert!(one.places[0].grid.columns > b.grid.columns);
         assert_eq!(one.place_of(left), None);
+    }
+
+    #[test]
+    fn a_pane_has_room_beside_it_only_for_two_of_the_least_size() {
+        let measure = measure(1.0);
+        let arranged = Arranged {
+            padding: 8,
+            has_marks: true,
+            has_the_panel: false,
+        };
+        let tabs = Tabs::with_one("one".to_owned());
+        let pane = tabs.focused().focused();
+
+        let laid_out = |width: u32, height: u32| {
+            let extent = Extent {
+                width,
+                height,
+                ..floating(120)
+            };
+
+            Layout::of(
+                &extent,
+                &tabs,
+                &measure,
+                CELL,
+                &arranged,
+                extent.chrome_look(),
+            )
+        };
+
+        let roomy = laid_out(800, 500);
+        let cramped = laid_out(200, 160);
+
+        for side in [Side::Right, Side::Below] {
+            assert!(roomy.has_room_beside(pane, side, &measure));
+            assert!(!cramped.has_room_beside(pane, side, &measure));
+        }
+    }
+
+    #[test]
+    fn panes_in_a_window_of_any_size_keep_their_bar_and_a_cell() {
+        let measure = measure(1.0);
+        let arranged = Arranged {
+            padding: 8,
+            has_marks: true,
+            has_the_panel: false,
+        };
+        let mut tabs = Tabs::with_one("left".to_owned());
+
+        let left = tabs.focused().focused();
+        let other = Tab::of(Pane::new("right".to_owned()));
+
+        tabs.focused_mut().join(other, left, Side::Below);
+        tabs.focused_mut().split_mut().set_share(0, 0.1);
+
+        for height in [500, 320, 260] {
+            let extent = Extent {
+                height,
+                ..floating(120)
+            };
+            let layout = Layout::of(
+                &extent,
+                &tabs,
+                &measure,
+                CELL,
+                &arranged,
+                extent.chrome_look(),
+            );
+            let rows: Vec<u16> = layout
+                .places
+                .iter()
+                .map(|place| place.grid.rows.get())
+                .collect();
+            let told: Vec<u16> = layout
+                .grids_of(tabs.focused(), &measure, &arranged)
+                .iter()
+                .map(|(_, grid)| grid.rows.get())
+                .collect();
+
+            assert!(rows.iter().all(|rows| *rows >= 2), "{height}: {rows:?}");
+            assert_eq!(rows, told);
+        }
     }
 
     #[test]

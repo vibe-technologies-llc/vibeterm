@@ -9,8 +9,6 @@ use vibeterm_ui::{
 use super::{App, Moved, NAME, OpenKind, carrying::Grip, pointer::Pull};
 use crate::{folders::KnownFolder, remote::Connection};
 
-const LEAST_COLUMNS: u16 = 8;
-const LEAST_ROWS: u16 = 2;
 const A_NUDGE: f32 = 0.04;
 const MOVES_AFTER: f32 = 4.0;
 const LEAVES_AFTER: f32 = 28.0;
@@ -39,7 +37,7 @@ impl App {
     ) {
         let beside = self.focused_pane();
 
-        if !self.has_room_beside(beside, side) {
+        if !self.layout.has_room_beside(beside, side, &self.measure) {
             self.say_briefly("There is no room for another pane");
             return;
         }
@@ -60,7 +58,7 @@ impl App {
     ) {
         let beside = self.focused_pane();
 
-        if !self.has_room_beside(beside, side) {
+        if !self.layout.has_room_beside(beside, side, &self.measure) {
             self.say_briefly("There is no room for another pane");
             return;
         }
@@ -93,16 +91,6 @@ impl App {
                 self.say_what_failed(&error);
             }
         }
-    }
-
-    fn has_room_beside(&self, pane: PaneId, side: Side) -> bool {
-        self.layout.place_of(pane).is_some_and(|place| {
-            if side.is_across() {
-                place.grid.columns.get() >= 2 * LEAST_COLUMNS
-            } else {
-                place.grid.rows.get() >= 2 * LEAST_ROWS + 2
-            }
-        })
     }
 
     pub(super) fn focus_pane(&mut self, pane: PaneId) {
@@ -155,12 +143,14 @@ impl App {
 
     pub(super) fn nudge_the_divider(&mut self, side: Side) {
         let pane = self.focused_pane();
+        let split = self.tabs.focused().split();
+        let dividers = in_cards(split, self.layout.body, self.layout.least, &self.measure).dividers;
 
         if self
             .tabs
             .focused_mut()
             .split_mut()
-            .nudge(pane, side, A_NUDGE)
+            .nudge(pane, side, A_NUDGE, &dividers)
         {
             self.is_stale = true;
             self.record_dirty = true;
@@ -429,7 +419,7 @@ impl App {
                 lands
             }
         };
-        let parted = in_cards(&split, self.layout.body, &self.measure);
+        let parted = in_cards(&split, self.layout.body, self.layout.least, &self.measure);
 
         let (_, at) = *parted.panes.iter().find(|(pane, _)| *pane == lands)?;
 
