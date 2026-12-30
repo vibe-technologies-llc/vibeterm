@@ -47,6 +47,7 @@ impl App {
 
         self.leave_the_naming();
         self.leave_the_search();
+        self.let_go_of_what_is_held();
         self.panel = Some(self.panel_aside.take().unwrap_or_default());
         self.lay_out();
         self.pointer.forget();
@@ -55,6 +56,8 @@ impl App {
     }
 
     pub(super) fn leave_the_settings(&mut self) {
+        self.let_go_of_what_is_held();
+
         let asked = self.with_the_panel(Panel::let_go);
 
         self.do_what_is_asked(asked.unwrap_or_default());
@@ -68,6 +71,8 @@ impl App {
     }
 
     pub(super) fn close_the_settings(&mut self) {
+        self.let_go_of_what_is_held();
+
         if self.panel.take().or(self.panel_aside.take()).is_none() {
             return;
         }

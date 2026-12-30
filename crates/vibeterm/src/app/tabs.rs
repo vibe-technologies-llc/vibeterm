@@ -542,6 +542,7 @@ impl App {
     }
 
     pub(super) fn after_a_change_of_tab(&mut self) {
+        self.let_go_of_what_is_held();
         self.leave_the_settings();
         self.leave_the_menu();
         self.leave_the_palette();
@@ -549,7 +550,6 @@ impl App {
         self.leave_the_search();
         self.composing.clear();
         self.labels = None;
-        self.release_held_buttons();
         self.pointer.forget();
         self.resized_at = None;
         self.is_stale = true;

@@ -113,6 +113,18 @@ enum Holding {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LetGo {
+    Nothing,
+    Buttons {
+        pane: PaneId,
+        buttons: HeldButtons,
+        last_at: (Position, u32, u32),
+    },
+    Pane,
+    Slider,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Press {
     at: u32,
@@ -185,8 +197,45 @@ impl Pointer {
         self.sought = None;
         self.told_at = None;
         self.scrolls_at = None;
+        self.steps_at = None;
         self.may_move_the_cursor = false;
         self.unscrolled = (0.0, 0.0);
+    }
+
+    fn let_go(&mut self) -> Option<LetGo> {
+        let holding = self.holding.take()?;
+
+        match holding {
+            Holding::Selecting => {
+                self.scrolls_at = None;
+                self.may_move_the_cursor = false;
+                Some(LetGo::Nothing)
+            }
+
+            Holding::Told {
+                pane,
+                buttons,
+                last_at,
+            } => {
+                self.told_at = None;
+                Some(LetGo::Buttons {
+                    pane,
+                    buttons,
+                    last_at,
+                })
+            }
+
+            Holding::Tab(_) | Holding::Divider(_) | Holding::Scrollbar | Holding::Chrome { .. } => {
+                Some(LetGo::Nothing)
+            }
+
+            Holding::Pane(_) => Some(LetGo::Pane),
+
+            Holding::Slider => {
+                self.steps_at = None;
+                Some(LetGo::Slider)
+            }
+        }
     }
 }
 
@@ -206,7 +255,7 @@ impl App {
             Pointed::Lifted => self.let_go_of_the_scroll(),
 
             Pointed::Left => {
-                self.release_held_buttons();
+                self.let_go_of_what_is_held();
                 self.clear_hover();
             }
         }
@@ -383,26 +432,8 @@ impl App {
                 self.clear_hover();
             }
 
-            TouchAction::Cancel => self.clear_hover(),
-
-            TouchAction::CancelSelect => {
-                if self.pointer.holding == Some(Holding::Selecting) {
-                    if let Some(shell) = self.shell() {
-                        shell.terminal().select_nothing();
-                        self.stage.touched(shell.pane);
-                    }
-
-                    self.pointer.holding = None;
-                    self.pointer.scrolls_at = None;
-                }
-
-                self.clear_hover();
-            }
-
-            TouchAction::CancelDrag => {
-                self.with_the_panel(Panel::let_go);
-                self.pointer.forget();
-                self.pointer.steps_at = None;
+            TouchAction::Cancel | TouchAction::CancelSelect | TouchAction::CancelDrag => {
+                self.let_go_of_what_is_held();
                 self.clear_hover();
             }
         }
@@ -1351,18 +1382,34 @@ impl App {
         self.pointer.scrolls_at = Some(now + SCROLLS_EVERY);
     }
 
-    pub(super) fn release_held_buttons(&mut self) {
-        if let Some(Holding::Told {
-            pane,
-            buttons,
-            last_at,
-        }) = self.pointer.holding
-        {
-            self.pointer.holding = None;
-            self.pointer.told_at = None;
+    pub(super) fn let_go_of_what_is_held(&mut self) {
+        let Some(let_go) = self.pointer.let_go() else {
+            return;
+        };
 
-            for button in buttons.iter() {
-                self.tell_at(pane, MouseAction::Release(button), last_at);
+        self.is_stale = true;
+
+        match let_go {
+            LetGo::Nothing => {}
+
+            LetGo::Buttons {
+                pane,
+                buttons,
+                last_at,
+            } => {
+                for button in buttons.iter() {
+                    self.tell_at(pane, MouseAction::Release(button), last_at);
+                }
+            }
+
+            LetGo::Pane => {
+                self.landing = None;
+            }
+
+            LetGo::Slider => {
+                let asked = self.with_the_panel(Panel::let_go);
+
+                self.do_what_is_asked(asked.unwrap_or_default());
             }
         }
     }
@@ -1371,7 +1418,7 @@ impl App {
         if let Some(Holding::Told { pane, .. }) = self.pointer.holding
             && panes.contains(&pane)
         {
-            self.release_held_buttons();
+            self.let_go_of_what_is_held();
         }
     }
 
@@ -1742,9 +1789,95 @@ fn told(button: PointerButton) -> Button {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
+    use vibeterm_core::Position;
+    use vibeterm_ui::{PaneId, TabId};
     use vibeterm_vt::Button;
 
-    use super::{HeldButtons, whole};
+    use super::{Grip, HeldButtons, Holding, LetGo, Pointer, Pull, whole};
+
+    #[test]
+    fn letting_go_of_each_holding_leaves_the_right_state_and_does_nothing_again() {
+        let now = Instant::now();
+        let pane = PaneId::another();
+        let tab = TabId::another();
+        let last_at = (Position { row: 2, column: 3 }, 16, 32);
+        let buttons = HeldButtons::of(Button::Left);
+
+        let cases = [
+            (Holding::Selecting, LetGo::Nothing, false, true),
+            (
+                Holding::Told {
+                    pane,
+                    buttons,
+                    last_at,
+                },
+                LetGo::Buttons {
+                    pane,
+                    buttons,
+                    last_at,
+                },
+                true,
+                true,
+            ),
+            (
+                Holding::Tab(Grip {
+                    tab,
+                    pressed: (10.0, 10.0),
+                    within: (4.0, 4.0),
+                    is_pulled: true,
+                }),
+                LetGo::Nothing,
+                true,
+                true,
+            ),
+            (
+                Holding::Pane(Pull {
+                    pane,
+                    pressed: (20.0, 20.0),
+                    is_pulled: true,
+                }),
+                LetGo::Pane,
+                true,
+                true,
+            ),
+            (Holding::Divider(0), LetGo::Nothing, true, true),
+            (Holding::Slider, LetGo::Slider, true, false),
+            (Holding::Scrollbar, LetGo::Nothing, true, true),
+            (
+                Holding::Chrome { x: 5.0, y: 6.0 },
+                LetGo::Nothing,
+                true,
+                true,
+            ),
+        ];
+
+        for (holding, expected, keeps_scroll, keeps_step) in cases {
+            let mut pointer = Pointer {
+                holding: Some(holding),
+                told_at: Some(last_at),
+                scrolls_at: Some(now),
+                steps_at: Some(now),
+                may_move_the_cursor: true,
+                ..Pointer::default()
+            };
+
+            assert_eq!(pointer.let_go(), Some(expected));
+            assert_eq!(pointer.holding, None);
+            assert_eq!(pointer.pulled(), None);
+            assert_eq!(pointer.pulled_pane(), None);
+            assert!(!pointer.is_pulling_a_divider());
+            assert_eq!(pointer.scrolls_at.is_some(), keeps_scroll);
+            assert_eq!(pointer.steps_at.is_some(), keeps_step);
+            assert_eq!(pointer.may_move_the_cursor, keeps_scroll);
+            assert_eq!(
+                pointer.told_at.is_some(),
+                !matches!(holding, Holding::Told { .. })
+            );
+            assert_eq!(pointer.let_go(), None);
+        }
+    }
 
     #[test]
     fn small_moves_add_up_to_whole_lines_and_a_turn_starts_afresh() {
