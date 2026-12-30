@@ -21,12 +21,6 @@ its mending.
 
 What is drawn:
 
-- [S] In a see-through window the padding of a full-screen program is as see-through as its cells (`draw_around_the_cells`), and
-  a split pane with a ground of its own by OSC 11 is not painted twice.
-- [S] A frame that `MOST_TRIES` could not settle is not left on screen with letters of a page that was emptied, and a picture
-  left out at `MOST_PICTURES` is drawn without waiting for the next change.
-- [S] Waiting too long for an image (`TIMEOUT`, `NOT_READY`) does not build the swapchain again.
-- [S] A block cursor over a placeholder draws no letter there, as the rows do not.
 - [S] U+FE0E asks for a letter without colour when another font is looked for too (`Fonts::covering`).
 - [S] A font that is damaged or cannot be read is passed over for the next (`monospace_in`, `covering`), and what it claims is
   bounded: the size of a cell, of a picture in it, and of a face taken out of a collection.
