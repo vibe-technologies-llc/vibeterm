@@ -43,8 +43,8 @@ paths:
 - **`Chrome`** is the strip above: the tabs and the window's buttons. It says which `Part` is under a point. Nothing
   that opens for a while changes the size of the terminal.
 - **A tab is one `State`**, worked out from its mark and its work, and its sign shows it. A title
-  has its middle cut, since a path differs at its end. A tab has a least width where there is room, and the focused one
-  always shows what closes it. A tab dragged is under the pointer (`Chrome::hold`) and the others make way.
+  has its middle cut, since a path differs at its end. Every tab is as wide as any other, whatever it says, so that
+  a title or a share that changes moves none of them. Together they narrow where there is no room, and the focused one always shows what closes it. A tab dragged is under the pointer (`Chrome::hold`) and the others make way.
 - **The focused tab is the terminal's own ground**, joined to it in one shape (`Moving::Joined`), and the
   others are as the settings say (`TabStyle`): each on a ground of its own, or words on the strip with a line between two of
   them (`draw_what_parts`). On grounds the shape does not go from tab to tab, which would have it cross those between: it fades in where it is wanted (`MarkOfATab`), over the grounds and under the names. The line is within its tab, since what moves with a tab is cut at its sides. A split tab shows its panes as a map, each in the colour of its state.

@@ -733,20 +733,40 @@ mod tests {
     }
 
     #[test]
-    fn a_tab_with_a_short_name_is_as_wide_focused_or_not() {
-        let mut tabs = Tabs::with_one("~".to_owned());
+    fn a_tab_stays_where_it_is_whatever_the_others_say_and_whichever_is_open() {
+        for (count, width) in [(3, 1140.0), (6, 1140.0), (14, 1140.0)] {
+            let mut tabs = many(count);
 
-        let first = tabs.focused().id;
+            let ids: Vec<TabId> = tabs.open().iter().map(|tab| tab.id).collect();
+            let window = Rect { width, ..WINDOW };
+            let places = |tabs: &Tabs| -> Vec<Rect> {
+                let chrome = chrome(tabs, window, LOOK);
 
-        tabs.open_beside_the_focused(tab("~"));
+                chrome.tabs.iter().map(|placed| placed.rect).collect()
+            };
 
-        let width_of_the_first =
-            |tabs: &Tabs| chrome(tabs, WINDOW, LOOK).tab_rect(first).unwrap().width;
-        let behind = width_of_the_first(&tabs);
+            tabs.focus(ids[1]);
 
-        tabs.focus(first);
+            let before = places(&tabs);
 
-        assert_eq!(width_of_the_first(&tabs), behind);
+            let first = pane_of(&mut tabs, ids[0]);
+
+            first.name = Name::of("cargo build with a long title", "fish", "here");
+            first.working = Working::Somewhat(66);
+            first.host = Host::of("box", "me@box");
+
+            assert_eq!(places(&tabs), before, "{count}");
+
+            if before[0].width >= 110.0 {
+                tabs.focus(ids[0]);
+
+                assert_eq!(places(&tabs), before, "{count}");
+            }
+        }
+
+        let alone = chrome(&many(1), WINDOW, LOOK);
+
+        assert_eq!(alone.tabs[0].rect.width, 230.0);
     }
 
     #[test]

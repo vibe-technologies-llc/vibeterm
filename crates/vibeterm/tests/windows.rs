@@ -724,7 +724,7 @@ fn typing_in_all_sends_to_both_panes_and_leaves_out_a_hidden_password_both_ways(
 
 #[test]
 fn a_tab_dragged_out_is_a_window_and_dragged_back_a_tab_again() {
-    const SECOND_TAB: (i32, i32) = (160, 22);
+    const SECOND_TAB: (i32, i32) = (300, 22);
     const FIRST_TAB: (i32, i32) = (40, 22);
 
     let Some(mut hosted) = Hosted::with_a_shell() else {
@@ -769,7 +769,7 @@ fn a_tab_dragged_out_is_a_window_and_dragged_back_a_tab_again() {
 
 #[test]
 fn a_tab_let_go_of_right_under_the_strip_is_a_window_and_splits_nothing() {
-    const SECOND_TAB: (i32, i32) = (160, 22);
+    const SECOND_TAB: (i32, i32) = (300, 22);
     const RIGHT_UNDER_THE_STRIP: (i32, i32) = (300, 100);
 
     let Some(mut hosted) = Hosted::with_a_shell() else {

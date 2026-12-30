@@ -240,6 +240,11 @@ impl Measure {
         }
 
         let start = self.fitted_as(Size::Plain, is_bold, text, width * 0.4);
+
+        if start.chars().count() < 2 {
+            return self.fitted_as(Size::Plain, is_bold, text, width);
+        }
+
         let mut places: Vec<usize> = text.char_indices().map(|(place, _)| place).collect();
 
         places.push(text.len());
@@ -375,6 +380,7 @@ pub mod tests {
 
         assert_eq!(fitted, "me@…y/down");
         assert_eq!(measure().fitted_at_both_ends("short", 50.0, false), "short");
+        assert_eq!(measure().fitted_at_both_ends("fish", 31.0, false), "fi…");
         assert!(
             measure().width_of(&measure().fitted_at_both_ends("漢字漢字漢字", 70.0, false)) <= 70.0
         );

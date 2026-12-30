@@ -19,9 +19,9 @@ const GAP: f32 = 2.0;
 const INSET: f32 = 2.0;
 const PARTING: f32 = 18.0;
 const LEAST_TO_MOVE_BY: f32 = 60.0;
-const WIDEST: f32 = 260.0;
+const WIDTH: f32 = 230.0;
 const NARROWEST: f32 = 34.0;
-const NARROWEST_WITH_ROOM: f32 = 110.0;
+const NARROWEST_OPEN: f32 = 110.0;
 const LEFT: f32 = 10.0;
 const RIGHT: f32 = 10.0;
 const BETWEEN: f32 = 7.0;
@@ -141,96 +141,29 @@ fn place_of_what_is_open(tabs: &Tabs, look: ChromeLook) -> usize {
     }
 }
 
-fn wanted_by_the_settings(is_open: bool, measure: &Measure) -> f32 {
-    let around = measure.of(LEFT + STATE + BETWEEN + RIGHT);
-
-    (around + measure.width_of(SETTINGS) + room_to_close(is_open, measure))
-        .max(measure.of(NARROWEST_WITH_ROOM))
-        .ceil()
-}
-
-fn room_to_close(is_open: bool, measure: &Measure) -> f32 {
-    if is_open {
-        measure.of(CLOSING + 2.0)
-    } else {
-        0.0
-    }
-}
-
 fn widths(tabs: &Tabs, room: f32, measure: &Measure, look: ChromeLook) -> Vec<f32> {
-    let gap = measure.of(GAP);
-    let least = measure.of(NARROWEST);
-    let focused = place_of_what_is_open(tabs, look);
-    let settings = look
-        .has_the_settings
-        .then(|| wanted_by_the_settings(look.is_in_the_settings, measure));
+    let count = tabs.open().len() + usize::from(look.has_the_settings);
+    let open = place_of_what_is_open(tabs, look);
+    let least_open = measure.of(NARROWEST_OPEN).min(room);
 
-    let wanted: Vec<f32> = tabs
-        .open()
-        .iter()
-        .enumerate()
-        .map(|(place, tab)| wanted(tab, place == focused, measure, look))
-        .chain(settings)
-        .collect();
+    let room = (room - measure.of(GAP) * (count - 1) as f32).max(least_open);
+    let share = (room / count as f32).floor().min(measure.of(WIDTH));
 
-    let gaps = gap * (wanted.len() - 1) as f32;
-    let others: f32 = wanted.iter().sum::<f32>() - wanted[focused];
-    let left = (room - gaps - wanted[focused]).max(0.0);
-
-    if others <= left {
-        return wanted;
+    if share >= least_open || count == 1 {
+        return vec![share; count];
     }
 
-    let share = left / others;
+    let others = ((room - least_open) / (count - 1) as f32)
+        .floor()
+        .max(measure.of(NARROWEST));
 
-    wanted
-        .into_iter()
-        .enumerate()
-        .map(|(place, width)| {
-            if place == focused {
-                width.min(room)
-            } else {
-                (width * share).floor().max(least)
-            }
-        })
+    (0..count)
+        .map(|place| if place == open { least_open } else { others })
         .collect()
 }
 
 fn host_told(tab: &Tab, look: ChromeLook) -> Option<&Host> {
     tab.host().filter(|_| look.tells_hosts)
-}
-
-fn wanted(tab: &Tab, is_focused: bool, measure: &Measure, look: ChromeLook) -> f32 {
-    let percent = match tab.state() {
-        State::Running(percent) => {
-            measure.width_of(&format!("{percent}%")) + measure.of(PERCENT_ASIDE)
-        }
-
-        _ => 0.0,
-    };
-    let closing = room_to_close(is_focused, measure);
-    let together = if tab.is_typing_in_all() {
-        measure.of(14.0 + 5.0)
-    } else {
-        0.0
-    };
-    let host = host_told(tab, look);
-    let chip = host.map_or(0.0, |host| {
-        width_of_a_host(host, measure) + measure.of(BETWEEN)
-    });
-    let name = host.map_or_else(|| tab.name().clone(), |host| tab.name_beside(host));
-
-    let around = measure.of(LEFT + width_of_a_sign(tab) + BETWEEN + RIGHT) + together + chip;
-    let folder = name.folder.as_ref().map_or(0.0, |folder| {
-        measure.width_of(folder) + measure.of(BEFORE_A_FOLDER)
-    });
-
-    (around + measure.width_of(&name.what) + folder + percent + closing)
-        .clamp(
-            measure.of(NARROWEST_WITH_ROOM),
-            measure.of(WIDEST) + closing + chip,
-        )
-        .ceil()
 }
 
 pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
