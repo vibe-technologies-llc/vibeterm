@@ -1,9 +1,9 @@
 use std::{
     env,
     ffi::OsStr,
-    fs::{self, File},
+    fs::{self, File, Metadata},
     io::{Cursor, Read, Seek, SeekFrom},
-    os::unix::ffi::OsStrExt,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -59,10 +59,6 @@ impl Job {
     pub fn done(self) -> Done {
         let picture = decoded(&self.command);
 
-        if picture.is_ok() {
-            self.command.give_its_memory_back();
-        }
-
         Done {
             picture,
             command: Command {
@@ -73,20 +69,10 @@ impl Job {
     }
 }
 
-impl Command {
-    fn give_its_memory_back(&self) {
-        let named = (self.medium == Medium::SharedMemory)
-            .then(|| base64::decoded(&self.payload).ok())
-            .flatten()
-            .and_then(|sent| shared_memory(&sent).ok());
-
-        if let Some(path) = named
-            && was_just_written(&path)
-            && holds_only_a_picture(&path, self)
-        {
-            let _ = fs::remove_file(&path);
-        }
-    }
+struct Opened {
+    file: File,
+    said: Metadata,
+    bytes: Vec<u8>,
 }
 
 fn decoded(command: &Command) -> Result<Picture> {
@@ -96,37 +82,55 @@ fn decoded(command: &Command) -> Result<Picture> {
 
     let sent = base64::decoded(&command.payload)?;
 
-    let bytes = match command.medium {
-        Medium::Direct | Medium::Raw => sent,
-        Medium::File => read_from(&path_of(&sent)?, command)?,
+    let (bytes, shared) = match command.medium {
+        Medium::Direct | Medium::Raw => (sent, None),
+        Medium::File => (read_from(&path_of(&sent)?, command)?.bytes, None),
 
         Medium::TemporaryFile => {
             let path = path_of(&sent)?;
-            let read = read_from(&path, command);
+            let opened = read_from(&path, command)?;
 
-            if may_be_deleted(&path) {
-                let _ = fs::remove_file(&path);
+            if let Some(target) = removable_temporary(&path, &opened.said) {
+                let _ = fs::remove_file(target);
             }
 
-            read?
+            (opened.bytes, None)
         }
 
         Medium::SharedMemory => {
             let path = shared_memory(&sent)?;
+            let opened = read_from(&path, command)?;
 
-            read_from(&path, command)?
+            (opened.bytes, Some((path, opened.file, opened.said)))
         }
     };
 
-    let bytes = if command.is_compressed {
-        read_at_most(ZlibDecoder::new(bytes.as_slice()), |source| {
-            Error::NotCompressed { source }
-        })?
+    let (unpacked, compressed_used) = if command.is_compressed {
+        let mut decoder = ZlibDecoder::new(bytes.as_slice());
+
+        let unpacked = read_at_most(&mut decoder, |source| Error::NotCompressed { source })?;
+
+        (unpacked, Some(decoder.total_in()))
     } else {
-        bytes
+        (Vec::new(), None)
     };
 
-    of_format(&bytes, command)
+    let pixels = if command.is_compressed {
+        unpacked.as_slice()
+    } else {
+        bytes.as_slice()
+    };
+    let picture = of_format(pixels, command)?;
+
+    if let Some((path, mut file, said)) = shared
+        && was_just_written(&said)
+        && holds_only_a_picture(&mut file, &bytes, pixels, compressed_used, command)
+        && let Some(target) = removable_shared(&path, &said)
+    {
+        let _ = fs::remove_file(target);
+    }
+
+    Ok(picture)
 }
 
 fn of_format(bytes: &[u8], command: &Command) -> Result<Picture> {
@@ -263,59 +267,173 @@ fn shared_memory(sent: &[u8]) -> Result<PathBuf> {
     Ok(Path::new(SHARED_MEMORY).join(OsStr::from_bytes(name)))
 }
 
-fn may_be_deleted(path: &Path) -> bool {
-    let Ok(real) = path.canonicalize() else {
-        return false;
-    };
-
-    let is_named_for_it = real
-        .file_name()
-        .is_some_and(|name| name.to_string_lossy().contains(NAMED_FOR_THE_PROTOCOL));
-
-    is_named_for_it
-        && [
-            PathBuf::from("/tmp"),
-            PathBuf::from(SHARED_MEMORY),
-            env::temp_dir(),
-        ]
-        .iter()
-        .any(|folder| real.starts_with(folder))
+fn same_regular_file(path: &Path, opened: &Metadata) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|entry| {
+        entry.file_type().is_file() && entry.dev() == opened.dev() && entry.ino() == opened.ino()
+    })
 }
 
-fn was_just_written(path: &Path) -> bool {
+fn removable_temporary(path: &Path, opened: &Metadata) -> Option<PathBuf> {
+    let name = path.file_name()?;
+
+    if !name.to_string_lossy().contains(NAMED_FOR_THE_PROTOCOL) {
+        return None;
+    }
+
+    let parent = path.parent()?.canonicalize().ok()?;
+    let in_temporary_folder = [
+        PathBuf::from("/tmp"),
+        PathBuf::from(SHARED_MEMORY),
+        env::temp_dir(),
+    ]
+    .into_iter()
+    .filter_map(|folder| folder.canonicalize().ok())
+    .any(|folder| parent.starts_with(folder));
+
+    if !in_temporary_folder {
+        return None;
+    }
+
+    let target = parent.join(name);
+
+    same_regular_file(&target, opened).then_some(target)
+}
+
+fn removable_shared(path: &Path, opened: &Metadata) -> Option<PathBuf> {
+    let name = path.file_name()?;
+    let parent = path.parent()?.canonicalize().ok()?;
+
+    let target = parent.join(name);
+
+    same_regular_file(&target, opened).then_some(target)
+}
+
+fn was_just_written(said: &Metadata) -> bool {
     const LATELY: Duration = Duration::from_secs(60);
 
-    fs::metadata(path)
-        .and_then(|said| said.modified())
+    said.modified()
         .is_ok_and(|written| written.elapsed().is_ok_and(|since| since < LATELY))
 }
 
-fn holds_only_a_picture(path: &Path, command: &Command) -> bool {
-    const A_PAGE: u64 = 1 << 16;
+fn png_length(bytes: &[u8]) -> Option<usize> {
+    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
-    let bytes_a_pixel = match command.format {
-        Format::Rgb => 3,
-        Format::Rgba => 4,
-        Format::Png | Format::AsItBegins | Format::Sixel => return true,
-    };
-
-    if command.is_compressed {
-        return true;
+    if !bytes.starts_with(SIGNATURE) {
+        return None;
     }
 
-    let end = u64::from(command.start)
-        + u64::from(command.width) * u64::from(command.height) * bytes_a_pixel;
-    let mut rest = Vec::new();
+    let mut at = SIGNATURE.len();
 
-    let is_read = File::open(path).is_ok_and(|mut file| {
-        file.seek(SeekFrom::Start(end)).is_ok()
-            && file.take(A_PAGE + 1).read_to_end(&mut rest).is_ok()
-    });
+    while at < bytes.len() {
+        let header = bytes.get(at..at.checked_add(8)?)?;
+        let length = usize::try_from(u32::from_be_bytes(header[..4].try_into().ok()?)).ok()?;
+        let kind = &header[4..8];
+        let next = at.checked_add(12)?.checked_add(length)?;
 
-    is_read && rest.len() as u64 <= A_PAGE && rest.iter().all(|byte| *byte == 0)
+        if next > bytes.len() {
+            return None;
+        }
+
+        at = next;
+
+        if kind == b"IEND" {
+            return Some(at);
+        }
+    }
+
+    None
 }
 
-fn read_from(path: &Path, command: &Command) -> Result<Vec<u8>> {
+fn picture_length(bytes: &[u8], command: &Command) -> Option<usize> {
+    let raw_length = |bytes_a_pixel: u64| {
+        u64::from(command.width)
+            .checked_mul(u64::from(command.height))?
+            .checked_mul(bytes_a_pixel)
+            .and_then(|total| usize::try_from(total).ok())
+    };
+
+    match command.format {
+        Format::Rgb => raw_length(3),
+        Format::Rgba => raw_length(4),
+        Format::Png => png_length(bytes),
+        Format::AsItBegins | Format::Sixel => None,
+    }
+}
+
+fn holds_only_a_picture(
+    file: &mut File,
+    raw: &[u8],
+    pixels: &[u8],
+    compressed_used: Option<u64>,
+    command: &Command,
+) -> bool {
+    const A_PAGE: u64 = 1 << 16;
+
+    let start = u64::from(command.start);
+
+    if start > A_PAGE {
+        return false;
+    }
+
+    let Some(picture_end) = picture_length(pixels, command) else {
+        return false;
+    };
+
+    let used = match compressed_used {
+        Some(used) => {
+            if pixels.len() > picture_end {
+                return false;
+            }
+
+            let Ok(used) = usize::try_from(used) else {
+                return false;
+            };
+
+            used
+        }
+
+        None => picture_end,
+    };
+
+    let Some(trailing_read) = raw.get(used..) else {
+        return false;
+    };
+
+    let already = trailing_read.len() as u64;
+
+    if already > A_PAGE || trailing_read.iter().any(|byte| *byte != 0) {
+        return false;
+    }
+
+    if command.length > 0 {
+        let limit = A_PAGE - already + 1;
+        let mut rest = Vec::new();
+
+        if file.by_ref().take(limit).read_to_end(&mut rest).is_err() {
+            return false;
+        }
+
+        if already + rest.len() as u64 > A_PAGE || rest.iter().any(|byte| *byte != 0) {
+            return false;
+        }
+    }
+
+    if start > 0 {
+        let mut before = vec![0; start as usize];
+
+        if file.seek(SeekFrom::Start(0)).is_err() || file.read_exact(&mut before).is_err() {
+            return false;
+        }
+
+        if before.iter().any(|byte| *byte != 0) {
+            return false;
+        }
+    }
+
+    true
+}
+
+fn read_from(path: &Path, command: &Command) -> Result<Opened> {
     let unreadable = |source| Error::Unreadable { source };
 
     let never_waiting = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
@@ -334,11 +452,13 @@ fn read_from(path: &Path, command: &Command) -> Result<Vec<u8>> {
             .map_err(unreadable)?;
     }
 
-    if command.length > 0 {
-        read_at_most(file.take(u64::from(command.length)), unreadable)
+    let bytes = if command.length > 0 {
+        read_at_most(file.by_ref().take(u64::from(command.length)), unreadable)?
     } else {
-        read_at_most(file, unreadable)
-    }
+        read_at_most(file.by_ref(), unreadable)?
+    };
+
+    Ok(Opened { file, said, bytes })
 }
 
 fn read_at_most(from: impl Read, failed: impl Fn(std::io::Error) -> Error) -> Result<Vec<u8>> {
@@ -359,9 +479,17 @@ fn read_at_most(from: impl Read, failed: impl Fn(std::io::Error) -> Error) -> Re
 mod tests {
     const A_JPEG: &str = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAIAAgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABwj/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCBADJcb//Z";
 
-    use std::{env, fs, io::Write, path::PathBuf, process};
+    use std::{
+        env,
+        fs::{self, Permissions},
+        io::Write,
+        os::unix::fs::{PermissionsExt, symlink},
+        path::{Path, PathBuf},
+        process,
+    };
 
     use flate2::{Compression, write::ZlibEncoder};
+    use rustix::fs::{CWD, FileType, Mode};
     use vibeterm_core::PixelSize;
     use zune_jpeg::{JpegDecoder, zune_core::bytestream::ZCursor};
 
@@ -812,5 +940,273 @@ mod tests {
         let outcome = Job { command }.done().picture;
 
         assert!(matches!(outcome, Err(Error::TooLarge { most: MOST_BYTES })));
+    }
+
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn under(parent: &Path, name: &str) -> Self {
+            let path = parent.join(format!("vibeterm-{}-{name}", process::id()));
+
+            let _ = fs::remove_dir_all(&path);
+
+            fs::create_dir_all(&path).unwrap();
+
+            Self(path)
+        }
+
+        fn join(&self, name: &str) -> PathBuf {
+            self.0.join(name)
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn compressed(bytes: &[u8]) -> Vec<u8> {
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+
+        encoder.write_all(bytes).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    #[test]
+    fn a_temporary_symlink_is_never_deleted_wherever_it_sits() {
+        let inside = Folder::under(&env::temp_dir(), "temp-link-inside");
+        let outside = Folder::under(Path::new("/var/tmp"), "temp-link-outside");
+
+        let real = inside.join("tty-graphics-protocol-real");
+        let link_in_temp = inside.join("tty-graphics-protocol-link");
+        let link_elsewhere = outside.join("tty-graphics-protocol-link");
+
+        fs::write(&real, RED_AND_CLEAR).unwrap();
+        symlink(&real, &link_in_temp).unwrap();
+        symlink(&real, &link_elsewhere).unwrap();
+
+        let command = Command {
+            medium: Medium::TemporaryFile,
+            ..two_by_one(Format::Rgba)
+        };
+
+        for link in [&link_in_temp, &link_elsewhere] {
+            let picture = done(command.clone(), link.as_os_str().as_encoded_bytes());
+
+            assert_eq!(picture.unwrap().rgba(), RED_AND_CLEAR);
+            assert!(fs::symlink_metadata(link).is_ok());
+            assert!(real.exists());
+        }
+    }
+
+    #[test]
+    fn a_temporary_file_that_cannot_be_read_or_is_not_regular_is_kept() {
+        let folder = Folder::under(&env::temp_dir(), "temp-unreadable");
+        let fifo = folder.join("tty-graphics-protocol-fifo");
+
+        rustix::fs::mknodat(CWD, &fifo, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
+
+        let command = Command {
+            medium: Medium::TemporaryFile,
+            ..two_by_one(Format::Rgba)
+        };
+
+        assert!(matches!(
+            done(command.clone(), fifo.as_os_str().as_encoded_bytes()),
+            Err(Error::NotARegularFile)
+        ));
+        assert!(fs::symlink_metadata(&fifo).is_ok());
+
+        let locked = folder.join("tty-graphics-protocol-locked");
+
+        fs::write(&locked, RED_AND_CLEAR).unwrap();
+        fs::set_permissions(&locked, Permissions::from_mode(0o000)).unwrap();
+
+        let read = done(command, locked.as_os_str().as_encoded_bytes());
+        let kept = locked.exists();
+
+        fs::set_permissions(&locked, Permissions::from_mode(0o600)).unwrap();
+
+        if read.is_err() {
+            assert!(kept);
+        }
+    }
+
+    #[test]
+    fn shared_memory_as_png_is_deleted_only_when_nothing_follows_it() {
+        let folder = Path::new("/dev/shm");
+
+        if !folder.is_dir() {
+            return;
+        }
+
+        let name = format!("vibeterm-png-{}", process::id());
+        let path = folder.join(&name);
+        let png = as_png();
+
+        let is_left = |bytes: &[u8]| {
+            fs::write(&path, bytes).unwrap();
+
+            let picture = done(
+                Command {
+                    medium: Medium::SharedMemory,
+                    ..two_by_one(Format::Png)
+                },
+                name.as_bytes(),
+            );
+            let left = path.exists();
+            let _ = fs::remove_file(&path);
+
+            assert_eq!(picture.unwrap().rgba(), RED_AND_CLEAR);
+            left
+        };
+
+        assert!(!is_left(&png));
+        assert!(!is_left(&[png.as_slice(), &[0; 4096]].concat()));
+        assert!(is_left(&[png.as_slice(), b"extra"].concat()));
+        assert!(is_left(&[png.as_slice(), &vec![0; (1 << 16) + 1]].concat()));
+    }
+
+    #[test]
+    fn compressed_shared_memory_is_deleted_only_when_nothing_extra_lies_in_or_after_it() {
+        let folder = Path::new("/dev/shm");
+
+        if !folder.is_dir() {
+            return;
+        }
+
+        let name = format!("vibeterm-zlib-{}", process::id());
+        let path = folder.join(&name);
+
+        let is_left = |format: Format, bytes: &[u8]| {
+            fs::write(&path, bytes).unwrap();
+
+            let picture = done(
+                Command {
+                    medium: Medium::SharedMemory,
+                    is_compressed: true,
+                    ..two_by_one(format)
+                },
+                name.as_bytes(),
+            );
+            let left = path.exists();
+            let _ = fs::remove_file(&path);
+
+            assert_eq!(picture.unwrap().rgba(), RED_AND_CLEAR);
+            left
+        };
+
+        let rgba_z = compressed(&RED_AND_CLEAR);
+        let rgba_with_extra = compressed(&[RED_AND_CLEAR.as_slice(), &[0]].concat());
+        let png = as_png();
+        let png_z = compressed(&png);
+        let png_with_extra = compressed(&[png.as_slice(), b"extra"].concat());
+
+        assert!(!is_left(Format::Rgba, &rgba_z));
+        assert!(!is_left(
+            Format::Rgba,
+            &[rgba_z.as_slice(), &[0; 4096]].concat()
+        ));
+        assert!(is_left(
+            Format::Rgba,
+            &[rgba_z.as_slice(), b"tail"].concat()
+        ));
+        assert!(is_left(Format::Rgba, &rgba_with_extra));
+        assert!(!is_left(Format::Png, &png_z));
+        assert!(is_left(Format::Png, &png_with_extra));
+    }
+
+    #[test]
+    fn shared_memory_at_an_offset_is_deleted_only_when_what_lies_around_it_is_zero() {
+        let folder = Path::new("/dev/shm");
+
+        if !folder.is_dir() {
+            return;
+        }
+
+        let name = format!("vibeterm-offset-{}", process::id());
+        let path = folder.join(&name);
+
+        let is_left = |start: u32, length: u32, bytes: &[u8]| {
+            fs::write(&path, bytes).unwrap();
+
+            let picture = done(
+                Command {
+                    medium: Medium::SharedMemory,
+                    start,
+                    length,
+                    ..two_by_one(Format::Rgba)
+                },
+                name.as_bytes(),
+            );
+            let left = path.exists();
+            let _ = fs::remove_file(&path);
+
+            assert_eq!(picture.unwrap().rgba(), RED_AND_CLEAR);
+            left
+        };
+
+        assert!(!is_left(
+            16,
+            0,
+            &[&[0; 16], RED_AND_CLEAR.as_slice()].concat()
+        ));
+        assert!(!is_left(
+            16,
+            8,
+            &[&[0; 16], RED_AND_CLEAR.as_slice(), &[0; 32]].concat()
+        ));
+        assert!(is_left(
+            16,
+            0,
+            &[&[1; 16], RED_AND_CLEAR.as_slice()].concat()
+        ));
+        assert!(is_left(
+            (1 << 16) + 1,
+            0,
+            &[vec![0; (1 << 16) + 1].as_slice(), RED_AND_CLEAR.as_slice()].concat()
+        ));
+        assert!(is_left(
+            16,
+            8,
+            &[&[0; 16], RED_AND_CLEAR.as_slice(), &[0; 8], &[1]].concat()
+        ));
+    }
+
+    #[test]
+    fn shared_memory_accessed_through_a_symlink_is_never_deleted() {
+        let folder = Path::new("/dev/shm");
+
+        if !folder.is_dir() {
+            return;
+        }
+
+        let real_name = format!("vibeterm-shm-real-{}", process::id());
+        let link_name = format!("vibeterm-shm-link-{}", process::id());
+        let real = folder.join(&real_name);
+        let link = folder.join(&link_name);
+
+        let _ = fs::remove_file(&link);
+
+        fs::write(&real, RED_AND_CLEAR).unwrap();
+        symlink(&real, &link).unwrap();
+
+        let picture = done(
+            Command {
+                medium: Medium::SharedMemory,
+                ..two_by_one(Format::Rgba)
+            },
+            link_name.as_bytes(),
+        );
+        let link_kept = fs::symlink_metadata(&link).is_ok();
+        let real_kept = real.exists();
+
+        let _ = fs::remove_file(&link);
+        let _ = fs::remove_file(&real);
+
+        assert_eq!(picture.unwrap().rgba(), RED_AND_CLEAR);
+        assert!(link_kept);
+        assert!(real_kept);
     }
 }
