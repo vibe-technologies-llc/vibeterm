@@ -131,6 +131,8 @@ paths:
   **Nothing blinks where a tab changes**: letters fade in only after the settings, and a new tab leaves the one before
   it on screen until its shell writes (`has_until_to_write`). A program is told its new size
   once, at the start, and never a size in between.
+- **What is held is let go of by one rule** (`let_go_of_what_is_held`) when a touch is cancelled, the tab changes or the focus
+  goes: a slider writes the value it shows, a tab or pane goes back, a selection stays and is copied nowhere.
 - **What a hand moves is never sprung**: a tab held, a slider, a page scrolled by a touchpad (`is_held`). Nor is
   anything while the window changes its size, or its scale (`Stand`).
 - **What is in motion asks for the next refresh, whatever the display's rate**; what turns without end, as a

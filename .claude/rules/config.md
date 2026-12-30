@@ -57,5 +57,6 @@ paths:
   kept: what was on screen, commands, environments, program titles or ssh connections. A closed window
   stays ten seconds (`KEPT_FOR`); the last window closed leaves the record as it was, and turning the
   setting off removes the file. One process at a time reads and writes it (`record::held`), so that a launch
-  after an update never opens a copy of what the older one still shows. Only a plain launch that starts the host process reads it; `--alone`
+  after an update never opens a copy of what the older one still shows. What is written is made to fit what is read
+  (`fit_for_writing`): the 32 windows changed last, 64 tabs in each. A window or tab that cannot be read is passed over alone. Only a plain launch that starts the host process reads it; `--alone`
   neither reads nor writes it.

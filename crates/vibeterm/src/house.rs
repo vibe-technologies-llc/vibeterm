@@ -188,10 +188,6 @@ impl House {
                 waiter.tell_why_it_ended(error);
             }
 
-            if let Some(waiter) = waiting {
-                waiter.hang_up();
-            }
-
             house.close(id, ended);
         });
 

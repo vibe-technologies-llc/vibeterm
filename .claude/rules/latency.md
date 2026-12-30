@@ -93,7 +93,8 @@ A pseudo-terminal alone carries some 590 MB a second, so nothing can come much f
   socket in the runtime folder, handing over its folder, its environment, its window options and what to run. Without an answer
   in two seconds it runs by itself, as it does with `--alone`. With `-e` it waits for its program, says where it was
   launched why that could not be started (`tell_why_it_ended`), and one
-  that found no process to join takes in no others.
+  that found no process to join takes in no others. The socket is used only in a folder that is ours and closed to others
+  (`open_closed_dir`), and only with a peer of the same user; else each runs by itself.
 
 ## How a window comes up
 
