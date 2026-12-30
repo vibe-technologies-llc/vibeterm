@@ -85,12 +85,13 @@ handed to others is built for a baseline.
   - **`training` is an example and not a bench**, since a bench is built to unwind and with the features of the tests, and
     a profile fits only the same crates built the same way.
   - **It runs the benches themselves**, so what matters has a bench. **All of it or nothing**: code that is linked and
-    never runs in training is taken for cold and built small, which made a PNG a fifth slower before pictures were in it.
+    never runs in training is taken for cold and built small.
   - `check()` of `PKGBUILD` has a build folder of its own, or its tests would put an untrained program in the place of
     the one that is packaged.
-  - What it gave on 2026-12-30, built for `x86-64-v3`: the parser 6 to 16 %, a full scrollback searched, copied and wrapped 14 to
-    46 %, a frame up to 14 %, sixels 22 %; through a window, a harness 440 to 465 MB a second and many languages 390
-    to 470. The quickest key went from 1.7 to 1.2 ms; the median is the refresh. The program is 4 % smaller.
+  - What it gave on 2026-12-30, built for `x86-64-v3`: the parser 1 to 17 %, a full scrollback searched, wrapped and read 13 to
+    26 % and copied 85 %, a frame 2 to 11 %; through a window, a harness 440 to 477 MB a second and many languages 395 to
+    475. A PNG takes a fifth longer and a JPEG a twentieth. From a key to its presentation nothing changed that could
+    be measured. The program is 4 % smaller.
 - **The version is said once**, in the root manifest. A test holds the recipes and the AppStream metainfo to it, and a tag that disagrees
   is refused.
 - `packages.yml` builds each, lints it, installs it in a clean container and runs it. `release.yml` does the

@@ -128,6 +128,8 @@ letter shown costs its font's 16 MB.
   for it.
 - `vibeterm latency`, a hidden command: a window that types into `cat` and times each key to the
   presentation the compositor reports. A change to the path of a key says what it did to them.
+  KWin settles into one of two rhythms a run, with a median of 9 or 12 ms at 60 Hz, so two builds are told apart by
+  several runs of each, side by side.
 - `cargo bench -p vibeterm-vt`: the parser and the screen over a recorded session, source code and
   coloured text, in bytes a second, or over the files it is given.
 - `cargo bench -p vibeterm-vt --bench keeping`: what is done with a full scrollback, as a change of width and a search.
