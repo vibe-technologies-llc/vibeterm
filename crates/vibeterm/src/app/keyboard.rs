@@ -900,6 +900,7 @@ impl App {
 
         self.search = Some(search);
         self.search_on(Searched::Changed);
+        self.look_at_the_chrome();
     }
 
     fn go_to_a_prompt(&mut self, is_older: bool) {

@@ -5,7 +5,7 @@ use vibeterm_theme::Theme;
 const WHITE: Rgb = Rgb::new(255, 255, 255);
 const BLACK: Rgb = Rgb::new(0, 0, 0);
 const TEXT: f32 = 7.0;
-const LETTER: f32 = 4.6;
+pub const LETTER: f32 = 4.6;
 const ACCENT: f32 = 3.0;
 const ON_ACCENT: f32 = 4.5;
 const OFF: f32 = 2.0;
@@ -163,7 +163,7 @@ fn floor_under(theme: &Theme) -> Rgb {
     }
 }
 
-fn legible(colour: Rgb, behind: Rgb, least: f32) -> Rgb {
+pub fn legible(colour: Rgb, behind: Rgb, least: f32) -> Rgb {
     const STEPS: u8 = 20;
 
     let toward = if contrast(WHITE, behind) > contrast(BLACK, behind) {

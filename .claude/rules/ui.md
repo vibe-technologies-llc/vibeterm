@@ -66,9 +66,9 @@ paths:
   with a message once all is across, and otherwise stays with what `scp` said until Enter tries again. It is not restored with the window.
 - **A host marked as production** has a red line at the top of its pane and is asked about before every paste (`is_production`). A rule that says only a
   colour never takes the mark away.
-- **While the scrollback is read** (`Reading`), the command whose output is seen stays at the top and leads back to where it began, and what was written since is
-  counted at the bottom, which leads to the end. Both are drawn by the render thread from the view it draws, and there is
-  neither at the end of the scrollback.
+- **While the scrollback is read** (`Reading`), the command whose output is seen is on a pill at the top right that leads back to where it began, and what was written
+  since is counted on its twin at the bottom, which leads to the end. The one above covers no more than it needs and goes under the search or a message in
+  its corner (`in_the_corner`). Both are drawn by the render thread from the view it draws, and there is neither at the end of the scrollback.
 - **Panes without the keys are dimmed** (`dim_panes`) by the ground laid over them, except those that hear what is typed. The focused pane of a window that lost the focus is not dimmed either.
 - **The `Palette` is also answered from outside** (`Purpose`): the lines found in every tab, and what a layout would keep and run before it is
   saved. Then it shows what it is given and sorts nothing.

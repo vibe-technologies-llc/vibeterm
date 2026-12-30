@@ -117,7 +117,7 @@ path there downloads it into your downloads folder, and on the host can open its
 `sftp` of your system, with the user, port, key and jump hosts the `ssh` was started with; a password, where one is needed, is asked
 for again.
 
-While you read back through a long output, its command stays at the top and a press on it goes to where it began. What was
+While you read back through a long output, its command stays at the top right and a press on it goes to where it began. What was
 written meanwhile is counted at the bottom, and a press there goes to the end. The right click runs a command again, by putting it at the
 prompt for you to send, and copies it with its output as Markdown.
 

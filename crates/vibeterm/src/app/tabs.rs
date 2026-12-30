@@ -388,6 +388,7 @@ impl App {
             self.stage.touched(open.shell.pane);
         }
 
+        self.look_at_the_chrome();
         self.is_stale = true;
     }
 

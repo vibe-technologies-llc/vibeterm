@@ -186,7 +186,7 @@ impl Search {
         } else {
             measure.width_in(Size::Small, &told_text) + measure.of(8.0)
         };
-        let aside = measure.of(16.0);
+        let aside = measure.of(14.0);
         let width = measure
             .of(BESIDE)
             .min(room.body.width - 2.0 * aside)

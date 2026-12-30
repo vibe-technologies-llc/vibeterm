@@ -430,7 +430,7 @@ impl App {
         }
     }
 
-    fn look_at_the_chrome(&mut self) {
+    pub(super) fn look_at_the_chrome(&mut self) {
         let over = if self.is_covered() || self.rename.is_some() {
             None
         } else {

@@ -1,17 +1,24 @@
 use std::time::{Duration, Instant};
 
 use super::Room;
-use crate::{Entrance, Ink, Rect, Sketch, geometry::longest};
+use crate::{Entrance, Ink, Measure, Rect, Sketch, geometry::longest};
 
 const LASTS: Duration = Duration::from_secs(6);
 const BRIEF_ONE_LASTS: Duration = Duration::from_millis(700);
 const MOST_LINES: usize = 10;
 const FROM_THE_EDGE: f32 = 14.0;
+const ASIDE: f32 = 13.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message {
     pub text: String,
     pub until: Instant,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Laid {
+    card: Rect,
+    lines: Vec<String>,
 }
 
 impl Message {
@@ -29,56 +36,77 @@ impl Message {
         }
     }
 
-    pub fn draw(&self, room: &Room, under: Option<Rect>, on: &mut Sketch<'_>) {
-        let margin = on.of(FROM_THE_EDGE);
+    pub fn card(&self, room: &Room, under: Option<Rect>, measure: &Measure) -> Rect {
+        self.laid_out(room, under, measure).card
+    }
+
+    fn laid_out(&self, room: &Room, under: Option<Rect>, measure: &Measure) -> Laid {
+        let margin = measure.of(FROM_THE_EDGE);
         let top = under.map_or(room.body.y, |under| under.bottom()) + margin;
 
-        on.enter(Entrance::Message, (0.0, -8.0));
-        self.draw_at(room, on, |width, _| {
+        self.laid_at(room, measure, |width, _| {
             (room.body.right() - margin - width, top)
-        });
+        })
+    }
+
+    pub fn draw(&self, room: &Room, under: Option<Rect>, on: &mut Sketch<'_>) {
+        let laid = self.laid_out(room, under, on.measure);
+
+        on.enter(Entrance::Message, (0.0, -8.0));
+        laid.draw(on);
         on.entered();
     }
 
     pub fn draw_at_the_foot(&self, room: &Room, on: &mut Sketch<'_>) {
         let margin = on.of(FROM_THE_EDGE);
 
-        on.enter(Entrance::Address, (0.0, 8.0));
-        self.draw_at(room, on, |_, tall| {
+        let laid = self.laid_at(room, on.measure, |_, tall| {
             (room.body.x + margin, room.body.bottom() - margin - tall)
         });
+
+        on.enter(Entrance::Address, (0.0, 8.0));
+        laid.draw(on);
         on.entered();
     }
 
-    fn draw_at(
+    fn laid_at(
         &self,
         room: &Room,
-        on: &mut Sketch<'_>,
+        measure: &Measure,
         corner: impl FnOnce(f32, f32) -> (f32, f32),
-    ) {
-        let wear = *on.wear;
+    ) -> Laid {
+        let aside = measure.of(ASIDE);
+        let widest = room.body.width - 2.0 * measure.of(FROM_THE_EDGE);
 
-        let aside = on.of(13.0);
-        let widest = room.body.width - 2.0 * on.of(FROM_THE_EDGE);
-
-        let line = on.measure.plain.height + on.of(2.0);
-        let width_of = |text: &str| on.measure.width_of(text);
+        let width_of = |text: &str| measure.width_of(text);
         let lines = wrapped(&self.text, widest - 2.0 * aside, MOST_LINES, width_of);
         let longest = lines
             .iter()
-            .map(|line| on.measure.width_of(line))
+            .map(|line| measure.width_of(line))
             .fold(0.0, f32::max);
+
         let width = (longest + 2.0 * aside).ceil();
-
-        let height = line * lines.len() as f32;
-
-        let tall = height + on.of(18.0);
+        let tall = height_of_a_line(measure) * lines.len() as f32 + measure.of(18.0);
 
         let (left, top) = corner(width, tall);
 
-        let card = Rect::new(left.round(), top.round(), width, tall);
+        Laid {
+            card: Rect::new(left.round(), top.round(), width, tall),
+            lines,
+        }
+    }
+}
 
-        on.card(card, wear.raised, on.of(9.0));
+impl Laid {
+    fn draw(&self, on: &mut Sketch<'_>) {
+        let wear = *on.wear;
+        let Self { card, lines } = self;
+
+        let aside = on.of(ASIDE);
+        let line = height_of_a_line(on.measure);
+        let height = line * lines.len() as f32;
+
+        on.card(*card, wear.raised, on.of(9.0));
 
         let top = card.y + ((card.height - height) / 2.0).round();
 
@@ -93,6 +121,10 @@ impl Message {
             on.left(row, text, Ink::of(wear.text, wear.raised));
         }
     }
+}
+
+fn height_of_a_line(measure: &Measure) -> f32 {
+    measure.plain.height + measure.of(2.0)
 }
 
 fn wrapped(text: &str, across: f32, most: usize, width_of: impl Fn(&str) -> f32) -> Vec<String> {

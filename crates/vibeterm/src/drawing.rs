@@ -708,19 +708,16 @@ pub fn with_what_is_out_of_sight<R>(
     new_lines: usize,
     done: impl FnOnce(&OutOfSight<'_>) -> R,
 ) -> R {
-    let how = command
-        .and_then(|command| command.ended)
-        .map(|ended| match ended.code {
-            0 => spoken(ended.tenths),
-            code => format!("exit {code}  {}", spoken(ended.tenths)),
-        })
+    let ended = command.and_then(|command| command.ended);
+    let took = ended
+        .filter(|ended| ended.tenths > 0)
+        .map(|ended| spoken(ended.tenths))
         .unwrap_or_default();
 
     done(&OutOfSight {
         command: command.map(|command| command.text.as_str()),
-        how: &how,
-        has_failed: command
-            .is_some_and(|command| command.ended.is_some_and(|ended| ended.code != 0)),
+        took: &took,
+        failed_with: ended.map(|ended| ended.code).filter(|code| *code != 0),
         new_lines,
     })
 }

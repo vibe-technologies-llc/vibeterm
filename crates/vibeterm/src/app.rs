@@ -1230,10 +1230,7 @@ impl App {
         Reading {
             pane: place.pane,
             within: place.body,
-            first_row: Rect {
-                height: self.layout.cell.height.get() as f32,
-                ..place.cells
-            },
+            under: self.in_the_corner(),
             shows_the_command: terminal.command_in_sight,
             counts_new_lines: terminal.new_lines,
             pointed: self
@@ -1241,6 +1238,23 @@ impl App {
                 .over_what_is_read
                 .filter(|_| self.aimed() == place.pane),
         }
+    }
+
+    fn search_card(&self) -> Option<Rect> {
+        self.search
+            .as_ref()
+            .map(|search| search.card(&self.layout.room, &self.measure))
+    }
+
+    fn in_the_corner(&self) -> Option<Rect> {
+        let under = self.search_card();
+        let card = |message: &Message| message.card(&self.layout.room, under, &self.measure);
+
+        self.message
+            .as_ref()
+            .map(card)
+            .or_else(|| self.is_marking().then(|| card(&marking::told_the_keys())))
+            .or(under)
     }
 
     fn on_screen(&self) -> Vec<OnScreen> {
@@ -1409,10 +1423,7 @@ impl App {
             search.draw(&room, &mut sketch);
         }
 
-        let searched = self
-            .search
-            .as_ref()
-            .map(|search| search.card(&room, &self.measure));
+        let searched = self.search_card();
 
         if let Some(message) = self.message.as_ref().or(self.size_told.as_ref()) {
             message.draw(&room, searched, &mut sketch);
@@ -1425,7 +1436,7 @@ impl App {
         }
 
         if self.message.is_none() && self.is_marking() {
-            marking::draw_the_keys(&room, searched, &mut sketch);
+            marking::told_the_keys().draw(&room, searched, &mut sketch);
         }
 
         if let Some(palette) = &self.palette {
