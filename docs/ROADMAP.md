@@ -19,20 +19,6 @@ The milestones are in order, and so are the items within each.
 Found by reading the whole code on 2026-12-30, the worst first in each part. Done when each has a test that fails without
 its mending.
 
-What is left behind:
-
-- [S] What is held is let go of when a touch is cancelled, the tab changes or the focus goes: the landing stays drawn, a
-  slider's value is seen and never written, and a stepper or a selection past the edge runs on.
-- [S] A refused `hand_over` gives back the news it was given, or a tab dropped on a window just closing never hears that its
-  program ended.
-- [S] `vibeterm -e` that joined says why its window failed: `hang_up` shuts the socket before `tell_why_it_ended` writes to it.
-  A launch without `-e` keeps no socket at all.
-- [S] Saved windows past the bounds of `Record::check` (32 windows, 64 tabs) are written and then refused whole at the next
-  start. What is written is what can be read, and one window that cannot be is passed over alone.
-
-What programs are told and shown:
-
-
 What is drawn:
 
 - [S] In a see-through window the padding of a full-screen program is as see-through as its cells (`draw_around_the_cells`), and
@@ -60,8 +46,6 @@ The interface, the settings and the desktop:
   shifted sign (`ctrl+shift+=` over `ctrl+plus`).
 - [S] The panel sets all that the file can (`font.size` to 144, more than 100 000 lines), and has a place for `[send]` and
   `[hosts]`. The test of `PLACES` passes over `send` only because it is empty.
-- [S] The socket of `joining` is trusted only in a folder that is ours and closed to others, as the copies of the scrollback
-  are.
 
 The recipes and the checks:
 
