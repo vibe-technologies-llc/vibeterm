@@ -68,6 +68,16 @@ impl Flood {
         self.given.notify_one();
     }
 
+    pub fn cut_short(&self) {
+        let mut ahead = self.ahead.lock();
+
+        ahead.bytes.clear();
+        ahead.is_over = true;
+        self.has_more.store(true, Ordering::Release);
+        drop(ahead);
+        self.given.notify_one();
+    }
+
     pub fn take_each(&self, mut take: impl FnMut(&[u8])) {
         let mut bytes = Vec::new();
 
@@ -147,5 +157,18 @@ mod tests {
 
         assert!(rush.is_on_after(LEAST_OF_A_FLOOD));
         assert!(!rush.is_on_after(80));
+    }
+
+    #[test]
+    fn cutting_a_flood_short_drops_what_was_not_yet_taken() {
+        let flood = Flood::default();
+        let mut taken = Vec::new();
+
+        flood.give(&[1; 1024]);
+        flood.cut_short();
+        flood.take_each(|bytes| taken.extend_from_slice(bytes));
+
+        assert!(taken.is_empty());
+        assert!(flood.has_run_dry());
     }
 }

@@ -96,19 +96,34 @@ pub struct Pressed {
 #[derive(Clone, Debug)]
 pub struct Herald {
     news: Sender<News>,
-    waker: Waker,
+    waker: Option<Waker>,
 }
 
 impl Herald {
     pub fn to(waker: Waker) -> (Self, Receiver<News>) {
         let (news, heard) = channel();
 
-        (Self { news, waker }, heard)
+        (
+            Self {
+                news,
+                waker: Some(waker),
+            },
+            heard,
+        )
+    }
+
+    #[cfg(test)]
+    pub fn silent() -> (Self, Receiver<News>) {
+        let (news, heard) = channel();
+
+        (Self { news, waker: None }, heard)
     }
 
     pub fn tell(&self, news: News) {
-        if self.news.send(news).is_ok() {
-            self.waker.wake();
+        if self.news.send(news).is_ok()
+            && let Some(waker) = &self.waker
+        {
+            waker.wake();
         }
     }
 }

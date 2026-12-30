@@ -127,13 +127,15 @@ impl Shell {
             read.read_all();
             read.has_ended.store(true, Ordering::Release);
 
-            let code = read.session.code_it_ended_with(LATEST_END);
+            let code = (!read.session.is_hung_up())
+                .then(|| read.session.code_it_ended_with(LATEST_END))
+                .flatten();
 
+            read.session.bury();
             read.home.lock().herald.tell(News::Ended {
                 pane: read.pane,
                 code,
             });
-            read.session.bury();
         });
 
         Ok(shell)
@@ -369,6 +371,10 @@ impl Shell {
                     scope.spawn(|| {
                         flood.take_each(|bytes| {
                             for piece in bytes.chunks(LONGEST_HOLD) {
+                                if self.session.is_hung_up() {
+                                    break;
+                                }
+
                                 self.take(piece);
                             }
                         });
@@ -380,7 +386,11 @@ impl Shell {
                 flood.give(piece);
             }
 
-            flood.end();
+            if self.session.is_hung_up() {
+                flood.cut_short();
+            } else {
+                flood.end();
+            }
         });
     }
 
@@ -613,6 +623,10 @@ impl Shell {
         let mut left = bytes;
 
         while !left.is_empty() {
+            if self.session.is_hung_up() {
+                return;
+            }
+
             let mut terminal = self.terminal.lock();
 
             let Read { length, job } = terminal.read(left);
@@ -657,4 +671,233 @@ fn tell_if_unwritten(written: vibeterm_pty::Result<()>) {
 
 fn is_here(told: &str, host: &str) -> bool {
     told.is_empty() || told == "localhost" || told == host
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        env, fs,
+        num::NonZeroU32,
+        path::{Path, PathBuf},
+        process,
+        sync::{Arc, mpsc::Receiver},
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use rustix::process::{Pid, Signal, kill_process};
+    use vibeterm_core::{CellSize, GridSize};
+    use vibeterm_pty::Program;
+    use vibeterm_ui::Pane;
+    use vibeterm_vt::{Colours, CursorShape, Settings};
+
+    use super::Shell;
+    use crate::{
+        house::Address,
+        news::{Herald, News},
+        stage::Stage,
+    };
+
+    const DEADLINE: Duration = Duration::from_secs(5);
+
+    fn started(script: &str) -> (Arc<Shell>, Receiver<News>) {
+        let (herald, heard) = Herald::silent();
+        let address = Address {
+            herald,
+            stage: Arc::new(Stage::default()),
+        };
+        let settings = Settings {
+            size: GridSize::CLASSIC,
+            cell: CellSize {
+                width: NonZeroU32::new(9).unwrap(),
+                height: NonZeroU32::new(20).unwrap(),
+            },
+            scrollback_lines: 1_000,
+            cursor: CursorShape::Block,
+            cursor_blinks: false,
+        };
+        let program = Program {
+            path: PathBuf::from("/bin/sh"),
+            args: vec!["-c".into(), script.into()],
+            environment: Vec::new(),
+        };
+
+        let shell = Shell::start(
+            Pane::new(String::new()).id,
+            &program,
+            None,
+            None,
+            settings,
+            Colours::default(),
+            address,
+        )
+        .unwrap();
+
+        (shell, heard)
+    }
+
+    fn wait_for(within: Duration, mut holds: impl FnMut() -> bool) -> bool {
+        let begun = Instant::now();
+
+        while begun.elapsed() < within {
+            if holds() {
+                return true;
+            }
+
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        holds()
+    }
+
+    fn wait_for_pid(file: &Path) -> Pid {
+        let mut pid = None;
+
+        assert!(wait_for(DEADLINE, || {
+            let Ok(text) = fs::read_to_string(file) else {
+                return false;
+            };
+
+            if !text.ends_with('\n') {
+                return false;
+            }
+
+            pid = text.trim().parse().ok().and_then(Pid::from_raw);
+            pid.is_some()
+        }));
+
+        pid.unwrap()
+    }
+
+    fn wait_for_end(heard: &Receiver<News>, within: Duration) -> Option<Option<i32>> {
+        let begun = Instant::now();
+
+        loop {
+            let left = within.checked_sub(begun.elapsed())?;
+
+            match heard.recv_timeout(left) {
+                Ok(News::Ended { code, .. }) => return Some(code),
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        }
+    }
+
+    fn threads_of_this_process() -> usize {
+        fs::read_to_string("/proc/self/status")
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("Threads:"))
+            .and_then(|count| count.trim().parse().ok())
+            .unwrap()
+    }
+
+    fn open_ptmx_count() -> usize {
+        fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                fs::read_link(entry.path()).is_ok_and(|target| target == Path::new("/dev/ptmx"))
+            })
+            .count()
+    }
+
+    fn status_of(pid: Pid) -> Option<String> {
+        fs::read_to_string(format!("/proc/{}/status", pid.as_raw_nonzero())).ok()
+    }
+
+    #[test]
+    fn a_silent_deaf_pane_lets_go_of_its_shell_terminal_and_thread_on_hang_up() {
+        let threads_before = threads_of_this_process();
+        let ptmx_before = open_ptmx_count();
+        let pid_file = env::temp_dir().join(format!("vibeterm-silent-{}", process::id()));
+
+        let (shell, heard) = started(&format!(
+            "trap '' HUP; echo $$ > {}; exec sleep 30",
+            pid_file.display()
+        ));
+        let pid = wait_for_pid(&pid_file);
+        let weak = Arc::downgrade(&shell);
+
+        assert!(open_ptmx_count() > ptmx_before);
+
+        shell.hang_up();
+        drop(shell);
+
+        let ended = wait_for_end(&heard, DEADLINE);
+        let dropped = wait_for(DEADLINE, || weak.upgrade().is_none());
+
+        let _ = fs::remove_file(&pid_file);
+
+        assert_eq!(ended, Some(None));
+        assert!(dropped, "the shell and its terminal were not dropped");
+        assert_eq!(open_ptmx_count(), ptmx_before);
+
+        let status = status_of(pid);
+
+        assert!(
+            status
+                .as_deref()
+                .is_some_and(|text| !text.contains("State:\tZ")),
+            "child status was {status:?}"
+        );
+
+        let _ = kill_process(pid, Signal::TERM);
+
+        assert!(wait_for(DEADLINE, || status_of(pid).is_none()));
+        assert!(wait_for(DEADLINE, || threads_of_this_process() <= threads_before));
+    }
+
+    #[test]
+    fn a_flooding_deaf_pane_stops_reading_and_lets_go_after_hang_up() {
+        let threads_before = threads_of_this_process();
+        let ptmx_before = open_ptmx_count();
+        let pid_file = env::temp_dir().join(format!("vibeterm-flood-{}", process::id()));
+
+        let (shell, heard) = started(&format!(
+            "trap '' HUP; echo $$ > {}; exec yes \"$(printf '\\033[1;31m%0120d\\033[0m' 0)\"",
+            pid_file.display()
+        ));
+        let pid = wait_for_pid(&pid_file);
+        let weak = Arc::downgrade(&shell);
+
+        assert!(wait_for(DEADLINE, || threads_of_this_process() >= threads_before + 2));
+
+        shell.hang_up();
+        drop(shell);
+
+        let ended = wait_for_end(&heard, DEADLINE);
+        let dropped = wait_for(DEADLINE, || weak.upgrade().is_none());
+
+        let _ = fs::remove_file(&pid_file);
+
+        if ended.is_none() || !dropped {
+            let _ = kill_process(pid, Signal::KILL);
+        }
+
+        assert_eq!(ended, Some(None));
+        assert!(dropped, "the shell and its flood helper were not dropped");
+        assert_eq!(open_ptmx_count(), ptmx_before);
+        assert!(wait_for(DEADLINE, || status_of(pid).is_none()));
+        assert!(wait_for(DEADLINE, || threads_of_this_process() <= threads_before));
+    }
+
+    #[test]
+    fn an_ordinary_ending_keeps_its_output_and_exit_code() {
+        let (shell, heard) = started("printf 'final words\\n'; exit 42");
+        let ended = wait_for_end(&heard, DEADLINE);
+
+        assert_eq!(ended, Some(Some(42)));
+        assert!(shell.has_ended());
+
+        let first_line: String = shell
+            .terminal()
+            .grid()
+            .row(0)
+            .iter()
+            .map(|cell| cell.letter)
+            .collect();
+
+        assert!(first_line.starts_with("final words"), "{first_line:?}");
+    }
 }
