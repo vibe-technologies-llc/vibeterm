@@ -10,6 +10,7 @@ mod overlay;
 mod panel;
 mod panes;
 mod progress;
+mod reading;
 mod scrollbar;
 mod shape;
 mod sketch;
@@ -29,9 +30,10 @@ pub use crate::{
         Answer, Entry, Label, Labelled, Labels, Menu, Message, Palette, Picked, Question, Rename,
         Renamed, Room, Search, Searched, Secret,
     },
-    panel::{Around, Asked, Knob, Panel, Section, Told, knobs, wearing},
+    panel::{Around, Asked, Knob, Panel, Section, Told, icon_of_an_item, knobs, wearing},
     panes::{CARD_RADIUS, PaneBar, PanePart, Panes, draw_what_is_pulled, in_cards, one_card},
     progress::{Meter, Track},
+    reading::{OutOfSight, Reading, ReadingPart},
     scrollbar::{Position, Scrollbar, Stirred},
     shape::{Along, Coming, Entrance, Gaps, Glider, Icon, Lettered, Moving, Shape, Tint, Word},
     sketch::{Ink, Sketch},

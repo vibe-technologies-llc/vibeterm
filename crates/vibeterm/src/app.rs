@@ -33,7 +33,7 @@ use carrying::{Carrying, WayOut};
 use closing::Shut;
 use measuring::Measuring;
 use menu::{Awaited, Deed};
-use palette::Choice;
+use palette::{Choice, Purpose};
 use pointer::Pointer;
 use touch::Touches;
 use vibeterm_config::{Action, Chord, Config, PasteWarning};
@@ -44,8 +44,8 @@ use vibeterm_render::{Hand, Marks, interface_measure, metrics_at};
 use vibeterm_theme::Theme;
 use vibeterm_ui::{
     CARD_RADIUS, ChromeLook, Landing, Mark, Measure, Menu, Message, Palette, PaneId, Panel,
-    Question, Rect, Rename, Room, Scrollbar, Search, Secret, Seen, Sketch, TabId, Tabs, Tiled,
-    Tiles, Track, Wear, Working, draw_what_is_pulled,
+    Question, Reading, Rect, Rename, Room, Scrollbar, Search, Secret, Seen, Sketch, TabId, Tabs,
+    Tiled, Tiles, Track, Wear, Working, draw_what_is_pulled,
 };
 use vibeterm_vk::Wanted;
 use vibeterm_vt::{Colours, Event as Said, SearchOptions};
@@ -64,13 +64,14 @@ use crate::{
     error::Result,
     house::{Address, Dragging, Environment, House, Opening, WindowId},
     layout::{Arranged, Extent, Layout, Place},
+    layouts,
     loaded::{Loaded, in_a_line},
     motion::Motions,
     news::{Asked, Herald, News, Pressed},
     record::SavedWindow,
     remote::Connection,
     scrollback::TempFile,
-    searching::Searcher,
+    searching::{Searcher, Wide},
     seeking::{Seeker, Sought, Thing, Wanted as Sees},
     shell::Shell,
     stage::{Fade, Frame, OnScreen, Stage, Writing},
@@ -215,12 +216,15 @@ struct App {
     menu: Option<Menu<Deed>>,
     menu_awaited: Option<Awaited>,
     palette: Option<Palette<Choice>>,
+    palette_is_for: Purpose,
     panel: Option<Box<Panel>>,
     panel_aside: Option<Box<Panel>>,
     labels: Option<by_letters::Labelling>,
     searcher: Searcher,
+    wide: Option<Wide>,
     seeker: Seeker,
     hosts: Vec<String>,
+    layouts: Vec<layouts::Layout>,
     message: Option<Message>,
     size_told: Option<Message>,
     size_known: Option<Measured>,
@@ -505,6 +509,7 @@ impl App {
         let seeker = Seeker::telling(herald.clone());
 
         seeker.ask(Sees::Hosts);
+        seeker.ask(Sees::Layouts(house.places.layouts.clone()));
         window.set_least_size(
             LEAST_WIDTH.min(floating.0.max(1)),
             LEAST_HEIGHT.min(floating.1.max(1)),
@@ -535,6 +540,8 @@ impl App {
             panel_aside: None,
             labels: None,
             searcher,
+            wide: None,
+            layouts: Vec::new(),
             seeker,
             hosts: Vec::new(),
             message: (!faults.is_empty()).then(|| Message::new(&faults.join("\n"), Instant::now())),
@@ -591,6 +598,7 @@ impl App {
             menu: None,
             menu_awaited: None,
             palette: None,
+            palette_is_for: Purpose::default(),
             is_hidden: false,
             is_focused: false,
             is_stale: true,
@@ -880,6 +888,7 @@ impl App {
                 serial,
                 found,
             } => self.take_what_was_searched(pane, serial, found),
+            News::FoundEverywhere(found) => self.take_what_is_found_everywhere(*found),
             News::Sought(sought) => self.take_what_is_sought(*sought),
             News::Scrollback(ready) => self.take_scrollback(*ready),
             News::Saved(loaded) => self.take_settings(*loaded),
@@ -1206,6 +1215,25 @@ impl App {
         scrollbar
     }
 
+    fn reading(&self, place: &Place) -> Reading {
+        let terminal = &self.dress.config.terminal;
+
+        Reading {
+            pane: place.pane,
+            within: place.body,
+            first_row: Rect {
+                height: self.layout.cell.height.get() as f32,
+                ..place.cells
+            },
+            shows_the_command: terminal.command_in_sight,
+            counts_new_lines: terminal.new_lines,
+            pointed: self
+                .pointer
+                .over_what_is_read
+                .filter(|_| self.aimed() == place.pane),
+        }
+    }
+
     fn on_screen(&self) -> Vec<OnScreen> {
         if self.panel.is_some() {
             return Vec::new();
@@ -1235,6 +1263,8 @@ impl App {
                 .map_or(Working::Not, |pane| pane.working),
             track: Track::of(place.body, &self.measure),
             scrollbar: self.scrollbar(place),
+            reading: self.reading(place),
+            is_production: self.is_production(place.pane).is_some(),
             marks: terminal.command_marks.then_some(Marks {
                 margin: self.layout.margin,
             }),
@@ -1297,6 +1327,15 @@ impl App {
         };
 
         let is_together = tab.is_typing_in_all();
+        let dim_of = |pane: PaneId| {
+            let has_the_keys = pane == self.focused_pane() || self.drawn_hearing.contains(&pane);
+
+            if has_the_keys {
+                0.0
+            } else {
+                self.dress.config.window.dim_panes.share()
+            }
+        };
 
         Tiles {
             seen: Seen::Tab(tab.id, self.tabs.focused_place()),
@@ -1308,6 +1347,7 @@ impl App {
                     to: place_of(*pane, *laid),
                     is_lit: self.is_focused && *pane == self.focused_pane(),
                     is_together: is_together && self.drawn_hearing.contains(pane),
+                    dim: dim_of(*pane),
                 })
                 .collect(),
             filler: tab.is_filled_by_one.then(|| tab.focused()),
@@ -1355,18 +1395,23 @@ impl App {
             search.draw(&room, &mut sketch);
         }
 
+        let searched = self
+            .search
+            .as_ref()
+            .map(|search| search.card(&room, &self.measure));
+
         if let Some(message) = self.message.as_ref().or(self.size_told.as_ref()) {
-            message.draw(&room, &mut sketch);
+            message.draw(&room, searched, &mut sketch);
         }
 
         if self.message.is_none()
             && let Some(address) = self.address_pointed_at()
         {
-            Message::new(address, Instant::now()).draw(&room, &mut sketch);
+            Message::new(address, Instant::now()).draw_at_the_foot(&room, &mut sketch);
         }
 
         if self.message.is_none() && self.is_marking() {
-            marking::draw_the_keys(&room, &mut sketch);
+            marking::draw_the_keys(&room, searched, &mut sketch);
         }
 
         if let Some(palette) = &self.palette {

@@ -15,6 +15,7 @@ use vibeterm_vt::{Found, LinkSeen, PathSeen};
 use crate::{
     crew,
     house::Environment,
+    layouts::Layout,
     news::{Herald, News},
     opening::{Spot, Way, file_in},
     remote::hosts_known,
@@ -63,6 +64,7 @@ pub enum Wanted {
         asked: Instant,
     },
     Hosts,
+    Layouts(PathBuf),
 }
 
 #[derive(Debug)]
@@ -86,6 +88,7 @@ pub enum Sought {
         folder: Option<PathBuf>,
     },
     Hosts(Vec<String>),
+    Layouts(Vec<Layout>),
 }
 
 pub struct Seeker(Sender<Wanted>);
@@ -178,6 +181,8 @@ fn sought(wanted: Wanted) -> Sought {
                 folder,
             }
         }
+
+        Wanted::Layouts(folder) => Sought::Layouts(Layout::all_in(&folder)),
 
         Wanted::Hosts => Sought::Hosts(
             env::home_dir()

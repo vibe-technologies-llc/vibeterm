@@ -224,6 +224,7 @@ impl Stand {
                     shown: whole,
                     moved: (0.0, 0.0),
                     veil: 0.0,
+                    dim: 0.0,
                     lit: 0.0,
                     together: 0.0,
                     is_over: false,

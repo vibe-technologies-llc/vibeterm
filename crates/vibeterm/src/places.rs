@@ -9,6 +9,7 @@ use crate::error::{Error, Result};
 const FOLDER: &str = "vibeterm";
 const CONFIG: &str = "config.toml";
 const THEMES: &str = "themes";
+const LAYOUTS: &str = "layouts";
 const FONTS: &str = "fonts";
 const SHELLS: &str = "shells";
 
@@ -16,6 +17,7 @@ const SHELLS: &str = "shells";
 pub struct Places {
     pub config: PathBuf,
     pub themes: PathBuf,
+    pub layouts: PathBuf,
     pub fonts: Option<PathBuf>,
     pub shells: Option<PathBuf>,
     pub state: Option<PathBuf>,
@@ -47,6 +49,7 @@ impl Places {
         Ok(Self {
             config: config.map_or_else(|| folder.join(CONFIG), Path::to_path_buf),
             themes: folder.join(THEMES),
+            layouts: folder.join(LAYOUTS),
             fonts: None,
             shells: None,
             state: None,
@@ -100,6 +103,7 @@ mod tests {
             Places {
                 config: PathBuf::from("other.toml"),
                 themes: PathBuf::from("/set/vibeterm/themes"),
+                layouts: PathBuf::from("/set/vibeterm/layouts"),
                 fonts: None,
                 shells: None,
                 state: None,

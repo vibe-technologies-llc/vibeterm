@@ -62,6 +62,9 @@ pub enum Icon {
     Globe,
     Pencil,
     Trash,
+    Pointer,
+    Scroll,
+    Restart,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -102,11 +105,14 @@ pub enum Entrance {
     Palette,
     Menu,
     Message,
+    Address,
     Tab(TabId),
     OpenTab,
     Pane(PaneId),
     PaneEdge(PaneId),
     Scrollbar(PaneId),
+    Command(PaneId),
+    NewLines(PaneId),
     Row(u64),
     List,
 }

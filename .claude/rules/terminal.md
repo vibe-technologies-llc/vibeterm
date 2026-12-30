@@ -72,7 +72,8 @@ paths:
 - **A shell that marks its prompts (OSC 133)** leaves `Marks` on the rows, with the code and the time of a
   command that ended, which go with them into the scrollback and over a resize. By them one goes from prompt
   to prompt, takes a command's output, of the last or of the one a line belongs to (`output_at`), sees beside a prompt how its command went, and is told when a long one
-  ends. A new prompt also ends the progress and the work of a program that died without saying so.
+  ends. The text of a command is kept whole (`Commands`, the last thousand) only where the shell said it by `cmdline_url`: kitty's `cmdline` is quoted for a
+  shell and is only shown. Running one again puts it at the prompt as a paste is, so it is asked about as one is and Enter stays the person's. A new prompt also ends the progress and the work of a program that died without saying so.
 - **bash and zsh are taught to mark theirs** (`crates/vibeterm-pty/shells`) by how they are started: their own start-up
   files are read as ever and none is changed. fish does it by itself. `shell-marks` turns it off.
 - **Where the view stands is a line and a part of one.** `Glide` eases it toward where a scroll went, by the time

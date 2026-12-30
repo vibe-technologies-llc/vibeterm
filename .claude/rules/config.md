@@ -41,6 +41,10 @@ paths:
 - **The manual of the settings** is `packaging/vibeterm-config.5`, and tests hold it to name every key,
   action and the current version, and hold the chords in the manual and README examples to be free or
   their own action's.
+- **Layouts** (`layouts`, a TOML file each beside the themes, folder `0700`, file `0600`) hold a tab as a saved window does, and also the command each pane
+  was running. They are written only when asked for, after what they would run was shown, since any output can claim to be a command. Opening one runs them, once the
+  shell has said its first prompt (`run_once_prompted`). A name can name nothing outside the folder (`fit_to_name_a_file`).
+- **A host's rules** are a table each under `[hosts]`, by a name or a pattern (`rule_for`). The closest wins and leaves what it does not say to the others.
 - **Saved windows** (`Record`, under `$XDG_STATE_HOME/vibeterm/`, folder `0700`, file `0600`, written
   beside and renamed whole) are kept only while `restore` under `[window]` is on, per display and
   settings file without the build. Kept: each window's size in cells and maximized or full-screen state,

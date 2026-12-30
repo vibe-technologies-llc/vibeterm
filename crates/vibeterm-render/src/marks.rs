@@ -56,7 +56,7 @@ impl Marks {
     }
 }
 
-fn spoken(tenths: u32) -> String {
+pub fn spoken(tenths: u32) -> String {
     let seconds = tenths / 10;
 
     match (seconds / 3600, seconds / 60 % 60, seconds % 60) {

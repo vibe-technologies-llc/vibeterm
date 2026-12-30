@@ -1,7 +1,10 @@
+use vibeterm_config::MenuItem;
+
 use super::{
-    Around, Doing, Hit, Panel, Section,
+    Around, Doing, Hit, Panel, Section, Shown,
     controls::{Style, draw_control, draw_ring, draw_theme, draw_undo},
-    fields::{Control, Field},
+    fields::{self, Control, Field},
+    items::draw_an_item,
     list::{Choices, Sought as Words, draw_choices, draw_search},
     page::{Item, Page},
     specimen::{draw_specimen_in, draw_the_cursor},
@@ -11,12 +14,23 @@ use crate::{
     sketch::named,
 };
 
+const BEFORE_A_NAME: f32 = 35.0;
+
 pub struct Face<'a> {
     pub panel: &'a Panel,
     pub fields: &'a [Field],
     pub page: &'a Page,
     pub around: &'a Around<'a>,
     pub style: Style,
+}
+
+struct Place {
+    rect: Rect,
+    icon: Icon,
+    name: &'static str,
+    count: Option<usize>,
+    is_shown: bool,
+    is_pointed: bool,
 }
 
 impl Face<'_> {
@@ -31,7 +45,7 @@ impl Face<'_> {
         self.draw_the_nav(on);
         on.left(
             page.title,
-            self.panel.shown_section().map_or("Found", Section::name),
+            self.panel.shown().name(),
             Ink::of(wear.text, wear.ground).sized(Size::Large).bold(),
         );
         self.draw_the_specimen(on);
@@ -40,9 +54,19 @@ impl Face<'_> {
         self.come_to_the_page(on);
         self.draw_nothing_found(on);
 
-        for (text, rect) in &page.headings {
-            if self.is_seen(*rect) {
-                on.left(*rect, text, Ink::of(wear.faint, wear.ground).small().bold());
+        for (place, heading) in page.headings.iter().enumerate() {
+            if self.is_seen(heading.rect) {
+                let colour = if self.is_over(Hit::Heading(place)) {
+                    wear.text
+                } else {
+                    wear.faint
+                };
+
+                on.left(
+                    heading.rect,
+                    &heading.text,
+                    Ink::of(colour, wear.ground).small().bold(),
+                );
             }
         }
 
@@ -86,7 +110,7 @@ impl Face<'_> {
     }
 
     fn come_to_the_page(&self, on: &mut Sketch<'_>) {
-        let shown = named(self.panel.shown_section());
+        let shown = named(self.panel.shown());
 
         on.come(Coming {
             reach: self.reach(),
@@ -119,77 +143,162 @@ impl Face<'_> {
 
     fn draw_the_nav(&self, on: &mut Sketch<'_>) {
         let wear = *on.wear;
-        let page = self.page;
-        let radius = on.of(8.0);
+        let nav = &self.page.nav;
+        let shown = self.panel.shown();
+        let is_seeking = shown == Shown::Found;
 
         on.fill(
             Rect {
-                x: page.nav.right() - on.thin(),
+                x: nav.whole.right() - on.thin(),
                 width: on.thin(),
-                ..page.nav
+                ..nav.whole
             },
             wear.line,
             0.0,
         );
-        self.draw_seek(radius, on);
+        self.draw_seek(on.of(8.0), on);
 
-        for (section, rect) in &page.sections {
-            let is_shown = self.panel.shown_section() == Some(*section);
-            let is_pointed = self.is_over(Hit::Nav(*section));
+        for (section, rect) in &nav.sections {
+            let found = self
+                .fields
+                .iter()
+                .filter(|field| field.section == *section)
+                .count();
 
-            let behind = if is_shown {
-                wear.lifted
+            self.draw_a_place(
+                &Place {
+                    rect: *rect,
+                    icon: icon_of(*section),
+                    name: section.name(),
+                    count: is_seeking.then_some(found),
+                    is_shown: shown == Shown::Section(*section),
+                    is_pointed: self.is_over(Hit::Nav(*section)),
+                },
+                on,
+            );
+        }
+
+        for (place, (name, rect)) in nav.groups.iter().enumerate() {
+            let is_shown = self.page.active == place;
+            let is_pointed = self.is_over(Hit::Group(place));
+
+            let behind = if is_pointed { wear.raised } else { wear.ground };
+            let colour = if is_shown {
+                wear.accent_ink
             } else if is_pointed {
-                wear.raised
-            } else {
-                wear.ground
-            };
-            let colour = if is_shown || is_pointed {
                 wear.text
             } else {
                 wear.faint
             };
-            let icon = Rect {
-                x: rect.x + on.of(10.0),
-                width: on.of(16.0),
-                ..*rect
-            };
-            let left = icon.right() + on.of(9.0);
+            let left = rect.x + on.of(BEFORE_A_NAME);
 
-            on.glow(
-                ("nav", section),
-                *rect,
-                wear.raised,
-                radius,
-                is_pointed && !is_shown,
-            );
-
-            if is_shown {
-                on.gliding(Glider::Section, Along::Down, *rect, behind, radius);
-            }
-
-            on.icon_within(
-                icon,
-                15.0,
-                icon_of(*section),
-                if is_shown { wear.accent_ink } else { colour },
-                behind,
-            );
+            on.glow(("group", place), *rect, wear.raised, on.of(6.0), is_pointed);
             on.left(
                 Rect {
                     x: left,
                     width: (rect.right() - left).max(0.0),
                     ..*rect
                 },
-                section.name(),
-                Ink::of(colour, behind),
+                name,
+                Ink::of(colour, behind).small(),
             );
         }
+
+        let changed = nav.changed;
+
+        on.fill(
+            Rect {
+                y: changed.y - on.of(7.0),
+                height: on.thin(),
+                ..changed
+            },
+            wear.line,
+            0.0,
+        );
+        self.draw_a_place(
+            &Place {
+                rect: changed,
+                icon: Icon::Pencil,
+                name: Shown::Changed.name(),
+                count: Some(fields::changed(&self.around.told).len()),
+                is_shown: shown == Shown::Changed,
+                is_pointed: self.is_over(Hit::Changed),
+            },
+            on,
+        );
+    }
+
+    fn draw_a_place(&self, place: &Place, on: &mut Sketch<'_>) {
+        let wear = *on.wear;
+        let radius = on.of(8.0);
+        let rect = place.rect;
+        let is_lit = place.is_shown || place.is_pointed;
+
+        let behind = if place.is_shown {
+            wear.lifted
+        } else if place.is_pointed {
+            wear.raised
+        } else {
+            wear.ground
+        };
+        let colour = if is_lit { wear.text } else { wear.faint };
+        let icon = Rect {
+            x: rect.x + on.of(10.0),
+            width: on.of(16.0),
+            ..rect
+        };
+        let left = rect.x + on.of(BEFORE_A_NAME);
+
+        on.glow(
+            ("nav", place.name),
+            rect,
+            wear.raised,
+            radius,
+            place.is_pointed && !place.is_shown,
+        );
+
+        if place.is_shown {
+            on.gliding(Glider::Section, Along::Down, rect, behind, radius);
+        }
+
+        on.icon_within(
+            icon,
+            15.0,
+            place.icon,
+            if place.is_shown {
+                wear.accent_ink
+            } else {
+                colour
+            },
+            behind,
+        );
+
+        let within = Rect {
+            x: left,
+            width: (rect.right() - on.of(10.0) - left).max(0.0),
+            ..rect
+        };
+        let taken = place.count.filter(|count| *count > 0).map_or(0.0, |count| {
+            on.right(
+                within,
+                &count.to_string(),
+                Ink::of(wear.accent_ink, behind).small(),
+            ) + on.of(6.0)
+        });
+
+        on.left(
+            Rect {
+                width: (within.width - taken).max(0.0),
+                ..within
+            },
+            place.name,
+            Ink::of(colour, behind),
+        );
     }
 
     fn draw_seek(&self, radius: f32, on: &mut Sketch<'_>) {
         let wear = *on.wear;
-        let seek = self.page.seek;
+        let seek = self.page.nav.seek;
         let has_the_keys = self.panel.focused.is_none();
 
         let is_sought = has_the_keys && self.panel.is_seeking();
@@ -229,6 +338,12 @@ impl Face<'_> {
         );
     }
 
+    fn is_about_the_cursor(&self) -> bool {
+        self.panel.shown().section().is_some_and(|section| {
+            fields::groups_of(section).get(self.page.active) == Some(&fields::CURSOR)
+        })
+    }
+
     fn draw_the_specimen(&self, on: &mut Sketch<'_>) {
         let Some(rect) = self.page.specimen else {
             return;
@@ -243,7 +358,7 @@ impl Face<'_> {
 
         let outer = on.clip_within(rect.inset(on.of(4.0)));
 
-        if self.panel.shown_section() == Some(Section::Cursor) {
+        if self.is_about_the_cursor() {
             draw_the_cursor(inner, told, on);
         } else {
             let (lettered, is_worn) = self.panel.lettered(self.fields, told);
@@ -302,6 +417,10 @@ impl Face<'_> {
             self.two_lines(text, field, on);
         }
 
+        if let Control::Items(items) = &field.control {
+            self.draw_items(place, field, items, item, on);
+        }
+
         draw_control(
             field,
             item,
@@ -330,6 +449,11 @@ impl Face<'_> {
         let second = on.measure.small.height;
 
         let top = (within.y + (within.height - first - second) / 2.0).round();
+        let colour = if field.needs.is_some() {
+            wear.faint
+        } else {
+            wear.text
+        };
 
         on.left(
             Rect {
@@ -338,7 +462,7 @@ impl Face<'_> {
                 ..within
             },
             field.label,
-            Ink::of(wear.text, wear.ground),
+            Ink::of(colour, wear.ground),
         );
         on.left(
             Rect {
@@ -346,13 +470,16 @@ impl Face<'_> {
                 height: second,
                 ..within
             },
-            field.about,
+            field.needs.unwrap_or(field.about),
             Ink::of(wear.faint, wear.ground).small(),
         );
     }
 
     fn draw_ring(&self, place: usize, field: &Field, item: &Item, on: &mut Sketch<'_>) {
-        if !self.is_focused(place) || item.control.width == 0.0 {
+        let is_under_it =
+            self.panel.is_among_the_cards && matches!(field.control, Control::Items(_));
+
+        if !self.is_focused(place) || item.control.width == 0.0 || is_under_it {
             return;
         }
 
@@ -362,6 +489,35 @@ impl Face<'_> {
         };
 
         draw_ring(item.control, radius, on);
+    }
+
+    fn draw_items(
+        &self,
+        place: usize,
+        field: &Field,
+        items: &[(MenuItem, bool)],
+        item: &Item,
+        on: &mut Sketch<'_>,
+    ) {
+        let is_led_here = self.is_focused(place) && self.panel.is_among_the_cards;
+
+        for ((card, row), offered) in item.cards.all().zip(items) {
+            if self.is_seen(row) {
+                let is_focused = is_led_here && self.panel.card == card;
+                let is_pointed = self.is_over(Hit::Card(place, card));
+
+                draw_an_item(*offered, row, (is_focused, is_pointed), on);
+            }
+        }
+
+        let pointed = match self.panel.hover {
+            Some(Hit::Sample(sample)) => Some(sample),
+            _ => None,
+        };
+
+        if let Some(preview) = self.panel.preview(field, item, self.page, on.measure) {
+            preview.draw(self.panel.sample, pointed, on);
+        }
     }
 
     fn draw_cards(&self, place: usize, names: &[usize], item: &Item, on: &mut Sketch<'_>) {
@@ -462,10 +618,11 @@ impl Face<'_> {
 const fn icon_of(section: Section) -> Icon {
     match section {
         Section::Appearance => Icon::Look,
-        Section::Font => Icon::Font,
-        Section::Cursor => Icon::Cursor,
+        Section::Text => Icon::Font,
+        Section::Mouse => Icon::Pointer,
+        Section::Scrolling => Icon::Scroll,
+        Section::Shell => Icon::Terminal,
         Section::Window => Icon::Window,
-        Section::Terminal => Icon::Terminal,
         Section::Keys => Icon::Keys,
     }
 }

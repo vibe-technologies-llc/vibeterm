@@ -20,6 +20,7 @@ pub struct Tiled {
     pub to: Rect,
     pub is_lit: bool,
     pub is_together: bool,
+    pub dim: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +40,7 @@ pub struct Tile {
     pub veil: f32,
     pub lit: f32,
     pub together: f32,
+    pub dim: f32,
     pub is_over: bool,
     pub folds: bool,
 }
@@ -60,6 +62,8 @@ struct Placed {
     is_lit: bool,
     together: Spring,
     is_together: bool,
+    dim: Spring,
+    dims_to: f32,
     going: Going,
     hangs_by: Option<Side>,
 }
@@ -114,6 +118,8 @@ impl Placed {
             is_lit: false,
             together: Spring::resting(0.0),
             is_together: false,
+            dim: Spring::resting(0.0),
+            dims_to: 0.0,
             going: Going::Here,
             hangs_by: None,
         }
@@ -147,6 +153,7 @@ impl Placed {
         is_moving |= self
             .together
             .go(share_of(self.is_together), step, COMES, NEARLY_THERE);
+        is_moving |= self.dim.go(self.dims_to, step, COMES, NEARLY_THERE);
 
         for (side, to) in self.sides.iter_mut().zip(to) {
             is_moving |= side.go(to, step, COMES, NEAR);
@@ -186,6 +193,7 @@ impl Tiling {
                          to,
                          is_lit,
                          is_together,
+                         dim,
                      }| {
                         let resting = Placed {
                             laid: *laid,
@@ -193,6 +201,8 @@ impl Tiling {
                             is_lit: *is_lit,
                             together: Spring::resting(share_of(*is_together)),
                             is_together: *is_together,
+                            dim: Spring::resting(*dim),
+                            dims_to: *dim,
                             ..Placed::resting(*to)
                         };
 
@@ -276,6 +286,7 @@ impl Tiling {
             to,
             is_lit,
             is_together,
+            dim,
         } in &tiles.panes
         {
             let placed = self.placed.entry(*pane).or_insert_with(|| {
@@ -293,6 +304,7 @@ impl Tiling {
             placed.to = *to;
             placed.is_lit = *is_lit;
             placed.is_together = *is_together;
+            placed.dims_to = *dim;
             placed.going = Going::Here;
         }
 
@@ -303,6 +315,7 @@ impl Tiling {
 
             placed.is_lit = false;
             placed.is_together = false;
+            placed.dims_to = 0.0;
 
             if tiles.filler.is_some() {
                 placed.going = Going::Under;
@@ -350,6 +363,7 @@ impl Tiling {
             veil: 1.0 - placed.presence.at.clamp(0.0, 1.0) * drifted.1,
             lit: placed.lit.at.clamp(0.0, 1.0),
             together: placed.together.at.clamp(0.0, 1.0),
+            dim: placed.dim.at.clamp(0.0, 1.0),
             is_over: [self.filler, self.pulled, self.let_go_of].contains(&Some(pane)),
             folds: placed.going == Going::Away,
         })
@@ -463,6 +477,7 @@ mod tests {
                         to: *rect,
                         is_lit: false,
                         is_together: false,
+                        dim: 0.0,
                     })
                     .collect(),
                 filler,
@@ -632,6 +647,7 @@ mod tests {
                 to,
                 is_lit: false,
                 is_together: false,
+                dim: 0.0,
             })
             .collect(),
             filler: None,
@@ -678,6 +694,7 @@ mod tests {
                     to: rect,
                     is_lit: pane == lit,
                     is_together: false,
+                    dim: 0.0,
                 })
                 .to_vec(),
             filler: None,

@@ -340,7 +340,7 @@ pub(crate) fn width_of_a_host(host: &Host, measure: &Measure) -> f32 {
 }
 
 pub(crate) fn draw_host(host: &Host, within: Rect, on: &mut Sketch<'_>) -> f32 {
-    let colour = on.wear.colour_of_a_host(&host.name);
+    let colour = on.wear.colour_of_a_host(host.colour);
     let aside = on.of(CHIP_ASIDE);
     let width = width_of_a_host(host, on.measure);
 
@@ -390,6 +390,7 @@ fn scrolled_to_show(focused: (f32, f32), shown: f32, whole: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use vibeterm_config::HostColour;
     use vibeterm_theme::Catalog;
 
     use super::{Chrome, ChromeLook, Part};
@@ -735,7 +736,7 @@ mod tests {
                 .iter()
                 .filter_map(|shape| match shape {
                     Shape::Text { text, behind, .. } if text == "box" => {
-                        assert_eq!(*behind, wear.colour_of_a_host("box"));
+                        assert_eq!(*behind, wear.colour_of_a_host(HostColour::of_a_name("box")));
                         Some(text.clone())
                     }
 

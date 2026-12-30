@@ -1,4 +1,4 @@
-use vibeterm_config::{Action, Change, Config, Said, Settings};
+use vibeterm_config::{Action, Change, Config, Menu, MenuItem, Said, Settings};
 use vibeterm_core::{Key, KeyEvent, Modifiers};
 use vibeterm_theme::{Catalog, Theme};
 
@@ -127,6 +127,19 @@ impl Stand {
         panel
     }
 
+    fn panel_on(&self, key: &str) -> Panel {
+        let around = self.around();
+        let section = super::fields::all(&around.told)
+            .into_iter()
+            .find(|field| field.key == key)
+            .map_or(Section::Appearance, |field| field.section);
+        let mut panel = self.panel_at(section);
+
+        panel.focused = Some(self.place(&panel, key));
+        panel.show_the_focused(&around);
+        panel
+    }
+
     fn middle_of_control(&self, panel: &Panel, key: &str) -> (f32, f32) {
         let around = self.around();
         let page = panel.page(&panel.fields(&around), &around);
@@ -214,7 +227,7 @@ fn every_setting_is_reached_by_the_keyboard_and_seen_when_it_is() {
 fn a_setting_is_found_by_a_word_of_it_and_escape_shows_all_again() {
     let stand = Stand::new();
 
-    let mut panel = stand.panel_at(Section::Font);
+    let mut panel = stand.panel_at(Section::Text);
 
     stand.write(&mut panel, "opac");
 
@@ -259,9 +272,7 @@ fn an_action_is_found_by_striking_its_keys() {
 fn a_click_does_what_it_is_on() {
     let mut stand = Stand::new();
 
-    let mut panel = stand.panel_at(Section::Cursor);
-
-    panel.focused = Some(stand.place(&panel, "cursor.blink"));
+    let mut panel = stand.panel_on("cursor.blink");
 
     let (x, y) = stand.middle_of_control(&panel, "cursor.blink");
 
@@ -277,9 +288,10 @@ fn a_click_does_what_it_is_on() {
     let page = panel.page(&panel.fields(&around), &around);
 
     let Some((_, font)) = page
+        .nav
         .sections
         .iter()
-        .find(|(section, _)| *section == Section::Font)
+        .find(|(section, _)| *section == Section::Text)
     else {
         panic!("the font is not to be gone to");
     };
@@ -298,9 +310,7 @@ fn a_click_does_what_it_is_on() {
 fn the_opacity_follows_the_pointer_until_it_lets_go() {
     let mut stand = Stand::new();
 
-    let mut panel = stand.panel_at(Section::Appearance);
-
-    panel.focused = Some(stand.place(&panel, "window.opacity"));
+    let mut panel = stand.panel_on("window.opacity");
 
     let around = stand.around();
     let page = panel.page(&panel.fields(&around), &around);
@@ -373,7 +383,7 @@ fn the_sections_stay_within_the_settings_in_a_narrow_window() {
 
     let page = panel.page(&panel.fields(&around), &around);
 
-    for (section, rect) in &page.sections {
+    for (section, rect) in &page.nav.sections {
         assert!(
             rect.x >= 0.0 && rect.right() <= page.whole.right(),
             "{section:?} at {rect:?}"
@@ -385,7 +395,7 @@ fn the_sections_stay_within_the_settings_in_a_narrow_window() {
 fn a_family_is_found_by_typing_and_a_key_is_bound_by_pressing_it() {
     let mut stand = Stand::new();
 
-    let mut panel = stand.panel_at(Section::Font);
+    let mut panel = stand.panel_at(Section::Text);
 
     stand.write(&mut panel, "mono two");
     stand.press(&mut panel, Key::Enter);
@@ -424,9 +434,7 @@ fn a_setting_changed_can_be_put_back_as_it_is_made() {
 
     stand.take(&[Asked::Change(Change::of("font.size", Said::Fraction(20.0)))]);
 
-    let mut panel = stand.panel_at(Section::Font);
-
-    panel.focused = Some(stand.place(&panel, "font.size"));
+    let mut panel = stand.panel_on("font.size");
 
     let around = stand.around();
     let page = panel.page(&panel.fields(&around), &around);
@@ -575,7 +583,7 @@ fn a_theme_is_worn_by_a_press_and_never_by_pointing_at_it() {
 fn a_family_is_seen_before_it_is_chosen() {
     let mut stand = Stand::new();
 
-    let mut panel = stand.panel_at(Section::Font);
+    let mut panel = stand.panel_at(Section::Text);
 
     let around = stand.around();
     let fields = panel.fields(&around);
@@ -608,7 +616,7 @@ fn a_family_is_seen_before_it_is_chosen() {
 fn a_size_is_seen_while_it_is_slid_and_chosen_when_it_is_let_go_of() {
     let mut stand = Stand::new();
 
-    let mut panel = stand.panel_at(Section::Font);
+    let mut panel = stand.panel_at(Section::Text);
 
     let around = stand.around();
     let fields = panel.fields(&around);
@@ -638,7 +646,7 @@ fn a_long_list_of_families_is_scrolled_by_itself() {
 
     stand.families = (0..60).map(|nth| format!("Mono {nth}")).collect();
 
-    let mut panel = stand.panel_at(Section::Font);
+    let mut panel = stand.panel_at(Section::Text);
 
     let around = stand.around();
     let families = |panel: &Panel| {
@@ -671,8 +679,9 @@ fn an_open_list_is_scrolled_and_never_the_page_behind_it() {
 
     stand.families = (0..60).map(|nth| format!("Mono {nth}")).collect();
 
-    let mut panel = stand.panel_at(Section::Font);
+    let mut panel = stand.panel_on("font.bold");
     let around = stand.around();
+    let was_scrolled = panel.scrolled;
     let listed = |panel: &Panel| {
         let fields = panel.fields(&around);
 
@@ -690,11 +699,11 @@ fn an_open_list_is_scrolled_and_never_the_page_behind_it() {
     panel.scroll(200.0, (row.x + 9.0, row.y + 9.0), true, &around);
 
     assert_eq!(listed(&panel).rows.scrolled, 200.0);
-    assert_eq!(panel.scrolled, 0.0);
+    assert_eq!(panel.scrolled, was_scrolled);
 
     panel.scroll(200.0, (open.whole.x - 40.0, y), true, &around);
 
-    assert_eq!(panel.scrolled, 0.0);
+    assert_eq!(panel.scrolled, was_scrolled);
 
     panel.pressed(open.search.x + 9.0, open.search.y + 9.0, &around);
     stand.write(&mut panel, "mono 42");
@@ -720,7 +729,7 @@ fn an_open_list_is_scrolled_and_never_the_page_behind_it() {
 fn a_font_is_sought_above_the_fonts_and_taken_with_enter() {
     let stand = Stand::new();
     let around = stand.around();
-    let mut panel = stand.panel_at(Section::Font);
+    let mut panel = stand.panel_at(Section::Text);
 
     let count = stand.keys(&panel).len();
     let search = panel.page(&panel.fields(&around), &around).search.unwrap();
@@ -752,7 +761,7 @@ fn a_font_is_sought_above_the_fonts_and_taken_with_enter() {
 fn a_step_held_goes_on_and_is_said_once_it_is_let_go_of() {
     let mut stand = Stand::new();
 
-    let mut panel = stand.panel_at(Section::Font);
+    let mut panel = stand.panel_at(Section::Text);
     let around = stand.around();
 
     let page = panel.page(&panel.fields(&around), &around);
@@ -799,24 +808,14 @@ fn a_number_is_written_over_the_one_that_was_there() {
     let stand = Stand::new();
     let around = stand.around();
 
-    for (key, section, written, wanted) in [
-        ("font.weight", Section::Font, "350", Said::Number(350)),
-        ("font.weight", Section::Font, "9000", Said::Number(950)),
-        (
-            "font.size",
-            Section::Font,
-            "13,25 pt",
-            Said::Fraction(13.25),
-        ),
-        (
-            "window.opacity",
-            Section::Appearance,
-            "85",
-            Said::Fraction(0.85),
-        ),
-        ("window.columns", Section::Window, "142", Said::Number(142)),
+    for (key, written, wanted) in [
+        ("font.weight", "350", Said::Number(350)),
+        ("font.weight", "9000", Said::Number(950)),
+        ("font.size", "13,25 pt", Said::Fraction(13.25)),
+        ("window.opacity", "85", Said::Fraction(0.85)),
+        ("window.columns", "142", Said::Number(142)),
     ] {
-        let mut panel = stand.panel_at(section);
+        let mut panel = stand.panel_on(key);
 
         let fields = panel.fields(&around);
         let control = panel.page(&fields, &around).items[stand.place(&panel, key)].control;
@@ -837,7 +836,7 @@ fn a_number_is_written_over_the_one_that_was_there() {
         );
     }
 
-    let mut panel = stand.panel_at(Section::Font);
+    let mut panel = stand.panel_at(Section::Text);
 
     let (x, y) = stand.middle_of_control(&panel, "font.weight");
 
@@ -852,7 +851,7 @@ fn the_focus_is_shown_to_who_uses_the_keys_and_not_after_a_click() {
     let stand = Stand::new();
     let around = stand.around();
     let wear = Wear::of(&stand.themes[0].1);
-    let mut panel = stand.panel_at(Section::Cursor);
+    let mut panel = stand.panel_on("cursor.blink");
 
     let rings = |panel: &Panel| {
         let mut sketch = Sketch::new(&wear, &stand.measure);
@@ -886,4 +885,196 @@ fn the_focus_is_shown_to_who_uses_the_keys_and_not_after_a_click() {
     stand.press(&mut panel, Key::Enter);
 
     assert_eq!(rings(&panel), 0);
+}
+
+#[test]
+fn every_setting_has_one_place_and_every_group_one_heading() {
+    let stand = Stand::new();
+    let around = stand.around();
+    let mut keys: Vec<String> = super::fields::all(&around.told)
+        .into_iter()
+        .map(|field| field.key)
+        .collect();
+
+    keys.sort();
+    keys.dedup();
+
+    let written = toml::Value::try_from(&stand.config).unwrap();
+    let known = written
+        .as_table()
+        .unwrap()
+        .iter()
+        .filter(|(table, _)| !matches!(table.as_str(), "keys" | "hosts" | "version"))
+        .flat_map(|(table, value)| match value.as_table() {
+            Some(within) => within.keys().map(|key| format!("{table}.{key}")).collect(),
+            None => vec![table.clone()],
+        });
+
+    for key in known {
+        assert!(keys.contains(&key), "{key} is nowhere in the settings");
+    }
+
+    for section in Section::ALL {
+        let panel = stand.panel_at(section);
+        let page = panel.page(&panel.fields(&around), &around);
+        let headings: Vec<&str> = page
+            .headings
+            .iter()
+            .map(|heading| heading.text.as_str())
+            .collect();
+
+        assert_eq!(headings, super::fields::groups_of(section));
+        assert_eq!(page.nav.groups.len(), headings.len());
+    }
+}
+
+#[test]
+fn a_group_pressed_at_the_side_is_gone_to_and_the_one_in_view_is_told() {
+    let stand = Stand::new();
+    let around = stand.around();
+
+    for section in Section::ALL {
+        let mut panel = stand.panel_at(section);
+        let count = super::fields::groups_of(section).len();
+
+        for group in 0..count {
+            let page = panel.page(&panel.fields(&around), &around);
+            let (_, rect) = page.nav.groups[group];
+
+            panel.pressed(rect.x + 4.0, rect.y + 4.0, &around);
+
+            let page = panel.page(&panel.fields(&around), &around);
+            let heading = page.headings[group].rect;
+
+            assert_eq!(page.active, group);
+            assert!(heading.y >= page.view.y - 0.5 && heading.bottom() <= page.view.bottom());
+        }
+
+        let view = panel.page(&panel.fields(&around), &around).view;
+
+        panel.scroll(-9000.0, (view.x + 9.0, view.y + 9.0), false, &around);
+
+        assert_eq!(panel.page(&panel.fields(&around), &around).active, 0);
+    }
+}
+
+#[test]
+fn what_is_found_leads_to_its_group_by_the_heading() {
+    let stand = Stand::new();
+    let around = stand.around();
+    let mut panel = stand.panel();
+
+    stand.write(&mut panel, "wheel lines");
+
+    let page = panel.page(&panel.fields(&around), &around);
+    let heading = &page.headings[0];
+
+    assert_eq!(heading.text, "Scrolling, wheel");
+
+    panel.pressed(heading.rect.x + 4.0, heading.rect.y + 4.0, &around);
+
+    let page = panel.page(&panel.fields(&around), &around);
+
+    assert_eq!(panel.shown(), super::Shown::Section(Section::Scrolling));
+    assert_eq!(page.headings[page.active].text, "Wheel");
+}
+
+#[test]
+fn only_what_is_changed_is_listed_with_a_way_to_the_file() {
+    let mut stand = Stand::new();
+
+    let mut panel = stand.panel();
+
+    stand.press_with(&mut panel, Key::Tab, Modifiers::SHIFT);
+
+    assert_eq!(stand.keys(&panel), [super::fields::FILE]);
+
+    stand.take(&[
+        Asked::Change(Change::of("font.size", Said::Fraction(20.0))),
+        Asked::Change(Change::of("font.family", Said::Text("Mono One".to_owned()))),
+        Asked::Change(Change::of("theme", Said::Text("nord".to_owned()))),
+    ]);
+
+    assert_eq!(
+        stand.keys(&panel),
+        ["theme", "font.family", "font.size", super::fields::FILE]
+    );
+
+    let around = stand.around();
+    let fields = panel.fields(&around);
+
+    assert!(matches!(&fields[0].control, Control::Themes(names) if names.len() == 1));
+    assert!(panel.page(&fields, &around).families.is_none());
+
+    let (x, y) = stand.middle_of_control(&panel, super::fields::FILE);
+
+    assert_eq!(panel.pressed(x, y, &around), [Asked::EditTheFile]);
+}
+
+#[test]
+fn an_item_of_the_menu_is_left_out_by_a_press_and_a_short_menu_by_one_too() {
+    let mut stand = Stand::new();
+
+    let mut panel = stand.panel_on("menu.hides");
+
+    let around = stand.around();
+    let fields = panel.fields(&around);
+
+    let page = panel.page(&fields, &around);
+    let item = page.items[stand.place(&panel, "menu.hides")];
+    let paste = MenuItem::ALL
+        .iter()
+        .position(|item| *item == MenuItem::Paste)
+        .unwrap();
+
+    let row = item.cards.rect(paste);
+
+    let asked = panel.pressed(row.x + 9.0, row.y + 9.0, &around);
+
+    stand.take(&asked);
+
+    assert_eq!(stand.config.menu.hides, [MenuItem::Paste]);
+
+    let asked = panel.pressed(row.x + 9.0, row.y + 9.0, &stand.around());
+
+    stand.take(&asked);
+
+    assert!(stand.config.menu.hides.is_empty());
+
+    let (left, y) = (item.control.right() - 9.0, item.control.y + 9.0);
+
+    let asked = panel.pressed(left, y, &stand.around());
+
+    stand.take(&asked);
+
+    assert_eq!(stand.config.menu.hides, Menu::LEFT_OUT_OF_A_SHORT_ONE);
+}
+
+#[test]
+fn only_themes_of_the_kind_asked_for_are_shown() {
+    let stand = Stand::new();
+    let mut panel = stand.panel_on(super::KIND);
+
+    let shown = |panel: &Panel| {
+        panel
+            .fields(&stand.around())
+            .into_iter()
+            .find_map(|field| match field.control {
+                Control::Themes(names) => Some(names),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let all = shown(&panel).len();
+
+    assert_eq!(stand.press(&mut panel, Key::Right), []);
+
+    let dark = shown(&panel);
+
+    assert_eq!(stand.press(&mut panel, Key::Right), []);
+
+    let light = shown(&panel);
+
+    assert_eq!(dark.len() + light.len(), all);
+    assert!(!dark.is_empty() && dark.iter().all(|theme| !light.contains(theme)));
 }

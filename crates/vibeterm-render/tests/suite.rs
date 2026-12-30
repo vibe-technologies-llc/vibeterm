@@ -148,6 +148,7 @@ impl Stand {
                 shown: self.shown.unwrap_or(whole),
                 moved: self.moved,
                 veil: self.veil,
+                dim: 0.0,
                 lit: self.lit,
                 together: 0.0,
                 is_over: false,

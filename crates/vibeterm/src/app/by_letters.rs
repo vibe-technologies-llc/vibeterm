@@ -40,6 +40,7 @@ impl App {
             Sought::Under { pane, thing } => self.take_a_thing_under(pane, thing),
 
             Sought::Hosts(hosts) => self.hosts = hosts,
+            Sought::Layouts(layouts) => self.layouts = layouts,
 
             Sought::Menu {
                 asked,

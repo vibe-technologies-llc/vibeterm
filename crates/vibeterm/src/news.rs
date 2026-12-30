@@ -6,7 +6,7 @@ use vibeterm_wayland::Waker;
 
 use crate::{
     app::Moved, error::Error, house::WindowId, loaded::Loaded, scrollback::ScrollbackReady,
-    seeking::Sought,
+    searching::Everywhere, seeking::Sought,
 };
 
 #[derive(Debug)]
@@ -36,6 +36,7 @@ pub enum News {
         serial: u64,
         found: Option<usize>,
     },
+    FoundEverywhere(Box<Everywhere>),
     Sought(Box<Sought>),
     Scrollback(Box<ScrollbackReady>),
     Saved(Box<Loaded>),

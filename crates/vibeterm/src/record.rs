@@ -139,6 +139,8 @@ pub enum SavedSplit {
     One {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         folder: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
     },
     Two {
         direction: Direction,
@@ -164,10 +166,54 @@ impl SavedWindow {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Leaf {
+    pub folder: Option<String>,
+    pub command: Option<String>,
+}
+
+impl SavedTab {
+    pub fn check(&self) -> Result<(), Fault> {
+        let mut panes = 0;
+
+        self.split.check(0, &mut panes)?;
+
+        if self.focused >= panes {
+            return Err(Fault::FocusedPaneOutOfRange {
+                focused: self.focused,
+                panes,
+            });
+        }
+
+        Ok(())
+    }
+
+    pub fn leaves(&self) -> Vec<Leaf> {
+        let mut leaves = Vec::new();
+
+        self.split.gather(&mut leaves);
+        leaves
+    }
+}
+
 impl SavedSplit {
-    pub fn from_shape(shape: SplitShape<Option<String>>) -> Self {
+    fn gather(&self, leaves: &mut Vec<Leaf>) {
+        match self {
+            Self::One { folder, command } => leaves.push(Leaf {
+                folder: folder.clone(),
+                command: command.clone(),
+            }),
+
+            Self::Two { first, second, .. } => {
+                first.gather(leaves);
+                second.gather(leaves);
+            }
+        }
+    }
+
+    pub fn from_shape(shape: SplitShape<Leaf>) -> Self {
         match shape {
-            SplitShape::One(folder) => Self::One { folder },
+            SplitShape::One(Leaf { folder, command }) => Self::One { folder, command },
 
             SplitShape::Two {
                 is_across,
@@ -190,9 +236,9 @@ impl SavedSplit {
         }
     }
 
-    pub fn into_shape(self) -> SplitShape<Option<PathBuf>> {
+    pub fn into_shape(self) -> SplitShape<Leaf> {
         match self {
-            Self::One { folder } => SplitShape::One(folder.map(PathBuf::from)),
+            Self::One { folder, command } => SplitShape::One(Leaf { folder, command }),
 
             Self::Two {
                 direction,
@@ -301,16 +347,7 @@ impl Record {
             }
 
             for tab in &window.tabs {
-                let mut panes = 0;
-
-                tab.split.check(0, &mut panes)?;
-
-                if tab.focused >= panes {
-                    return Err(Fault::FocusedPaneOutOfRange {
-                        focused: tab.focused,
-                        panes,
-                    });
-                }
+                tab.check()?;
             }
         }
 
@@ -865,6 +902,7 @@ kind = "one"
                 filled: false,
                 split: SavedSplit::One {
                     folder: folder.map(str::to_owned),
+                    command: None,
                 },
             }],
         }
@@ -979,7 +1017,10 @@ kind = "one"
                         name: None,
                         focused: 0,
                         filled: false,
-                        split: SavedSplit::One { folder: None },
+                        split: SavedSplit::One {
+                            folder: None,
+                            command: None,
+                        },
                     })
                     .collect(),
                 ..one_window(None)
@@ -991,14 +1032,20 @@ kind = "one"
             Err(Fault::TooManyTabs { .. })
         ));
 
-        let mut deep = SavedSplit::One { folder: None };
+        let mut deep = SavedSplit::One {
+            folder: None,
+            command: None,
+        };
 
         for _ in 0..=DEEPEST_SPLIT {
             deep = SavedSplit::Two {
                 direction: Direction::Across,
                 share: 0.5,
                 first: Box::new(deep),
-                second: Box::new(SavedSplit::One { folder: None }),
+                second: Box::new(SavedSplit::One {
+                    folder: None,
+                    command: None,
+                }),
             };
         }
 
@@ -1022,7 +1069,10 @@ kind = "one"
 
         fn balanced(leaves: usize) -> SavedSplit {
             if leaves <= 1 {
-                return SavedSplit::One { folder: None };
+                return SavedSplit::One {
+                    folder: None,
+                    command: None,
+                };
             }
 
             let half = leaves / 2;
@@ -1096,6 +1146,7 @@ kind = "one"
             tracker.snapshot().windows[0].tabs[0].split,
             SavedSplit::One {
                 folder: Some("/two".to_owned()),
+                command: None
             }
         );
 

@@ -53,6 +53,7 @@ A pseudo-terminal alone carries some 590 MB a second, so nothing can come much f
   builds and presents.
 - *One seeker a window* (`Seeker`) looks at the file system for it: whether a path is there, what opens it, the hosts of ssh. A
   folder on a slow disk holds up an underline, never a key.
+- *One more that searches every tab* (`Wide`), begun when that is first asked for, by the same pieces, which leaves what each terminal has found alone.
 - *One searcher a window* (`Searcher`) looks through the scrollback for it in pieces (`Searching`), letting go of the
   terminal's lock with `unlock_fair` between them, so a long scrollback or a wrapped line never slows a key or the reader.
 - *A thread for the action* (`copy_to_file`) copies the scrollback or the last command's output in pieces (`Copying`) with

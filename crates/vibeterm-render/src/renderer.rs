@@ -69,6 +69,7 @@ pub struct Screen<'a> {
     pub shown: Rect,
     pub moved: (f32, f32),
     pub veil: f32,
+    pub dim: f32,
     pub lit: f32,
     pub together: f32,
     pub is_over: bool,
@@ -606,6 +607,10 @@ impl Renderer {
         }
 
         self.batch(start, None, between_lines, moved);
+
+        if screen.dim > 0.0 {
+            self.cover(screen, scene, screen.dim);
+        }
 
         if screen.veil > 0.0 && scene.opacity >= 1.0 {
             self.cover(screen, scene, screen.veil);

@@ -369,7 +369,7 @@ fn draw_tab(tab: &Tab, placed: &Placed, seen: &Seen<'_>, on: &mut Sketch<'_>) {
         _ => wear.bar,
     };
     let behind = host.map_or(behind, |host| {
-        mixed(behind, wear.colour_of_a_host(&host.name), TINTED)
+        mixed(behind, wear.colour_of_a_host(host.colour), TINTED)
     });
     let is_bright = is_focused && seen.look.is_active || is_pointed || tab.is_marked();
 

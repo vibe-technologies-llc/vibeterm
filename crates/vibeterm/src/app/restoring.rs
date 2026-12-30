@@ -14,15 +14,16 @@ use super::{App, NAME};
 use crate::{
     error::Result,
     layout::{Arranged, Layout},
-    record::{SavedSplit, SavedTab, SavedWindow},
+    record::{Leaf, SavedSplit, SavedTab, SavedWindow},
     shell::Shell,
 };
 
 const RECORDS_AFTER: Duration = Duration::from_millis(500);
 
-struct RestoredTab {
-    tab: Tab,
-    shells: Vec<(PaneId, Arc<Shell>)>,
+pub(super) struct RestoredTab {
+    pub tab: Tab,
+    pub shells: Vec<(PaneId, Arc<Shell>)>,
+    pub commands: Vec<(PaneId, String)>,
 }
 
 impl App {
@@ -58,7 +59,7 @@ impl App {
         let mut focused_index = 0;
 
         for (index, slot) in slots.into_iter().enumerate() {
-            if let Some(RestoredTab { tab, shells }) = slot {
+            if let Some(RestoredTab { tab, shells, .. }) = slot {
                 if index == wanted_tab {
                     focused_index = restored_tabs.len();
                 }
@@ -94,7 +95,7 @@ impl App {
         Ok(())
     }
 
-    fn restore_tab(
+    pub(super) fn restore_tab(
         &self,
         saved_tab: SavedTab,
         program: &Program,
@@ -102,11 +103,13 @@ impl App {
     ) -> Option<RestoredTab> {
         let shape = saved_tab.split.into_shape();
         let mut leaves: Vec<(PaneId, Option<PathBuf>)> = Vec::new();
+        let mut commands = Vec::new();
 
-        let provisional_split = Split::from_shape(shape, &mut |folder| {
+        let provisional_split = Split::from_shape(shape, &mut |leaf| {
             let id = PaneId::another();
 
-            leaves.push((id, folder));
+            leaves.push((id, leaf.folder.map(PathBuf::from)));
+            commands.extend(leaf.command.map(|command| (id, command)));
             Some(id)
         })?;
         let wanted_focused = leaves
@@ -198,7 +201,11 @@ impl App {
             .filter_map(|id| started.remove(&id).map(|shell| (id, shell)))
             .collect();
 
-        Some(RestoredTab { tab, shells })
+        Some(RestoredTab {
+            tab,
+            shells,
+            commands,
+        })
     }
 
     pub(super) fn snapshot(&self) -> Option<SavedWindow> {
@@ -230,23 +237,10 @@ impl App {
         let tabs = visible
             .into_iter()
             .map(|tab| {
-                let mut panes = Vec::new();
-
-                let shape = tab.split().shape(&mut |pane| {
-                    panes.push(pane);
-                    self.folder_for_record(pane)
-                });
-                let focused = panes
-                    .iter()
-                    .position(|pane| *pane == tab.focused())
-                    .unwrap_or(0);
-
-                SavedTab {
-                    name: tab.given_name().map(str::to_owned),
-                    focused,
-                    filled: tab.is_filled_by_one && tab.is_split(),
-                    split: SavedSplit::from_shape(shape),
-                }
+                self.tab_for_record(tab, |pane| Leaf {
+                    folder: self.folder_for_record(pane),
+                    command: None,
+                })
             })
             .collect();
 
@@ -260,7 +254,27 @@ impl App {
         })
     }
 
-    fn folder_for_record(&self, pane: PaneId) -> Option<String> {
+    pub(super) fn tab_for_record(&self, tab: &Tab, leaf_of: impl Fn(PaneId) -> Leaf) -> SavedTab {
+        let mut panes = Vec::new();
+
+        let shape = tab.split().shape(&mut |pane| {
+            panes.push(pane);
+            leaf_of(pane)
+        });
+        let focused = panes
+            .iter()
+            .position(|pane| *pane == tab.focused())
+            .unwrap_or(0);
+
+        SavedTab {
+            name: tab.given_name().map(str::to_owned),
+            focused,
+            filled: tab.is_filled_by_one && tab.is_split(),
+            split: SavedSplit::from_shape(shape),
+        }
+    }
+
+    pub(super) fn folder_for_record(&self, pane: PaneId) -> Option<String> {
         let open = self.open.get(&pane)?;
 
         if open.connection.is_some() {

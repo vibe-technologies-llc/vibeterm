@@ -6,13 +6,113 @@ use std::sync::{
 
 use parking_lot::MutexGuard;
 use vibeterm_ui::PaneId;
-use vibeterm_vt::{SearchOptions, Searching, Terminal};
+use vibeterm_vt::{LineFound, SearchOptions, Searching, Terminal};
 
 use crate::{
     crew,
     news::{Herald, News},
     shell::Shell,
 };
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Everywhere {
+    pub serial: u64,
+    pub count: usize,
+    pub panes: usize,
+    pub lines: Vec<(PaneId, LineFound)>,
+}
+
+struct AskAll {
+    serial: u64,
+    text: String,
+    shells: Vec<Arc<Shell>>,
+}
+
+pub struct Wide {
+    asks: Sender<AskAll>,
+    latest: Arc<AtomicU64>,
+}
+
+impl Wide {
+    pub fn telling(herald: Herald) -> Self {
+        let (asks, wants) = channel::<AskAll>();
+        let latest = Arc::new(AtomicU64::new(0));
+        let seen = Arc::clone(&latest);
+
+        crew::set_to(move || {
+            while let Ok(first) = wants.recv() {
+                let ask = wants.try_iter().last().unwrap_or(first);
+                let is_wanted = || seen.load(Ordering::SeqCst) == ask.serial;
+
+                if let Some(found) = found_everywhere(&ask, is_wanted) {
+                    herald.tell(News::FoundEverywhere(Box::new(found)));
+                }
+            }
+        });
+
+        Self { asks, latest }
+    }
+
+    pub fn ask(&self, shells: Vec<Arc<Shell>>, text: String) -> u64 {
+        let serial = self.latest.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = self.asks.send(AskAll {
+            serial,
+            text,
+            shells,
+        });
+
+        serial
+    }
+
+    pub fn stop(&self) {
+        self.latest.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+impl Drop for Wide {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn found_everywhere(ask: &AskAll, is_wanted: impl Fn() -> bool) -> Option<Everywhere> {
+    const MOST_OF_A_PANE: usize = 100;
+
+    let mut found = Everywhere {
+        serial: ask.serial,
+        count: 0,
+        panes: 0,
+        lines: Vec::new(),
+    };
+
+    for shell in &ask.shells {
+        let mut searching = Searching::new(&ask.text);
+
+        loop {
+            if !is_wanted() {
+                return None;
+            }
+
+            let terminal = shell.terminal();
+
+            if !terminal.search_a_piece(&mut searching) {
+                let (count, lines) = terminal.lines_found(searching, MOST_OF_A_PANE);
+
+                MutexGuard::unlock_fair(terminal);
+                found.count += count;
+                found.panes += usize::from(count > 0);
+                found
+                    .lines
+                    .extend(lines.into_iter().map(|line| (shell.pane, line)));
+                break;
+            }
+
+            MutexGuard::unlock_fair(terminal);
+        }
+    }
+
+    Some(found)
+}
 
 struct Ask<T> {
     pane: PaneId,

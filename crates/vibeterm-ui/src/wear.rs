@@ -1,3 +1,4 @@
+use vibeterm_config::HostColour;
 use vibeterm_core::Rgb;
 use vibeterm_theme::Theme;
 
@@ -59,8 +60,10 @@ impl Wear {
         }
     }
 
-    pub fn colour_of_a_host(&self, name: &str) -> Rgb {
-        legible(of_a_hue(hue_of(name)), self.lifted, LETTER)
+    pub fn colour_of_a_host(&self, colour: HostColour) -> Rgb {
+        const APART: f32 = 360.0 / HostColour::ALL.len() as f32;
+
+        legible(of_a_hue(colour as u8 as f32 * APART), self.lifted, LETTER)
     }
 
     pub fn of(theme: &Theme) -> Self {
@@ -107,22 +110,6 @@ impl Wear {
             info,
         }
     }
-}
-
-fn hue_of(name: &str) -> f32 {
-    const START: u32 = 0x811c_9dc5;
-    const PRIME: u32 = 0x0100_0193;
-    const HUES: u32 = 12;
-
-    let hashed = name
-        .bytes()
-        .map(|byte| byte.to_ascii_lowercase())
-        .fold(START, |hash, byte| {
-            (hash ^ u32::from(byte)).wrapping_mul(PRIME)
-        });
-    let hashed = hashed ^ hashed >> 15;
-
-    (hashed % HUES) as f32 * 360.0 / HUES as f32
 }
 
 fn of_a_hue(degrees: f32) -> Rgb {
@@ -228,6 +215,7 @@ fn luminance(colour: Rgb) -> f32 {
 mod tests {
     use std::collections::BTreeSet;
 
+    use vibeterm_config::HostColour;
     use vibeterm_core::Rgb;
     use vibeterm_theme::Catalog;
 
@@ -264,10 +252,11 @@ mod tests {
             let hosts = ["box", "web-1", "web-2", "db.example.org", "10.0.0.7", "pi"];
 
             for host in hosts {
-                let colour = wear.colour_of_a_host(host);
+                let of = |name: &str| wear.colour_of_a_host(HostColour::of_a_name(name));
+                let colour = of(host);
                 let tinted = mixed(wear.bar, colour, TINTED);
 
-                assert_eq!(colour, wear.colour_of_a_host(&host.to_uppercase()));
+                assert_eq!(colour, of(&host.to_uppercase()));
                 assert!(contrast(wear.ground, colour) >= LETTER, "{name}: {host}");
                 assert!(contrast(wear.text, tinted) >= LETTER, "{name}: {host}");
             }
@@ -275,7 +264,8 @@ mod tests {
             let colours: BTreeSet<_> = hosts
                 .iter()
                 .map(|host| {
-                    let Rgb { red, green, blue } = wear.colour_of_a_host(host);
+                    let Rgb { red, green, blue } =
+                        wear.colour_of_a_host(HostColour::of_a_name(host));
 
                     (red, green, blue)
                 })

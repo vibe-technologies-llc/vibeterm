@@ -205,12 +205,34 @@ impl App {
             .and_then(|open| open.connection.as_ref())
             .and_then(Connection::host);
 
+        let host = host
+            .or(connected)
+            .map(|host| host.ruled_by(&self.dress.config.hosts));
+
         if let Some(known) = self.tabs.pane_mut(pane) {
-            known.host = host.or(connected);
+            known.host = host;
         }
 
         self.name_again(pane);
         self.is_stale = true;
+    }
+
+    pub(super) fn rule_the_hosts_again(&mut self) {
+        let hosts = &self.dress.config.hosts;
+
+        for pane in self.tabs.panes_mut() {
+            pane.host = pane.host.take().map(|host| host.ruled_by(hosts));
+        }
+
+        self.is_stale = true;
+    }
+
+    pub(super) fn is_production(&self, pane: PaneId) -> Option<&Host> {
+        self.tabs
+            .pane(pane)?
+            .host
+            .as_ref()
+            .filter(|host| host.is_production)
     }
 
     pub(super) fn open_tab(&mut self) {

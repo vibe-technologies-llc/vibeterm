@@ -15,7 +15,7 @@ use crate::{
     shell::{Shell, Way},
 };
 
-const ZOOM_STEP: f32 = 1.1;
+pub(super) const ZOOM_STEP: f32 = 1.1;
 const LEAST_ZOOM: f32 = 0.3;
 const MOST_ZOOM: f32 = 6.0;
 const NO_OUTPUT_KNOWN: &str =
@@ -405,8 +405,10 @@ impl App {
 
         let tab = self.tabs.focused().id;
         let mut modes = Vec::new();
+        let mut hearing = Vec::new();
 
-        self.for_each_that_hears(|_, shell| {
+        self.for_each_that_hears(|pane, shell| {
+            hearing.push(pane);
             modes.push(*shell.terminal().modes());
         });
 
@@ -415,7 +417,7 @@ impl App {
             return;
         };
 
-        if self.is_paste_asked(pasting) {
+        if self.is_paste_asked(&hearing, pasting) {
             self.ask_before_pasting(tab, None, count, text, pasting);
         } else {
             self.paste_in_tab(tab, text);
@@ -437,7 +439,7 @@ impl App {
 
         let pasting = Pasting::of(text, open.shell.terminal().modes());
 
-        if self.is_paste_asked(pasting) {
+        if self.is_paste_asked(&[pane], pasting) {
             let tab = self.tabs.tab_of(pane).unwrap_or(self.tabs.focused().id);
 
             self.ask_before_pasting(tab, Some(pane), 1, text, pasting);
@@ -446,7 +448,11 @@ impl App {
         }
     }
 
-    fn is_paste_asked(&self, pasting: Pasting) -> bool {
+    fn is_paste_asked(&self, panes: &[PaneId], pasting: Pasting) -> bool {
+        if panes.iter().any(|pane| self.is_production(*pane).is_some()) {
+            return true;
+        }
+
         match self.dress.config.terminal.paste_warning {
             PasteWarning::Never => false,
             PasteWarning::Risky => pasting.is_risky(),
@@ -462,14 +468,19 @@ impl App {
         text: &str,
         pasting: Pasting,
     ) {
+        let production = pane.and_then(|pane| self.is_production(pane));
+        let on = production.map_or_else(String::new, |host| format!(" on {}", host.name));
+
         let asked = match (pasting.lines, count) {
-            (0 | 1, 1) => "Paste this line?".to_owned(),
+            (0 | 1, 1) => format!("Paste this line{on}?"),
             (0 | 1, count) => format!("Paste this line into {count} panes?"),
-            (lines, 1) => format!("Paste {lines} lines?"),
+            (lines, 1) => format!("Paste {lines} lines{on}?"),
             (lines, count) => format!("Paste {lines} lines into {count} panes?"),
         };
         let about = match (pasting.hides, pasting.runs_at_once) {
             (0, true) => "The program takes each line as if Enter were pressed.".to_owned(),
+
+            (0, false) if production.is_some() => "You marked this host as production.".to_owned(),
 
             (0, false) => match pane {
                 Some(pane) => format!("They go to {}.", self.title_of(pane)),
@@ -774,6 +785,8 @@ impl App {
             Action::OpenWindow => self.open_window(),
             Action::OpenMenu => self.open_a_menu_at_the_cursor(),
             Action::OpenPalette => self.open_the_palette(),
+            Action::SearchTabs => self.search_the_tabs(),
+            Action::SaveLayout => self.name_a_layout(),
             Action::OpenSettings => self.open_settings(),
             Action::TextAsSet => self.zoom(1.0),
             Action::FullScreen => self
@@ -790,7 +803,7 @@ impl App {
         }
     }
 
-    fn zoom(&mut self, zoom: f32) {
+    pub(super) fn zoom(&mut self, zoom: f32) {
         self.dress.zoom = zoom.clamp(LEAST_ZOOM, MOST_ZOOM);
         self.write_anew();
     }
@@ -860,7 +873,11 @@ impl App {
         match text {
             Some(text) => {
                 self.window.copy(Clipboard::Clipboard, &text);
-                self.say_briefly(&format!("Copied {} lines", text.lines().count()));
+
+                match text.lines().count() {
+                    1 => self.say_briefly("Copied a line"),
+                    count => self.say_briefly(&format!("Copied {count} lines")),
+                }
             }
 
             None => self.say(NO_OUTPUT_KNOWN),

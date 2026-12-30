@@ -526,6 +526,7 @@ fn panes_typing_in_all_wear_their_own_edge_colour_and_signs() {
                     shown: *rect,
                     moved: (0.0, 0.0),
                     veil: 0.0,
+                    dim: 0.0,
                     lit: if *pane == left { 1.0 } else { 0.0 },
                     together: if is_hearing { 1.0 } else { 0.0 },
                     is_over: false,

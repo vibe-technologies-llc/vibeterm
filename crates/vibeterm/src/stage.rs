@@ -7,7 +7,7 @@ use parking_lot::{Condvar, Mutex};
 use vibeterm_core::Rgb;
 use vibeterm_render::{Hand, Marks};
 use vibeterm_ui::{
-    Label, Measure, PaneId, Rect, Scrollbar, Secret, Shape, Tiles, Track, Wear, Working,
+    Label, Measure, PaneId, Reading, Rect, Scrollbar, Secret, Shape, Tiles, Track, Wear, Working,
 };
 use vibeterm_vt::{Colours, LinkSeen};
 use vibeterm_wayland::Shown;
@@ -36,6 +36,8 @@ pub struct OnScreen {
     pub working: Working,
     pub track: Track,
     pub scrollbar: Scrollbar,
+    pub reading: Reading,
+    pub is_production: bool,
     pub marks: Option<Marks>,
     pub composing: String,
     pub pointed: Option<LinkSeen>,

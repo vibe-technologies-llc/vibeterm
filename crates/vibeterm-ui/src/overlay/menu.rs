@@ -400,6 +400,7 @@ mod tests {
             text: text.to_owned(),
             about: String::new(),
             chords: vec!["ctrl+shift+c".to_owned()],
+            marked: None,
         }
     }
 

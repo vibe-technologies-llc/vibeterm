@@ -89,11 +89,12 @@ windows share one process, and a second launch opens a window in the first; `--a
 | `Ctrl+Shift+G`, `Ctrl+Shift+Y` | open, copy a link, a path or a commit by the letters shown on it |
 | `Ctrl+Shift+S` | open a tab on the host the `ssh` of this one is on |
 | `Ctrl+Shift+F` | search the scrollback (`Alt+C` case, `Alt+W` whole words, `Alt+R` regex) |
+| `Ctrl+Alt+Shift+F` | search every tab, and go to the line |
 | `Shift+PageUp`, `Shift+Home` | scroll back |
 | `Ctrl+Shift+Left`, `Ctrl+Shift+Right` | go to the prompt before, after |
 | `Ctrl+Shift+O` | copy the last command's output |
 | `Ctrl+Shift+K` | forget the scrollback |
-| `Ctrl++`, `Ctrl+-`, `Ctrl+0` | the size of the text |
+| `Ctrl++`, `Ctrl+-`, `Ctrl+0`, `Ctrl` and the wheel | the size of the text |
 | `Ctrl+,` | the settings, where every key can be changed |
 
 `Ctrl` and a click opens a link, or a path in your editor at the line written after it. A click in the line you are
@@ -101,7 +102,23 @@ typing puts the cursor there. A right click can extend the selection or paste in
 block.
 
 A tab or a pane that `ssh`, `mosh` or a shell in a container leads elsewhere says where, in a colour that each host keeps
-(`host-colours`). The scroll bar is there while you scroll or point at it; `scrollbar` keeps it or leaves it out.
+(`host-colours`). The menu of its tab gives the host another colour or marks it as production: a red line, and every paste asks
+first. A rule can be for many hosts at once:
+
+```toml
+[hosts."prod-*"]
+colour = "red"
+production = true
+```
+
+While you read back through a long output, its command stays at the top and a press on it goes to where it began. What was
+written meanwhile is counted at the bottom, and a press there goes to the end. The right click runs a command again, by putting it at the
+prompt for you to send, and copies it with its output as Markdown.
+
+`Save the tab as a layout`, in `Ctrl+Shift+P` or by a right click on `+`, keeps its panes, their folders and what runs in them
+in `~/.config/vibeterm/layouts/`, and opens it all again from the same two places.
+
+The scroll bar is there while you scroll or point at it; `scrollbar` keeps it or leaves it out.
 
 Going between prompts, copying output and the marks beside prompts need a shell that says where its prompts
 are (OSC 133). fish does by itself, and vibeterm teaches bash and zsh as it starts them, without touching their
@@ -125,7 +142,8 @@ files; `shell-marks = false` leaves them alone.
 `Ctrl+,` opens them. They are kept in `~/.config/vibeterm/config.toml`, which is taken up as soon as it is
 saved; whatever it leaves out keeps its default. `man vibeterm-config` lists every key.
 
-Typing in the settings finds one by its name, and striking a chord finds what it does.
+Typing in the settings finds one by its name, and striking a chord finds what it does. `Changed` lists only what you set. What
+the right-click menu offers is picked there too, with the menu shown beside it.
 
 ```toml
 theme = "vibe-dark"

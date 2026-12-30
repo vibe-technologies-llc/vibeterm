@@ -97,6 +97,10 @@ impl Search {
         }
     }
 
+    pub fn card(&self, room: &Room, measure: &Measure) -> Rect {
+        self.laid_out(room, measure).card
+    }
+
     pub fn part_at(&self, x: f32, y: f32, room: &Room, measure: &Measure) -> Option<Searched> {
         let laid = self.laid_out(room, measure);
 

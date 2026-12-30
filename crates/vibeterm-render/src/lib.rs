@@ -12,7 +12,7 @@ mod surround;
 pub use crate::{
     error::{Error, Result},
     inked::{Ink, inked},
-    marks::Marks,
+    marks::{Marks, spoken},
     renderer::{
         CursorLook, CursorPath, Hand, Renderer, Scene, Screen, interface_measure, metrics_at,
     },

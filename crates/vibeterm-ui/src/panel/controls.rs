@@ -30,11 +30,8 @@ impl Style {
     }
 }
 
-pub fn options_in(field: &Field, rect: Rect) -> Vec<Rect> {
-    let Control::Choice(options, _) = &field.control else {
-        return Vec::new();
-    };
-    let count = options.len();
+pub fn options_in(control: &Control, rect: Rect) -> Vec<Rect> {
+    let count = control.names().len();
     let each = rect.width / count as f32;
 
     (0..count)
@@ -101,8 +98,25 @@ pub fn draw_control(
     match &field.control {
         Control::Switch { is_on, .. } => draw_switch(&field.key, *is_on, rect, on),
 
-        Control::Choice(options, chosen) => {
-            draw_choice(field, options, *chosen, rect, hover, style, on);
+        Control::Choice(..) | Control::Items(_) => draw_choice(field, rect, hover, style, on),
+
+        Control::Button(name) => {
+            let is_pointed = matches!(hover, Some(Hit::Control(_)));
+            let behind = if is_pointed {
+                on.wear.lifted
+            } else {
+                style.inset
+            };
+
+            on.fill(rect, style.inset, style.radius);
+            on.glow(
+                ("button", &field.key),
+                rect,
+                behind,
+                style.radius,
+                is_pointed,
+            );
+            on.middle(rect, name, Ink::of(on.wear.text, behind));
         }
 
         Control::Number { is_slid: true, .. } => {
@@ -370,31 +384,27 @@ fn draw_switch(key: &str, is_on: bool, rect: Rect, on: &mut Sketch<'_>) {
     );
 }
 
-fn draw_choice(
-    field: &Field,
-    options: &[(&'static str, vibeterm_config::Said)],
-    chosen: usize,
-    rect: Rect,
-    hover: Option<Hit>,
-    style: &Style,
-    on: &mut Sketch<'_>,
-) {
+fn draw_choice(field: &Field, rect: Rect, hover: Option<Hit>, style: &Style, on: &mut Sketch<'_>) {
     let wear = *on.wear;
-    let parts = options_in(field, rect);
+    let parts = options_in(&field.control, rect);
+    let chosen = field.control.chosen();
 
     on.fill(rect, style.inset, style.radius);
-    on.gliding(
-        thumb_of(&field.key),
-        Along::Across,
-        parts[chosen],
-        wear.accent,
-        style.radius,
-    );
 
-    for (place, ((name, _), part)) in options.iter().zip(parts).enumerate() {
+    if let Some(chosen) = chosen {
+        on.gliding(
+            thumb_of(&field.key),
+            Along::Across,
+            parts[chosen],
+            wear.accent,
+            style.radius,
+        );
+    }
+
+    for (place, (name, part)) in field.control.names().into_iter().zip(parts).enumerate() {
         let is_pointed = matches!(hover, Some(Hit::Option(_, option)) if option == place);
 
-        let ink = if place == chosen {
+        let ink = if Some(place) == chosen {
             Ink::of(wear.on_accent, wear.accent)
         } else if is_pointed {
             Ink::of(wear.text, style.inset)

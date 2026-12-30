@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
 
 use super::{Room, draw_field};
@@ -23,6 +25,7 @@ pub struct Entry<T> {
     pub text: String,
     pub about: String,
     pub chords: Vec<String>,
+    pub marked: Option<Range<usize>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +39,10 @@ pub enum Picked<T> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Palette<T> {
     pub field: TextField,
+    unless_typed: &'static str,
+    nothing: &'static str,
+    told: String,
+    is_answered: bool,
     entries: Vec<Entry<T>>,
     shown: Vec<usize>,
     chosen: usize,
@@ -60,6 +67,10 @@ impl<T: Clone> Palette<T> {
     pub fn of(entries: Vec<Entry<T>>) -> Self {
         Self {
             field: TextField::default(),
+            unless_typed: UNLESS_TYPED,
+            nothing: NOTHING,
+            told: String::new(),
+            is_answered: false,
             shown: (0..entries.len()).collect(),
             entries,
             chosen: 0,
@@ -68,6 +79,26 @@ impl<T: Clone> Palette<T> {
             is_opening: true,
             is_at_once: false,
         }
+    }
+
+    pub fn answered(unless_typed: &'static str) -> Self {
+        Self {
+            unless_typed,
+            nothing: "",
+            is_answered: true,
+            ..Self::of(Vec::new())
+        }
+    }
+
+    pub fn answer(&mut self, entries: Vec<Entry<T>>, told: String, nothing: &'static str) {
+        self.shown = (0..entries.len()).collect();
+        self.entries = entries;
+        self.told = told;
+        self.nothing = nothing;
+        self.chosen = 0;
+        self.scrolled = 0.0;
+        self.is_opening = false;
+        self.is_at_once = true;
     }
 
     pub(crate) fn picked(&self) -> Option<&Entry<T>> {
@@ -135,6 +166,10 @@ impl<T: Clone> Palette<T> {
     }
 
     fn seek(&mut self) {
+        if self.is_answered {
+            return;
+        }
+
         let words = self.field.text.to_lowercase();
         let mut found: Vec<(usize, usize)> = self
             .entries
@@ -267,7 +302,24 @@ impl<T: Clone> Palette<T> {
         });
         on.moving(Moving::ClipTo(Glider::Palette));
         on.icon_within(laid.icon, 14.0, Icon::Search, wear.accent_ink, wear.raised);
-        draw_field(&self.field, laid.field, UNLESS_TYPED, true, wear.raised, on);
+
+        let taken = on.right(
+            laid.field,
+            &self.told,
+            Ink::of(wear.faint, wear.raised).small(),
+        );
+
+        draw_field(
+            &self.field,
+            Rect {
+                width: (laid.field.width - taken).max(0.0),
+                ..laid.field
+            },
+            self.unless_typed,
+            true,
+            wear.raised,
+            on,
+        );
         on.fill(
             Rect {
                 y: laid.list.y - on.thin(),
@@ -285,7 +337,7 @@ impl<T: Clone> Palette<T> {
                     width: laid.list.width - on.of(2.0 * ASIDE),
                     ..laid.list
                 },
-                NOTHING,
+                self.nothing,
                 Ink::of(wear.faint, wear.raised),
             );
         }
@@ -420,14 +472,38 @@ impl<T> Entry<T> {
             width_of_chords(&self.chords, on.measure)
         };
 
-        on.left(
-            Rect {
-                width: (within.width - taken - aside).max(0.0),
-                ..within
-            },
-            &self.text,
-            Ink::of(wear.text, behind),
-        );
+        let text = Rect {
+            width: (within.width - taken - aside).max(0.0),
+            ..within
+        };
+
+        if let Some(marked) = &self.marked {
+            self.draw_the_mark(marked, text, on);
+        }
+
+        on.left(text, &self.text, Ink::of(wear.text, behind));
+    }
+}
+
+impl<T> Entry<T> {
+    fn draw_the_mark(&self, marked: &Range<usize>, within: Rect, on: &mut Sketch<'_>) {
+        let up_to = |count: usize| {
+            let start: String = self.text.chars().take(count).collect();
+
+            on.measure.width_of(&start)
+        };
+        let (left, right) = (up_to(marked.start), up_to(marked.end));
+        let tall = on.measure.plain.height;
+
+        let mark = Rect::new(
+            within.x + left,
+            within.y + ((within.height - tall) / 2.0).round(),
+            right - left,
+            tall,
+        )
+        .shared_with(&within);
+
+        on.faded(mark, on.wear.accent_ink, 0.3, on.of(3.0));
     }
 }
 
@@ -458,6 +534,7 @@ mod tests {
             text: text.to_owned(),
             about: about.to_owned(),
             chords: Vec::new(),
+            marked: None,
         }
     }
 
@@ -672,5 +749,23 @@ mod tests {
             .count();
 
         assert!(written >= 11, "{written}");
+    }
+
+    #[test]
+    fn what_is_answered_from_outside_is_shown_as_it_is_given() {
+        let mut palette = Palette::answered("Type");
+
+        palette.insert("no such thing");
+        palette.answer(
+            vec![entry("one", ""), entry("two", "")],
+            "2 in 1 tab".to_owned(),
+            "",
+        );
+
+        assert_eq!(palette.chosen().map(String::as_str), Some("one"));
+
+        palette.typed(&KeyEvent::pressed(Key::Down, Modifiers::NONE));
+
+        assert_eq!(palette.chosen().map(String::as_str), Some("two"));
     }
 }

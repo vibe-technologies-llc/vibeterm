@@ -1,13 +1,137 @@
 use vibeterm_config::{
-    Action, Chord, Config, CursorMotion, CursorShape, CursorSpeed, Hinting, Length, PasteWarning,
-    RightClick, Said, ScrollbarShown, Spacing, Themes, Thickness, WheelLines,
+    Action, Chord, Config, CursorMotion, CursorShape, CursorSpeed, Dimming, Hinting, Length, Menu,
+    MenuItem, PasteWarning, RightClick, Said, ScrollbarShown, Spacing, Themes, Thickness,
+    WheelLines,
 };
 use vibeterm_theme::{Appearance, Theme};
 
-use super::{Section, Told};
+use super::{FAMILY, Section, Shown, Told};
 
 const FOLLOWS: &str = "One theme by day and one by night";
 const TO_BIND: &str = "Enter, then the keys; Backspace for none";
+const THEME: &str = "theme";
+const THE_FILE: &str = "The settings file";
+const PRESETS: [&str; 2] = ["Everything", "A short menu"];
+const KINDS: [&str; 3] = ["All", "Dark", "Light"];
+pub const KIND: &str = "kind of themes";
+pub const FILE: &str = "the file";
+pub const CURSOR: &str = "Cursor";
+const PLACES: &[(Section, &str, &[&str])] = &[
+    (Section::Appearance, "Theme", &[THEME]),
+    (
+        Section::Appearance,
+        "Window",
+        &["window.opacity", "window.blur", "window.padding"],
+    ),
+    (
+        Section::Appearance,
+        "Tabs and panes",
+        &["window.host-colours", "window.dim-panes", "font.interface"],
+    ),
+    (
+        Section::Text,
+        "Font",
+        &[
+            "font.family",
+            "font.size",
+            "font.weight",
+            "font.bold-weight",
+        ],
+    ),
+    (
+        Section::Text,
+        "Spacing",
+        &["font.letter-spacing", "font.line-spacing"],
+    ),
+    (
+        Section::Text,
+        "Details",
+        &["font.ligatures", "font.features", "font.hinting"],
+    ),
+    (
+        Section::Text,
+        "Other faces",
+        &[
+            "font.bold",
+            "font.italic",
+            "font.bold-italic",
+            "font.fallback",
+        ],
+    ),
+    (
+        Section::Text,
+        CURSOR,
+        &[
+            "cursor.shape",
+            "cursor.blink",
+            "cursor.motion",
+            "cursor.speed",
+        ],
+    ),
+    (
+        Section::Mouse,
+        "Right click",
+        &["terminal.right-click", "terminal.web-search"],
+    ),
+    (Section::Mouse, "Menu items", &["menu.hides"]),
+    (
+        Section::Mouse,
+        "Selecting",
+        &["terminal.copy-on-select", "terminal.click-moves-cursor"],
+    ),
+    (Section::Mouse, "Pasting", &["terminal.paste-warning"]),
+    (
+        Section::Scrolling,
+        "History",
+        &["terminal.scrollback-lines"],
+    ),
+    (
+        Section::Scrolling,
+        "Wheel",
+        &[
+            "terminal.wheel-lines",
+            "terminal.smooth-scrolling",
+            "terminal.ctrl-wheel-zooms",
+        ],
+    ),
+    (Section::Scrolling, "Scroll bar", &["terminal.scrollbar"]),
+    (
+        Section::Scrolling,
+        "While reading",
+        &["terminal.new-lines", "terminal.command-in-sight"],
+    ),
+    (
+        Section::Shell,
+        "Programs",
+        &["terminal.shell", "terminal.editor"],
+    ),
+    (
+        Section::Shell,
+        "Prompts",
+        &[
+            "terminal.shell-marks",
+            "terminal.command-marks",
+            "terminal.password-prompt",
+        ],
+    ),
+    (Section::Shell, "Typing", &["terminal.ctrl-deletes-words"]),
+    (
+        Section::Shell,
+        "Progress",
+        &["terminal.progress-bar", "terminal.notify-after"],
+    ),
+    (
+        Section::Window,
+        "New windows",
+        &["window.columns", "window.lines", "window.restore"],
+    ),
+    (
+        Section::Window,
+        "Closing",
+        &["terminal.asks-before-closing"],
+    ),
+    (Section::Window, "Graphics", &["window.gpu"]),
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Control {
@@ -28,7 +152,9 @@ pub enum Control {
     Pick(Vec<String>, String),
     Text(String, &'static str),
     Chords(Vec<Chord>),
+    Button(&'static str),
     Themes(Vec<usize>),
+    Items(Vec<(MenuItem, bool)>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +165,7 @@ pub struct Field {
     pub label: &'static str,
     pub about: &'static str,
     pub control: Control,
+    pub needs: Option<&'static str>,
     pub is_said: bool,
     pub unless_said: String,
 }
@@ -59,6 +186,13 @@ impl Control {
             Self::Text(text, unless_said) if text.is_empty() => (*unless_said).to_owned(),
             Self::Text(text, _) => text.clone(),
             Self::Themes(_) => String::new(),
+            Self::Button(name) => (*name).to_owned(),
+
+            Self::Items(items) => {
+                let shown = items.iter().filter(|(_, is_shown)| *is_shown).count();
+
+                format!("{shown} of {}", items.len())
+            }
 
             Self::Number { value, unit, .. } => match *unit {
                 "%" => format!("{:.0} %", value * 100.0),
@@ -79,6 +213,51 @@ impl Control {
                 }
             }
         }
+    }
+
+    pub fn names(&self) -> Vec<&'static str> {
+        match self {
+            Self::Choice(options, _) => options.iter().map(|(name, _)| *name).collect(),
+            Self::Items(_) => PRESETS.to_vec(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn chosen(&self) -> Option<usize> {
+        match self {
+            Self::Choice(_, chosen) => Some(*chosen),
+            Self::Items(items) => match hidden(items) {
+                hidden if hidden.is_empty() => Some(0),
+                hidden if hidden == Menu::LEFT_OUT_OF_A_SHORT_ONE => Some(1),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub fn said_by(&self, option: usize) -> Option<Said> {
+        if self.chosen() == Some(option) {
+            return None;
+        }
+
+        match self {
+            Self::Choice(options, _) => options.get(option).map(|(_, said)| said.clone()),
+            Self::Items(_) if option == 0 => Some(Said::AsMade),
+            Self::Items(_) => Some(said_of(Menu::LEFT_OUT_OF_A_SHORT_ONE)),
+            _ => None,
+        }
+    }
+
+    pub fn turned_at(&self, place: usize) -> Option<Said> {
+        let Self::Items(items) = self else {
+            return None;
+        };
+        let mut items = items.clone();
+
+        let (_, is_shown) = items.get_mut(place)?;
+
+        *is_shown = !*is_shown;
+        Some(said_of(&hidden(&items)))
     }
 
     pub fn value(&self) -> Option<f64> {
@@ -218,6 +397,10 @@ impl Control {
 }
 
 impl Field {
+    pub fn is_listed_in(&self, shown: Shown) -> bool {
+        self.key == FAMILY && shown != Shown::Changed
+    }
+
     pub fn answers_to(&self, words: &str) -> bool {
         let options = match &self.control {
             Control::Choice(options, _) => options
@@ -226,14 +409,20 @@ impl Field {
                 .collect::<Vec<&str>>()
                 .join(" "),
             Control::Chords(_) => self.control.shown(),
+            Control::Items(items) => items
+                .iter()
+                .map(|(item, _)| item.label())
+                .collect::<Vec<&str>>()
+                .join(" "),
             _ => String::new(),
         };
         let all = format!(
-            "{} {} {} {} {options}",
+            "{} {} {} {} {} {options}",
             self.label,
             self.about,
             self.key,
-            self.section.name()
+            self.section.name(),
+            self.group
         )
         .to_lowercase();
 
@@ -246,6 +435,22 @@ impl Field {
     pub fn is_struck_by(&self, chord: Chord) -> bool {
         matches!(&self.control, Control::Chords(chords) if chords.contains(&chord))
     }
+}
+
+fn hidden(items: &[(MenuItem, bool)]) -> Vec<MenuItem> {
+    items
+        .iter()
+        .filter(|(_, is_shown)| !is_shown)
+        .map(|(item, _)| *item)
+        .collect()
+}
+
+fn said_of(hidden: &[MenuItem]) -> Said {
+    if hidden.is_empty() {
+        return Said::AsMade;
+    }
+
+    Said::Several(hidden.iter().map(|item| item.name().to_owned()).collect())
 }
 
 fn one_beside(place: usize, count: usize, by: f64) -> usize {
@@ -275,33 +480,116 @@ fn grouped(value: f64) -> String {
 }
 
 pub fn all(told: &Told<'_>) -> Vec<Field> {
-    Section::ALL
-        .into_iter()
-        .flat_map(|section| of(section, told))
-        .collect()
+    let mut made: Vec<Field> = [
+        appearance(told),
+        font(told),
+        cursor(told.config),
+        window(told.config),
+        terminal(told.config),
+        menu(told.config),
+    ]
+    .concat();
+
+    let mut placed = Vec::with_capacity(made.len() + Action::ALL.len());
+
+    for (section, group, wanted) in PLACES {
+        for wanted in *wanted {
+            placed.extend(
+                made.extract_if(.., |field| field.key == *wanted)
+                    .map(|field| Field {
+                        section: *section,
+                        group,
+                        ..field
+                    }),
+            );
+        }
+    }
+
+    placed.extend(keys(told.config));
+    placed
 }
 
 pub fn of(section: Section, told: &Told<'_>) -> Vec<Field> {
-    match section {
-        Section::Appearance => appearance(told),
-        Section::Font => font(told),
-        Section::Cursor => cursor(told.config),
-        Section::Window => window(told.config),
-        Section::Terminal => terminal(told.config),
-        Section::Keys => keys(told.config),
+    if section == Section::Keys {
+        return keys(told.config);
+    }
+
+    let mut fields = all(told);
+
+    fields.retain(|field| field.section == section);
+    fields
+}
+
+pub fn kinds_of_themes(chosen: usize) -> Field {
+    let kinds = |chosen| {
+        Control::Choice(
+            KINDS.iter().map(|name| (*name, Said::AsMade)).collect(),
+            chosen,
+        )
+    };
+
+    Field {
+        section: Section::Appearance,
+        group: PLACES[0].1,
+        is_said: false,
+        ..field(
+            KIND,
+            "Show",
+            "The dark ones, the light ones or all",
+            (kinds(chosen), kinds(0)),
+        )
     }
 }
 
+pub fn the_file(has_changes: bool) -> Field {
+    let about = if has_changes {
+        "Everything above is written there"
+    } else {
+        "Nothing is changed yet; what you change is written there"
+    };
+
+    Field {
+        group: THE_FILE,
+        ..field(
+            FILE,
+            THE_FILE,
+            about,
+            (Control::Button("Open"), Control::Button("Open")),
+        )
+    }
+}
+
+pub fn changed(told: &Told<'_>) -> Vec<Field> {
+    let mut fields = all(told);
+
+    fields.retain(|field| {
+        field.is_said && !(field.key == THEME && matches!(field.control, Control::Switch { .. }))
+    });
+    fields
+}
+
+pub fn groups_of(section: Section) -> Vec<&'static str> {
+    if section == Section::Keys {
+        return GROUPS.to_vec();
+    }
+
+    PLACES
+        .iter()
+        .filter(|(placed, ..)| *placed == section)
+        .map(|(_, group, _)| *group)
+        .collect()
+}
+
 fn field(
-    section: Section,
     key: &str,
     label: &'static str,
     about: &'static str,
     (control, made): (Control, Control),
 ) -> Field {
     Field {
-        section,
+        section: Section::default(),
         group: "",
+        needs: None,
         key: key.to_owned(),
         label,
         about,
@@ -338,13 +626,21 @@ fn appearance(told: &Told<'_>) -> Vec<Field> {
         is_slid: true,
     };
     let themes = Control::Themes((0..told.themes.len()).collect());
-    let section = Section::Appearance;
+    let dimming = |config: &Config| Control::Number {
+        value: (f64::from(config.window.dim_panes.share()) * 100.0).round() / 100.0,
+        least: 0.0,
+        most: f64::from((Dimming::MOST * 100.0).round() / 100.0),
+        step: 0.05,
+        unit: "%",
+        is_whole: false,
+        is_slid: true,
+    };
 
     vec![
         Field {
             unless_said: "off".to_owned(),
+            is_said: follows,
             ..field(
-                section,
                 "theme",
                 "Follow the desktop",
                 FOLLOWS,
@@ -352,26 +648,34 @@ fn appearance(told: &Told<'_>) -> Vec<Field> {
             )
         },
         field(
-            section,
             "window.opacity",
             "Opacity",
             "How solid the window is",
             (opacity(config), opacity(&made)),
         ),
+        Field {
+            needs: (config.window.opacity.of_one() >= 1.0)
+                .then_some("Needs an opacity below 100 %"),
+            ..field(
+                "window.blur",
+                "Blur",
+                "Soften what is behind a see-through window, where the compositor can",
+                (
+                    Control::switch(config.window.blur),
+                    Control::switch(made.window.blur),
+                ),
+            )
+        },
         field(
-            section,
-            "window.blur",
-            "Blur",
-            "Soften what is behind a see-through window, where the compositor can",
-            (
-                Control::switch(config.window.blur),
-                Control::switch(made.window.blur),
-            ),
+            "window.dim-panes",
+            "Dim the other panes",
+            "How far those without the keys step back",
+            (dimming(config), dimming(&made)),
         ),
         Field {
             unless_said: vibeterm_theme::DEFAULT.to_owned(),
+            is_said: config.theme != made.theme,
             ..field(
-                section,
                 "theme",
                 "Theme",
                 "A click wears it; Ctrl+C copies one to change it",
@@ -384,7 +688,6 @@ fn appearance(told: &Told<'_>) -> Vec<Field> {
 fn font(told: &Told<'_>) -> Vec<Field> {
     let config = told.config;
     let made = Config::default();
-    let section = Section::Font;
     let family = |config: &Config| {
         Control::Pick(
             told.families.to_vec(),
@@ -448,14 +751,12 @@ fn font(told: &Told<'_>) -> Vec<Field> {
 
     vec![
         field(
-            section,
             "font.size",
             "Size",
             "In points",
             (size(config), size(&made)),
         ),
         field(
-            section,
             "font.letter-spacing",
             "Letter spacing",
             "Added between two letters",
@@ -465,7 +766,6 @@ fn font(told: &Told<'_>) -> Vec<Field> {
             ),
         ),
         field(
-            section,
             "font.line-spacing",
             "Line spacing",
             "Added between two lines",
@@ -475,7 +775,6 @@ fn font(told: &Told<'_>) -> Vec<Field> {
             ),
         ),
         field(
-            section,
             "font.ligatures",
             "Ligatures",
             "Join signs such as -> where the font can",
@@ -485,21 +784,18 @@ fn font(told: &Told<'_>) -> Vec<Field> {
             ),
         ),
         field(
-            section,
             "font.features",
             "Features",
             "Of the font, such as zero, ss01 or -calt",
             (features(config), features(&made)),
         ),
         field(
-            section,
             "font.weight",
             "Weight",
             "400 is regular, less is lighter",
             (weight(config.font.weight), weight(made.font.weight)),
         ),
         field(
-            section,
             "font.bold-weight",
             "Bold weight",
             "Of what a program writes bold",
@@ -509,21 +805,18 @@ fn font(told: &Told<'_>) -> Vec<Field> {
             ),
         ),
         field(
-            section,
             "font.bold",
             "Bold",
             "Another family for bold text",
             (as_the_family(&config.font.bold), as_the_family(&None)),
         ),
         field(
-            section,
             "font.italic",
             "Italic",
             "Another family for italic text",
             (as_the_family(&config.font.italic), as_the_family(&None)),
         ),
         field(
-            section,
             "font.bold-italic",
             "Bold italic",
             "Another family for both at once",
@@ -533,28 +826,24 @@ fn font(told: &Told<'_>) -> Vec<Field> {
             ),
         ),
         field(
-            section,
             "font.fallback",
             "Fallback",
             "Families tried first for what the font lacks",
             (fallback(config), fallback(&made)),
         ),
         field(
-            section,
             "font.hinting",
             "Hinting",
-            "Fitted to the pixels",
+            "Fit to pixels",
             (hinting(config), hinting(&made)),
         ),
         field(
-            section,
             "font.interface",
-            "Interface",
+            "Interface font",
             "The font of tabs and settings",
             (interface(config), interface(&made)),
         ),
         field(
-            section,
             "font.family",
             "Family",
             "The font of the terminal",
@@ -565,7 +854,6 @@ fn font(told: &Told<'_>) -> Vec<Field> {
 
 fn cursor(config: &Config) -> Vec<Field> {
     let made = Config::default();
-    let section = Section::Cursor;
     let shape = |config: &Config| {
         named(
             &["Block", "Beam", "Underline"],
@@ -600,14 +888,12 @@ fn cursor(config: &Config) -> Vec<Field> {
 
     vec![
         field(
-            section,
             "cursor.shape",
             "Shape",
             "Until a program chooses another",
             (shape(config), shape(&made)),
         ),
         field(
-            section,
             "cursor.blink",
             "Blink",
             "It stops after a while without a key",
@@ -617,25 +903,25 @@ fn cursor(config: &Config) -> Vec<Field> {
             ),
         ),
         field(
-            section,
             "cursor.motion",
             "Motion",
             "How it gets to where it goes",
             (motion(config), motion(&made)),
         ),
-        field(
-            section,
-            "cursor.speed",
-            "Speed",
-            "How fast it glides or draws its trail in",
-            (speed(config), speed(&made)),
-        ),
+        Field {
+            needs: (config.cursor.motion == CursorMotion::None).then_some("Needs a motion"),
+            ..field(
+                "cursor.speed",
+                "Speed",
+                "How fast it glides or draws its trail in",
+                (speed(config), speed(&made)),
+            )
+        },
     ]
 }
 
 fn window(config: &Config) -> Vec<Field> {
     let made = Config::default();
-    let section = Section::Window;
     let padding = |config: &Config| counted(f64::from(config.window.padding), 0.0, 64.0, 1.0, "px");
     let gpu = |config: &Config| {
         Control::Text(
@@ -646,28 +932,24 @@ fn window(config: &Config) -> Vec<Field> {
 
     vec![
         field(
-            section,
             "window.columns",
             "Columns",
             "The width of a new window",
             (length(config.window.columns), length(made.window.columns)),
         ),
         field(
-            section,
             "window.lines",
             "Lines",
             "The height of a new window",
             (length(config.window.lines), length(made.window.lines)),
         ),
         field(
-            section,
             "window.padding",
             "Padding",
             "The room around the text",
             (padding(config), padding(&made)),
         ),
         field(
-            section,
             "window.restore",
             "Restore windows",
             "Bring back windows, tabs, splits and folders at the next start",
@@ -677,7 +959,6 @@ fn window(config: &Config) -> Vec<Field> {
             ),
         ),
         field(
-            section,
             "window.host-colours",
             "Colour tabs by host",
             "Each host ssh or a container leads to has its name and a colour",
@@ -687,7 +968,6 @@ fn window(config: &Config) -> Vec<Field> {
             ),
         ),
         field(
-            section,
             "window.gpu",
             "GPU",
             "Part of its name; the next window uses it",
@@ -698,7 +978,6 @@ fn window(config: &Config) -> Vec<Field> {
 
 fn terminal(config: &Config) -> Vec<Field> {
     let made = Config::default();
-    let section = Section::Terminal;
     let shell = |config: &Config| {
         Control::Text(
             config
@@ -784,126 +1063,130 @@ fn terminal(config: &Config) -> Vec<Field> {
 
     vec![
         field(
-            section,
             "terminal.shell",
             "Shell",
             "What a new tab runs",
             (shell(config), shell(&made)),
         ),
         field(
-            section,
             "terminal.editor",
             "Editor",
             "Opens a path pressed with Ctrl, at its line",
             (editor(config), editor(&made)),
         ),
         field(
-            section,
             "terminal.scrollback-lines",
             "Scrollback",
             "Lines kept once they leave the screen",
             (kept(config), kept(&made)),
         ),
         field(
-            section,
             "terminal.scrollbar",
             "Scroll bar",
             "Seen while scrolling and under the pointer, always, or never",
             (scrollbar(config), scrollbar(&made)),
         ),
         field(
-            section,
             "terminal.copy-on-select",
             "Copy on select",
             "To the clipboard, not only the selection",
             switches(|config| config.terminal.copy_on_select),
         ),
         field(
-            section,
             "terminal.right-click",
             "Right click",
             "A menu, the selection up to there, or copy and paste",
             (right_click(config), right_click(&made)),
         ),
+        Field {
+            needs: (!config.menu.offers(MenuItem::LookUp))
+                .then_some("The menu does not offer to look anything up"),
+            ..field(
+                "terminal.web-search",
+                "Web search",
+                "Where the menu looks up a selection, put in place of {}",
+                (web_search(config), web_search(&made)),
+            )
+        },
         field(
-            section,
-            "terminal.web-search",
-            "Web search",
-            "Where the menu looks up a selection, put in place of {}",
-            (web_search(config), web_search(&made)),
-        ),
-        field(
-            section,
             "terminal.asks-before-closing",
             "Ask before closing",
             "Where something still runs",
             switches(|config| config.terminal.asks_before_closing),
         ),
         field(
-            section,
             "terminal.paste-warning",
             "Warn before pasting",
             "What would run at once, or any several lines",
             (warning(config), warning(&made)),
         ),
         field(
-            section,
             "terminal.click-moves-cursor",
             "Click moves the cursor",
             "In the line typed at a prompt",
             switches(|config| config.terminal.click_moves_cursor),
         ),
         field(
-            section,
             "terminal.ctrl-deletes-words",
             "Ctrl deletes words",
             "With Backspace and Delete, a piece of a path at a time",
             switches(|config| config.terminal.ctrl_deletes_words),
         ),
         field(
-            section,
             "terminal.password-prompt",
             "Password prompt",
             "Draw sudo's with a lock and a dot a letter",
             switches(|config| config.terminal.password_prompt),
         ),
         field(
-            section,
             "terminal.smooth-scrolling",
             "Smooth scrolling",
             "Follow the wheel between lines",
             switches(|config| config.terminal.smooth_scrolling),
         ),
         field(
-            section,
             "terminal.wheel-lines",
             "Wheel lines",
             "Moved for each notch",
             (wheel(config), wheel(&made)),
         ),
         field(
-            section,
+            "terminal.ctrl-wheel-zooms",
+            "Zoom with Ctrl",
+            "Ctrl and the wheel make the text larger or smaller",
+            switches(|config| config.terminal.ctrl_wheel_zooms),
+        ),
+        field(
+            "terminal.new-lines",
+            "Tell of new lines",
+            "Count what was written since you scrolled back",
+            switches(|config| config.terminal.new_lines),
+        ),
+        field(
+            "terminal.command-in-sight",
+            "Keep the command in sight",
+            "Over its output, where that is longer than the screen",
+            switches(|config| config.terminal.command_in_sight),
+        ),
+        field(
             "terminal.progress-bar",
             "Progress bar",
             "Along the top, where a program tells it",
             switches(|config| config.terminal.progress_bar),
         ),
         field(
-            section,
             "terminal.command-marks",
             "Command marks",
             "Beside a prompt, how its command went",
             switches(|config| config.terminal.command_marks),
         ),
         field(
-            section,
             "terminal.shell-marks",
             "Shell marks",
             "Teach bash and zsh to say where prompts are",
             switches(|config| config.terminal.shell_marks),
         ),
         field(
-            section,
             "terminal.notify-after",
             "Notify after",
             "When a command took at least this long",
@@ -912,16 +1195,35 @@ fn terminal(config: &Config) -> Vec<Field> {
     ]
 }
 
+fn menu(config: &Config) -> Vec<Field> {
+    let made = Config::default();
+    let items = |config: &Config| {
+        Control::Items(
+            MenuItem::ALL
+                .iter()
+                .map(|item| (*item, config.menu.offers(*item)))
+                .collect(),
+        )
+    };
+
+    vec![field(
+        "menu.hides",
+        "What the menu offers",
+        "Each only where it can be done",
+        (items(config), items(&made)),
+    )]
+}
+
 fn keys(config: &Config) -> Vec<Field> {
     let made = Config::default();
 
     let mut fields: Vec<Field> = Action::ALL
         .iter()
         .map(|action| Field {
+            section: Section::Keys,
             group: group_of(*action),
             is_said: config.keys.is_said(*action),
             ..field(
-                Section::Keys,
                 &format!("keys.{}", action.name()),
                 action.about(),
                 TO_BIND,
@@ -937,7 +1239,13 @@ fn keys(config: &Config) -> Vec<Field> {
     fields
 }
 
-pub const GROUPS: [&str; 4] = ["Tabs", "Scrollback", "Clipboard", "Window and text"];
+pub const GROUPS: [&str; 5] = [
+    "Tabs",
+    "Panes",
+    "Scrollback",
+    "Clipboard",
+    "Window and text",
+];
 
 const fn group_of(action: Action) -> &'static str {
     match action {
@@ -957,9 +1265,29 @@ const fn group_of(action: Action) -> &'static str {
         | Action::TabEight
         | Action::LastTab
         | Action::WaitingTab
+        | Action::NameTab
+        | Action::UndoClose
+        | Action::SaveLayout
         | Action::TabThere => GROUPS[0],
 
+        Action::SplitRight
+        | Action::SplitDown
+        | Action::SplitThere
+        | Action::PaneLeft
+        | Action::PaneRight
+        | Action::PaneUp
+        | Action::PaneDown
+        | Action::GrowLeft
+        | Action::GrowRight
+        | Action::GrowUp
+        | Action::GrowDown
+        | Action::EvenOut
+        | Action::FillTheTab
+        | Action::PaneToTab
+        | Action::TypeInAll => GROUPS[1],
+
         Action::Search
+        | Action::SearchTabs
         | Action::ScrollUp
         | Action::ScrollDown
         | Action::ScrollPageUp
@@ -970,7 +1298,9 @@ const fn group_of(action: Action) -> &'static str {
         | Action::NextPrompt
         | Action::CopyOutput
         | Action::SelectOutput
-        | Action::ClearScrollback => GROUPS[1],
+        | Action::EditScrollback
+        | Action::EditOutput
+        | Action::ClearScrollback => GROUPS[2],
 
         Action::Copy
         | Action::Paste
@@ -978,9 +1308,9 @@ const fn group_of(action: Action) -> &'static str {
         | Action::SelectAll
         | Action::SelectByKeys
         | Action::OpenByLetters
-        | Action::CopyByLetters => GROUPS[2],
+        | Action::CopyByLetters => GROUPS[3],
 
-        _ => GROUPS[3],
+        _ => GROUPS[4],
     }
 }
 

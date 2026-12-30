@@ -10,13 +10,13 @@ use std::{
 use vibeterm_config::CursorMotion;
 use vibeterm_core::{CellSize, GridSize};
 use vibeterm_font::Fonts;
-use vibeterm_render::{CursorLook, CursorPath, Renderer, Scene, Screen};
+use vibeterm_render::{CursorLook, CursorPath, Renderer, Scene, Screen, spoken};
 use vibeterm_ui::{
-    COMES, Entrance, Meter, Moment, Mover, PaneId, Position, Rect, Secret, Shape, Sketch, Spring,
-    Stand, Stirred, mixed,
+    COMES, Entrance, Meter, Moment, Mover, OutOfSight, PaneId, Position, Rect, Secret, Shape,
+    Sketch, Spring, Stand, Stirred, mixed,
 };
 use vibeterm_vk::{Painted, Painter, Primed, Wanted};
-use vibeterm_vt::{Colours, Hidden, View};
+use vibeterm_vt::{Colours, CommandSeen, Hidden, View};
 use vibeterm_wayland::Canvas;
 
 use crate::{
@@ -246,6 +246,7 @@ impl Drawing {
                     }),
                     moved: tile.map_or((0.0, 0.0), |tile| tile.moved),
                     veil: tile.map_or(0.0, |tile| tile.veil),
+                    dim: tile.map_or(0.0, |tile| tile.dim),
                     lit: tile.map_or(0.0, |tile| tile.lit),
                     together: tile.map_or(0.0, |tile| tile.together),
                     is_over: tile.is_some_and(|tile| tile.is_over),
@@ -499,6 +500,16 @@ impl Drawing {
 
         sketch.enter(Entrance::PaneEdge(screen.shell.pane), (0.0, 0.0));
 
+        with_what_is_out_of_sight(
+            seat.view.command.as_ref(),
+            seat.view.new_lines_below,
+            |out| screen.reading.draw(out, &mut sketch),
+        );
+
+        if screen.is_production {
+            sketch.fill(screen.track.rect, frame.wear.danger, 0.0);
+        }
+
         let is_metered = seat.meter.draw(
             screen.working,
             &screen.track,
@@ -676,6 +687,28 @@ fn hidden_by(secret: &Secret) -> Hidden<'_> {
         letters: secret.letters,
         warning: secret.has_caps_lock.then_some("Caps Lock is on"),
     }
+}
+
+pub fn with_what_is_out_of_sight<R>(
+    command: Option<&CommandSeen>,
+    new_lines: usize,
+    done: impl FnOnce(&OutOfSight<'_>) -> R,
+) -> R {
+    let how = command
+        .and_then(|command| command.ended)
+        .map(|ended| match ended.code {
+            0 => spoken(ended.tenths),
+            code => format!("exit {code}  {}", spoken(ended.tenths)),
+        })
+        .unwrap_or_default();
+
+    done(&OutOfSight {
+        command: command.map(|command| command.text.as_str()),
+        how: &how,
+        has_failed: command
+            .is_some_and(|command| command.ended.is_some_and(|ended| ended.code != 0)),
+        new_lines,
+    })
 }
 
 fn draw_over_the_text(screen: &OnScreen, view: &View, sketch: &mut Sketch<'_>) {

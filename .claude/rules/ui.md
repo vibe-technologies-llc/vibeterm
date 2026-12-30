@@ -59,10 +59,19 @@ paths:
   the empty strip keeps the compositor's own menu. A selection goes to a web search only when that is chosen, and nowhere
   but into its place in the address (`address_to_look_up`).
 - **A tab or a pane led to another host says so** (`Host`) on a chip in that host's colour, with the tab tinted by it. The
-  colour is one of twelve by the host's name alone (`colour_of_a_host`), the same in every window and after every start, and made legible
-  in every theme. The name beside it does not say the host again (`Name::beside`).
+  colour is one of twelve (`HostColour`) by the host's name alone, the same in every window and after every start, or by the closest rule
+  of the settings (`Hosts`), and made legible in every theme (`colour_of_a_host`). The name beside it does not say the host again (`Name::beside`).
+- **A host marked as production** has a red line at the top of its pane and is asked about before every paste (`is_production`). A rule that says only a
+  colour never takes the mark away.
+- **While the scrollback is read** (`Reading`), the command whose output is seen stays at the top and leads back to where it began, and what was written since is
+  counted at the bottom, which leads to the end. Both are drawn by the render thread from the view it draws, and there is
+  neither at the end of the scrollback.
+- **Panes without the keys are dimmed** (`dim_panes`) by the ground laid over them, except those that hear what is typed. The focused pane of a window that lost the focus is not dimmed either.
+- **The `Palette` is also answered from outside** (`Purpose`): the lines found in every tab, and what a layout would keep and run before it is
+  saved. Then it shows what it is given and sorts nothing.
 - **The scroll bar hides** (`Stirred`): it is there while the scrollback is scrolled and for a moment after, and where the pointer
   is on it. Output alone never brings it up, and it asks for one frame more, to go. `scrollbar` keeps it or leaves it out.
+- **A message is at the top right** (`Message`), under the search where that is open. Only the address of a link pointed at is at the foot, on the left.
 - **A question shows what it is about** where that can be seen (`showing`), and one about something hidden begins on no
   (`unless_sure`). What could be dressed up is told on a line of its own, uncut: the host before the user (`spelled_out`).
 - **`Labels` are typed, never pressed**: no label begins another, those nearest the bottom are the shortest to reach, and any other key
@@ -74,9 +83,13 @@ paths:
 - **What is asked is laid out in a `Room`**: the window, what is under the strip, and the tab a question hangs from.
 - **The settings are a `Page` in place of the terminal**, with a tab of their own at the right end
   (`Part::SettingsTab`). Going to any other tab sets them aside as they are (`leave_the_settings`), and only their own end,
-  Escape or their chord closes them. The sections are at the left and one is shown at
-  a time. A change is seen at once and written to the settings file. There is no Apply, and each setting has a way
+  Escape or their chord closes them. The sections are at the left, the open one with its groups under it, and one is shown at
+  a time (`Shown`). One table (`PLACES`) says where every setting is, and a test that each is somewhere. `Changed` at the foot lists
+  only what the file says otherwise, with a way to the file. What is found is headed by where it belongs, and the heading leads there. A change is seen at once and written to the settings file. There is no Apply, and each setting has a way
   back to its default. Nothing can be set there that the file cannot say.
+- **A setting that does nothing yet says why** (`needs`) in place of what it is about, and can be set all the same.
+- **What the menu of the screen offers is chosen in the settings** (`MenuItem`), beside the menu as it would be (`Preview`). Only that menu
+  is chosen: those of a tab, a pane and `+` are short and stay whole. A new item goes into `MenuItem`, or it cannot be left out.
 - **Pointing changes nothing.** A theme is worn by a press or Enter, since a window that changes its colours under the
   pointer flashes. One can be copied to edit.
 - **A font is seen before it is chosen.** Every family is written in itself (`Shape::Named`), and a specimen shows the one

@@ -5,7 +5,7 @@ use std::{
 
 use vibeterm_config::RightClick;
 use vibeterm_core::{Key, KeyEvent, Modifiers, Position};
-use vibeterm_ui::{Divider, PaneId, PanePart, Panel, Part, Searched};
+use vibeterm_ui::{Divider, PaneId, PanePart, Panel, Part, ReadingPart, Searched};
 use vibeterm_vt::{
     Button, By, Edge, Found, MouseAction, MouseEncoding, MouseEvent, MouseTracking, Point, Scroll,
     reported, typed,
@@ -18,9 +18,11 @@ use super::{
     App,
     carrying::Grip,
     flick::Flick,
+    keyboard::ZOOM_STEP,
     touch::{Target, TouchAction},
 };
 use crate::{
+    drawing::with_what_is_out_of_sight,
     layout::Place,
     seeking::{Thing, Wanted},
     shell::Shell,
@@ -76,6 +78,7 @@ pub(super) struct Pointer {
     over_a_divider: Option<Divider>,
     pub is_at_the_chrome: bool,
     pub is_at_the_scrollbar: bool,
+    pub over_what_is_read: Option<ReadingPart>,
     pub link: Option<Thing>,
     sought: Option<Found>,
     may_move_the_cursor: bool,
@@ -361,6 +364,7 @@ impl App {
         self.pointer.over_a_divider = None;
         self.pointer.is_at_the_chrome = false;
         self.pointer.is_at_the_scrollbar = false;
+        self.pointer.over_what_is_read = None;
         self.is_stale = true;
         self.point_at_the_panel();
     }
@@ -448,7 +452,12 @@ impl App {
         let is_at_the_scrollbar = self.pointer.holding == Some(Holding::Scrollbar)
             || self.is_within() && self.pointer.holding.is_none() && self.is_at_a_scrollbar();
 
+        let over_what_is_read = Some(())
+            .filter(|()| self.is_over_the_panes() && !is_at_the_scrollbar)
+            .and_then(|()| self.what_is_read_under());
+
         self.is_stale |= over != self.pointer.over_the_chrome
+            || over_what_is_read != self.pointer.over_what_is_read
             || over_a_pane != self.pointer.over_a_pane
             || over_a_divider != self.pointer.over_a_divider
             || is_at_the_scrollbar != self.pointer.is_at_the_scrollbar;
@@ -457,6 +466,57 @@ impl App {
         self.pointer.over_a_divider = over_a_divider;
         self.pointer.is_at_the_chrome = is_at_the_chrome;
         self.pointer.is_at_the_scrollbar = is_at_the_scrollbar;
+        self.pointer.over_what_is_read = over_what_is_read;
+    }
+
+    fn what_is_read_under(&self) -> Option<ReadingPart> {
+        let place = self.place_aimed_at();
+        let reading = self.reading(&place);
+
+        let (command, new_lines) = {
+            let shell = self.shell_aimed_at()?;
+            let terminal = shell.terminal();
+
+            if !terminal.is_scrolled_back() {
+                return None;
+            }
+
+            let command = reading
+                .shows_the_command
+                .then(|| terminal.command_out_of_sight())
+                .flatten();
+
+            (command, terminal.new_lines_below())
+        };
+
+        with_what_is_out_of_sight(command.as_ref(), new_lines, |out| {
+            reading.part_at((self.pointer.x, self.pointer.y), out, &self.measure)
+        })
+    }
+
+    fn press_what_is_read(&mut self, part: ReadingPart) {
+        let Some(shell) = self.shell_aimed_at() else {
+            return;
+        };
+
+        self.focus_pane(shell.pane);
+
+        let mut terminal = shell.terminal();
+
+        match part {
+            ReadingPart::NewLines => terminal.scroll(Scroll::ToTheBottom),
+
+            ReadingPart::Command => {
+                if let Some(command) = terminal.command_out_of_sight() {
+                    terminal.go_to_the_line(command.begins);
+                }
+            }
+        }
+
+        drop(terminal);
+        self.stage.touched(shell.pane);
+        self.look_at_the_chrome();
+        self.point();
     }
 
     fn is_covered(&self) -> bool {
@@ -653,7 +713,7 @@ impl App {
             return PointerShape::Hidden;
         }
 
-        if self.pointer.link.is_some() {
+        if self.pointer.link.is_some() || self.pointer.over_what_is_read.is_some() {
             return PointerShape::Hand;
         }
 
@@ -768,6 +828,15 @@ impl App {
         }
 
         if self.layout.pane_at(px, py).is_none() {
+            return;
+        }
+
+        self.look_at_the_chrome();
+
+        if button == PointerButton::Left
+            && let Some(part) = self.pointer.over_what_is_read
+        {
+            self.press_what_is_read(part);
             return;
         }
 
@@ -1306,10 +1375,33 @@ impl App {
         }
     }
 
+    fn zoom_by_the_wheel(&mut self, down: f64, is_smooth: bool) {
+        const LINES_A_STEP: f64 = 6.0;
+
+        let notches = if is_smooth {
+            down / LINES_A_STEP
+        } else {
+            down / LINES_A_NOTCH
+        };
+        let steps = whole(&mut self.pointer.unscrolled.1, notches, 1.0);
+
+        if steps != 0 {
+            self.zoom(self.dress.zoom * ZOOM_STEP.powi(-steps));
+        }
+    }
+
     fn wheel_over_the_screen(&mut self, across: f64, down: f64, is_smooth: bool) {
         let Some(shell) = self.shell_aimed_at() else {
             return;
         };
+
+        let zooms = self.dress.config.terminal.ctrl_wheel_zooms
+            && self.held.without_locks() == Modifiers::CONTROL;
+
+        if zooms {
+            self.zoom_by_the_wheel(down, is_smooth);
+            return;
+        }
 
         let is_told = self.is_told_to_programs(&shell);
         let config = &self.dress.config.terminal;

@@ -12,6 +12,7 @@ mod flood;
 mod house;
 mod joining;
 mod layout;
+mod layouts;
 mod loaded;
 #[cfg(test)]
 mod manual;

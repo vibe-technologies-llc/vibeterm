@@ -1,9 +1,13 @@
+use vibeterm_config::{HostColour, Hosts};
+
 const LONGEST: usize = 80;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Host {
     pub name: String,
     pub whole: String,
+    pub colour: HostColour,
+    pub is_production: bool,
 }
 
 impl Host {
@@ -16,12 +20,32 @@ impl Host {
                 .trim()
                 .to_owned()
         };
+        let name = clean(name);
+
         let host = Self {
-            name: clean(name),
+            colour: HostColour::of_a_name(&name),
+            name,
             whole: clean(whole),
+            is_production: false,
         };
 
         (!host.name.is_empty()).then_some(host)
+    }
+
+    pub fn ruled_by(self, hosts: &Hosts) -> Self {
+        let rule = hosts.rule_for(&self.name);
+
+        Self {
+            colour: rule.colour_for(&self.name),
+            is_production: rule.is_production(),
+            ..self
+        }
+    }
+
+    pub fn can_be_ruled(&self) -> bool {
+        self.name
+            .chars()
+            .all(|letter| letter.is_alphanumeric() || "-_.:@".contains(letter))
     }
 
     pub fn is_called(&self, name: &str) -> bool {

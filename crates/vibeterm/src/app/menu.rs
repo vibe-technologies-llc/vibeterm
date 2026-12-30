@@ -4,9 +4,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vibeterm_config::Action;
+use vibeterm_config::{Action, Change, MenuItem, Said};
 use vibeterm_core::{Key, KeyEvent, Stroke};
-use vibeterm_ui::{Entry, Icon, Menu, Picked, TabId};
+use vibeterm_ui::{Entry, Icon, Menu, Picked, Tab, TabId, icon_of_an_item};
 use vibeterm_vt::{Found, WhatToCopy, laid_bare};
 use vibeterm_wayland::{Clipboard, PointerButton};
 
@@ -21,6 +21,7 @@ const LONGEST_WAIT: Duration = Duration::from_millis(60);
 const LONGEST_LOOKED_UP: usize = 400;
 const LONGEST_SHOWN: usize = 22;
 const MOST_HOSTS: usize = 12;
+const MOST_LAYOUTS: usize = 12;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Deed {
@@ -30,16 +31,30 @@ pub(super) enum Deed {
     OpenFolder(PathBuf),
     CopyPath(PathBuf),
     LookUp(String),
+    RunAgain(u64),
+    CopyCommand(u64),
+    CopyBoth(u64),
+    Change(Change),
     CopyOutput(u64),
     SelectOutput(u64),
     EditOutput(u64),
     Connect(String),
+    OpenLayout(String),
+    SaveLayout,
     Name(TabId),
     OpenAnother(TabId),
     GiveAWindow(TabId),
     Close(TabId),
     CloseTheOthers(TabId),
     CloseWhatIsAfter(TabId),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Output {
+    line: u64,
+    is_the_last: bool,
+    has_its_command: bool,
+    can_run_again: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -52,6 +67,11 @@ pub(super) struct Awaited {
 }
 
 type Item = Entry<Deed>;
+type Offered = (MenuItem, Item);
+
+fn offered(kind: MenuItem, text: impl Into<String>, means: Deed) -> Offered {
+    (kind, item(icon_of_an_item(kind), text, means))
+}
 
 fn item(icon: Icon, text: impl Into<String>, means: Deed) -> Item {
     Item {
@@ -60,6 +80,7 @@ fn item(icon: Icon, text: impl Into<String>, means: Deed) -> Item {
         text: text.into(),
         about: String::new(),
         chords: Vec::new(),
+        marked: None,
     }
 }
 
@@ -71,6 +92,14 @@ impl App {
             chords: chords.iter().take(1).map(ToString::to_string).collect(),
             ..item(icon, text, Deed::Do(action))
         }
+    }
+
+    fn offer(&self, kind: MenuItem, action: Action) -> Offered {
+        self.offer_as(kind, kind.label(), action)
+    }
+
+    fn offer_as(&self, kind: MenuItem, text: &str, action: Action) -> Offered {
+        (kind, self.act(icon_of_an_item(kind), text, action))
     }
 
     pub(super) fn ask_for_a_menu(&mut self) {
@@ -176,43 +205,59 @@ impl App {
             return;
         };
 
-        let (selected, output, is_the_last) = {
+        let (selected, output) = {
             let terminal = shell.terminal();
             let here = awaited
                 .line
                 .filter(|line| terminal.output_at(*line).is_some());
 
+            let line = here.or_else(|| terminal.line_of_the_last_output());
+
             (
                 terminal.selected_text(),
-                here.or_else(|| terminal.line_of_the_last_output()),
-                here.is_none(),
+                line.map(|line| Output {
+                    line,
+                    is_the_last: here.is_none(),
+                    has_its_command: terminal.command_of_the_output_at(line).is_some(),
+                    can_run_again: terminal.is_at_a_prompt(),
+                }),
             )
         };
 
-        let groups = vec![
+        let groups = [
             thing.map(items_of).unwrap_or_default(),
             self.items_of_a_selection(selected.as_deref()),
             vec![
-                self.act(Icon::Paste, "Paste", Action::Paste),
-                self.act(Icon::Cursor, "Select all", Action::SelectAll),
-                self.act(Icon::Search, "Search the scrollback", Action::Search),
+                self.offer(MenuItem::Paste, Action::Paste),
+                self.offer(MenuItem::SelectAll, Action::SelectAll),
+                self.offer(MenuItem::Search, Action::Search),
             ],
-            output
-                .map(|line| items_of_an_output(line, is_the_last))
-                .unwrap_or_default(),
+            output.map(|output| output.items()).unwrap_or_default(),
             folder.map(items_of_a_folder).unwrap_or_default(),
             self.items_that_open(),
             self.items_of_a_split(),
             vec![
-                self.act(Icon::Trash, "Clear the scrollback", Action::ClearScrollback),
-                self.act(Icon::Settings, "Settings", Action::OpenSettings),
+                self.offer(MenuItem::ClearScrollback, Action::ClearScrollback),
+                self.offer(MenuItem::Settings, Action::OpenSettings),
             ],
         ];
+        let chosen = &self.dress.config.menu;
+
+        let groups = groups
+            .into_iter()
+            .map(|group| {
+                group
+                    .into_iter()
+                    .filter(|(kind, _)| chosen.offers(*kind))
+                    .map(|(_, item)| item)
+                    .collect()
+            })
+            .collect();
 
         self.show_a_menu(groups, awaited.at, awaited.is_by_keys);
     }
 
-    fn items_of_a_selection(&self, selected: Option<&str>) -> Vec<Item> {
+    fn items_of_a_selection(&self, selected: Option<&str>) -> Vec<Offered> {
         let Some(text) = selected.filter(|text| !text.trim().is_empty()) else {
             return Vec::new();
         };
@@ -221,70 +266,77 @@ impl App {
             .then(|| address_to_look_up(&self.dress.config.terminal.web_search, &words))
             .flatten();
 
-        std::iter::once(self.act(Icon::Copy, "Copy", Action::Copy))
+        std::iter::once(self.offer(MenuItem::Copy, Action::Copy))
             .chain(looks_up.map(|address| {
                 let text = format!("Look up “{}” on the web", shortened(&words));
 
-                item(Icon::Globe, text, Deed::LookUp(address))
+                offered(MenuItem::LookUp, text, Deed::LookUp(address))
             }))
             .collect()
     }
 
-    fn items_that_open(&self) -> Vec<Item> {
+    fn items_that_open(&self) -> Vec<Offered> {
         let mut items = Vec::new();
 
         if let Ok(connection) = self.connection_of(self.focused_pane()) {
             let tab = format!("New tab on {connection}");
             let split = format!("Split onto {connection}");
 
-            items.push(self.act(Icon::Globe, &tab, Action::TabThere));
-            items.push(self.act(Icon::Globe, &split, Action::SplitThere));
+            items.push(self.offer_as(MenuItem::TabThere, &tab, Action::TabThere));
+            items.push(self.offer_as(MenuItem::SplitThere, &split, Action::SplitThere));
         }
 
         items.extend([
-            self.act(Icon::Plus, "New tab", Action::OpenTab),
-            self.act(Icon::SplitRight, "Split right", Action::SplitRight),
-            self.act(Icon::SplitDown, "Split down", Action::SplitDown),
+            self.offer(MenuItem::OpenTab, Action::OpenTab),
+            self.offer(MenuItem::SplitRight, Action::SplitRight),
+            self.offer(MenuItem::SplitDown, Action::SplitDown),
         ]);
         items
     }
 
-    fn items_of_a_split(&self) -> Vec<Item> {
+    fn items_of_a_split(&self) -> Vec<Offered> {
         let tab = self.tabs.focused();
 
         if !tab.is_split() {
             return Vec::new();
         }
 
-        let (icon, fills) = if tab.is_filled_by_one {
-            (Icon::Restore, "Show every pane")
+        let fills = if tab.is_filled_by_one {
+            (
+                MenuItem::FillTheTab,
+                self.act(Icon::Restore, "Show every pane", Action::FillTheTab),
+            )
         } else {
-            (Icon::Maximize, "Fill the tab")
+            self.offer(MenuItem::FillTheTab, Action::FillTheTab)
         };
         let types = if tab.types_in_all {
             "Type in one pane"
         } else {
-            "Type in every pane"
+            MenuItem::TypeInAll.label()
         };
 
         vec![
-            self.act(icon, fills, Action::FillTheTab),
-            self.act(Icon::Together, types, Action::TypeInAll),
-            self.act(Icon::Terminal, "Move to its own tab", Action::PaneToTab),
-            self.act(Icon::Close, "Close the pane", Action::CloseTab),
+            fills,
+            self.offer_as(MenuItem::TypeInAll, types, Action::TypeInAll),
+            self.offer(MenuItem::PaneToTab, Action::PaneToTab),
+            self.offer(MenuItem::ClosePane, Action::CloseTab),
         ]
     }
 
     pub(super) fn open_the_menu_of_the_pane(&mut self) {
-        let mut opens = self.items_that_open();
-
-        opens.retain(|item| item.means != Deed::Do(Action::OpenTab));
+        let bare = |offered: Vec<Offered>| {
+            offered
+                .into_iter()
+                .filter(|(kind, _)| *kind != MenuItem::OpenTab)
+                .map(|(_, item)| item)
+                .collect()
+        };
 
         self.show_a_menu(
             vec![
-                opens,
+                bare(self.items_that_open()),
                 vec![self.act(Icon::Look, "Even the panes out", Action::EvenOut)],
-                self.items_of_a_split(),
+                bare(self.items_of_a_split()),
             ],
             (self.pointer.x, self.pointer.y),
             false,
@@ -351,7 +403,46 @@ impl App {
 
         close.extend(self.item_that_brings_back());
 
-        self.show_a_menu(vec![this, close], (self.pointer.x, self.pointer.y), false);
+        let host = self.items_of_a_host(tab);
+
+        self.show_a_menu(
+            vec![this, host, close],
+            (self.pointer.x, self.pointer.y),
+            false,
+        );
+    }
+
+    fn items_of_a_host(&self, tab: TabId) -> Vec<Item> {
+        let host = self
+            .tabs
+            .tab(tab)
+            .and_then(Tab::host)
+            .filter(|host| host.can_be_ruled());
+
+        let Some(host) = host else {
+            return Vec::new();
+        };
+        let change = |key: &str, said: Said| Deed::Change(Change::of_a_host(&host.name, key, said));
+        let next = host.colour.next().name();
+
+        let production = if host.is_production {
+            format!("{} is not production", host.name)
+        } else {
+            format!("Mark {} as production", host.name)
+        };
+
+        vec![
+            item(
+                Icon::Look,
+                format!("Another colour for {}", host.name),
+                change("colour", Said::Text(next.to_owned())),
+            ),
+            item(
+                Icon::Lock,
+                production,
+                change("production", Said::Yes(!host.is_production)),
+            ),
+        ]
     }
 
     fn item_that_brings_back(&self) -> Option<Item> {
@@ -373,14 +464,38 @@ impl App {
             })
             .collect();
 
+        let mut layouts: Vec<Item> = self
+            .layouts
+            .iter()
+            .take(MOST_LAYOUTS)
+            .map(|layout| {
+                item(
+                    Icon::SplitRight,
+                    format!("Open {}", layout.name),
+                    Deed::OpenLayout(layout.name.clone()),
+                )
+            })
+            .collect();
+
+        layouts.push(item(
+            Icon::Pencil,
+            "Save this tab as a layout",
+            Deed::SaveLayout,
+        ));
+
         let mut opens = vec![
             self.act(Icon::Plus, "New tab", Action::OpenTab),
             self.act(Icon::Window, "New window", Action::OpenWindow),
         ];
 
         opens.extend(self.item_that_brings_back());
-        self.show_a_menu(vec![opens, hosts], (self.pointer.x, self.pointer.y), false);
+        self.show_a_menu(
+            vec![opens, layouts, hosts],
+            (self.pointer.x, self.pointer.y),
+            false,
+        );
         self.seeker.ask(Wanted::Hosts);
+        self.look_for_layouts();
     }
 
     fn show_a_menu(&mut self, groups: Vec<Vec<Item>>, at: (f32, f32), is_by_keys: bool) {
@@ -510,6 +625,24 @@ impl App {
                 started_beside(&by_the_desktop(OsStr::new(&address)), None);
             }
 
+            Deed::RunAgain(line) => self.run_again(line),
+            Deed::Change(change) => self.make(&change),
+
+            Deed::CopyCommand(line) => {
+                self.copy_an_output(|terminal| {
+                    terminal.command_of_the_output_at(line).map(str::to_owned)
+                });
+            }
+
+            Deed::CopyBoth(line) => {
+                self.copy_an_output(|terminal| {
+                    let command = terminal.command_of_the_output_at(line)?;
+                    let output = terminal.text_of_the_output_at(line).unwrap_or_default();
+
+                    Some(as_markdown(command, &output))
+                });
+            }
+
             Deed::CopyOutput(line) => {
                 self.copy_an_output(|terminal| terminal.text_of_the_output_at(line));
             }
@@ -519,6 +652,8 @@ impl App {
             }
 
             Deed::EditOutput(line) => self.edit_scrollback(WhatToCopy::OutputAt(line)),
+            Deed::OpenLayout(name) => self.open_a_layout(&name),
+            Deed::SaveLayout => self.name_a_layout(),
             Deed::Connect(host) => self.connect_to(Connection::to(&host), None),
             Deed::Name(tab) => self.open_naming(tab),
 
@@ -549,6 +684,32 @@ impl App {
                     self.close_all_but(tab, place);
                 }
             }
+        }
+    }
+
+    fn run_again(&mut self, line: u64) {
+        let Some(shell) = self.shell() else {
+            return;
+        };
+
+        let command = {
+            let mut terminal = shell.terminal();
+
+            let command = terminal.command_of_the_output_at(line).map(str::to_owned);
+
+            if !terminal.is_at_a_prompt() {
+                return;
+            }
+
+            terminal.show_the_end();
+            command
+        };
+
+        self.leave_the_search();
+        self.stage.touched(shell.pane);
+
+        if let Some(command) = command {
+            self.paste_into_one(shell.pane, &command);
         }
     }
 
@@ -589,24 +750,17 @@ impl App {
     }
 }
 
-fn items_of(thing: Thing) -> Vec<Item> {
+fn items_of(thing: Thing) -> Vec<Offered> {
     let shown = shortened(&laid_bare(&thing.link.address));
-    let copies = |text: &str| item(Icon::Copy, text, Deed::CopyThing(thing.clone()));
+    let copies = |text: &str| offered(MenuItem::CopyIt, text, Deed::CopyThing(thing.clone()));
+    let opens = |text: String| offered(MenuItem::OpenIt, text, Deed::Open(thing.clone()));
 
     match &thing.opens {
         Opens::Nothing => vec![copies(&format!("Copy {shown}"))],
-
-        Opens::Address => vec![
-            item(Icon::Open, "Open the link", Deed::Open(thing.clone())),
-            copies("Copy the link"),
-        ],
+        Opens::Address => vec![opens("Open the link".to_owned()), copies("Copy the link")],
 
         Opens::Host => vec![
-            item(
-                Icon::Globe,
-                format!("Connect to {shown}"),
-                Deed::Open(thing.clone()),
-            ),
+            opens(format!("Connect to {shown}")),
             copies("Copy the address"),
         ],
 
@@ -616,67 +770,102 @@ fn items_of(thing: Thing) -> Vec<Item> {
                 |name| shortened(&laid_bare(&name.to_string_lossy())),
             );
             let within = spot.path.parent().map(|folder| {
-                item(
-                    Icon::Folder,
-                    "Show in its folder",
+                offered(
+                    MenuItem::ShowInFolder,
+                    MenuItem::ShowInFolder.label(),
                     Deed::OpenFolder(folder.to_path_buf()),
                 )
             });
 
-            std::iter::once(item(
-                Icon::Open,
-                format!("Open {name}"),
-                Deed::Open(thing.clone()),
-            ))
-            .chain(within)
-            .chain([item(
-                Icon::Copy,
-                "Copy its whole path",
-                Deed::CopyPath(spot.path.clone()),
-            )])
-            .collect()
+            std::iter::once(opens(format!("Open {name}")))
+                .chain([offered(
+                    MenuItem::CopyIt,
+                    "Copy its whole path",
+                    Deed::CopyPath(spot.path.clone()),
+                )])
+                .chain(within)
+                .collect()
         }
     }
 }
 
-fn items_of_an_output(line: u64, is_the_last: bool) -> Vec<Item> {
-    let (copy, select, edit) = if is_the_last {
-        (
-            "Copy the last output",
-            "Select the last output",
-            "Open the last output in the editor",
-        )
-    } else {
-        (
-            "Copy this output",
-            "Select this output",
-            "Open this output in the editor",
-        )
-    };
+impl Output {
+    fn items(self) -> Vec<Offered> {
+        let Self { line, .. } = self;
+        let of_the_last = |text: &str| {
+            if self.is_the_last {
+                text.replace("this", "the last")
+            } else {
+                text.to_owned()
+            }
+        };
+        let of = |kind: MenuItem, means: Deed| offered(kind, of_the_last(kind.label()), means);
+        let mut items = Vec::new();
+
+        if self.has_its_command && self.can_run_again {
+            let text = if self.is_the_last {
+                "Run the last command again"
+            } else {
+                MenuItem::RunAgain.label()
+            };
+
+            items.push(offered(MenuItem::RunAgain, text, Deed::RunAgain(line)));
+        }
+
+        if self.has_its_command {
+            let text = if self.is_the_last {
+                "Copy the last command"
+            } else {
+                MenuItem::CopyCommand.label()
+            };
+
+            items.push(offered(
+                MenuItem::CopyCommand,
+                text,
+                Deed::CopyCommand(line),
+            ));
+        }
+
+        items.push(of(MenuItem::CopyOutput, Deed::CopyOutput(line)));
+
+        if self.has_its_command {
+            items.push(of(MenuItem::CopyBoth, Deed::CopyBoth(line)));
+        }
+
+        items.push(of(MenuItem::SelectOutput, Deed::SelectOutput(line)));
+        items.push(of(MenuItem::EditOutput, Deed::EditOutput(line)));
+        items
+    }
+}
+
+fn items_of_a_folder(folder: PathBuf) -> Vec<Offered> {
+    let of = |kind: MenuItem, means: Deed| offered(kind, kind.label(), means);
 
     vec![
-        item(Icon::Copy, copy, Deed::CopyOutput(line)),
-        item(Icon::Cursor, select, Deed::SelectOutput(line)),
-        item(Icon::Pencil, edit, Deed::EditOutput(line)),
+        of(MenuItem::OpenFolder, Deed::OpenFolder(folder.clone())),
+        of(MenuItem::CopyFolder, Deed::CopyPath(folder)),
     ]
 }
 
-fn items_of_a_folder(folder: PathBuf) -> Vec<Item> {
-    vec![
-        item(
-            Icon::Folder,
-            "Open this folder",
-            Deed::OpenFolder(folder.clone()),
-        ),
-        item(Icon::Copy, "Copy the folder's path", Deed::CopyPath(folder)),
-    ]
+fn as_markdown(command: &str, output: &str) -> String {
+    let longest = |text: &str| {
+        text.split(|letter| letter != '`')
+            .map(str::len)
+            .max()
+            .unwrap_or(0)
+    };
+    let fence = "`".repeat(longest(command).max(longest(output)).max(2) + 1);
+    let output = output.trim_end();
+    let parted = if output.is_empty() { "" } else { "\n" };
+
+    format!("{fence}console\n$ {command}{parted}{output}\n{fence}\n")
 }
 
 fn in_a_row(text: &str) -> String {
     text.split_whitespace().collect::<Vec<&str>>().join(" ")
 }
 
-fn shortened(text: &str) -> String {
+pub(super) fn shortened(text: &str) -> String {
     if text.chars().count() <= LONGEST_SHOWN {
         return text.to_owned();
     }
@@ -712,7 +901,7 @@ fn address_to_look_up(place: &str, words: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LONGEST_SHOWN, address_to_look_up, in_a_row, shortened};
+    use super::{LONGEST_SHOWN, address_to_look_up, as_markdown, in_a_row, shortened};
 
     #[test]
     fn what_is_looked_up_cannot_leave_its_place_in_the_address() {
@@ -733,5 +922,18 @@ mod tests {
         assert_eq!(in_a_row(" a\n\n  b\tc "), "a b c");
         assert_eq!(shortened("short"), "short");
         assert_eq!(shortened(&"漢".repeat(80)).chars().count(), LONGEST_SHOWN);
+    }
+
+    #[test]
+    fn markdown_is_fenced_by_more_than_what_it_holds() {
+        assert_eq!(
+            as_markdown("make", "done\n"),
+            "```console\n$ make\ndone\n```\n"
+        );
+        assert_eq!(
+            as_markdown("cat a.md", "```rust\n```"),
+            "````console\n$ cat a.md\n```rust\n```\n````\n"
+        );
+        assert_eq!(as_markdown("true", ""), "```console\n$ true\n```\n");
     }
 }

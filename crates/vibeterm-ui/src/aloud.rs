@@ -163,6 +163,7 @@ mod tests {
             text: text.to_owned(),
             about: "a tab".to_owned(),
             chords: vec!["ctrl+t".to_owned()],
+            marked: None,
         };
         let mut palette = Palette::of(vec![entry("one"), entry("two")]);
 

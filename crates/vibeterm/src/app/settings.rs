@@ -11,7 +11,11 @@ use vibeterm_ui::{Around, Asked, Panel, Told, Wear, mixed};
 use vibeterm_vt::Colours;
 
 use super::{App, Fading, bound, chosen, interface_of, typeface_of};
-use crate::loaded::{Loaded, in_a_line};
+use crate::{
+    loaded::{Loaded, in_a_line},
+    opening::Spot,
+    seeking::Wanted,
+};
 
 impl App {
     pub(super) fn told(&self) -> Told<'_> {
@@ -145,6 +149,7 @@ impl App {
             self.dress.bound = bound(config);
         }
 
+        let has_new_hosts = before.hosts != config.hosts;
         let has_new_font = before.font != config.font;
         let has_new_cursor = before.cursor != config.cursor;
         let has_new_length = before.terminal.scrollback_lines != config.terminal.scrollback_lines;
@@ -168,6 +173,10 @@ impl App {
 
         if has_new_font {
             self.write_anew();
+        }
+
+        if has_new_hosts {
+            self.rule_the_hosts_again();
         }
 
         if before.window.restore != restore {
@@ -249,9 +258,23 @@ impl App {
             match asked {
                 Asked::Change(change) => self.make(&change),
                 Asked::CopyTheme(name) => self.copy_theme(&name),
+                Asked::EditTheFile => self.edit_the_settings_file(),
                 Asked::Leave => self.close_the_settings(),
             }
         }
+    }
+
+    fn edit_the_settings_file(&mut self) {
+        self.leave_the_settings();
+        self.seeker.ask(Wanted::Way {
+            spot: Spot {
+                path: self.house.places.config.clone(),
+                line: None,
+                column: None,
+            },
+            editor: self.dress.config.terminal.editor.clone(),
+            environment: self.environment.clone(),
+        });
     }
 
     pub(super) fn make(&mut self, change: &Change) {

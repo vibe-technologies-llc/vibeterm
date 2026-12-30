@@ -423,6 +423,10 @@ impl Tabs {
         self.open.iter().find_map(|tab| tab.pane(id))
     }
 
+    pub fn panes_mut(&mut self) -> impl Iterator<Item = &mut Pane> {
+        self.open.iter_mut().flat_map(|tab| &mut tab.panes)
+    }
+
     pub fn pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
         self.open.iter_mut().find_map(|tab| tab.pane_mut(id))
     }

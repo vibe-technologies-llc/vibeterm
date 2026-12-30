@@ -1,4 +1,4 @@
-use super::{Around, Doing, Field, Panel, fields::Control, matching};
+use super::{Around, Doing, Field, Panel, Shown, fields::Control, matching};
 use crate::{Aloud, Kind};
 
 const SETTINGS: &str = "Settings";
@@ -47,11 +47,11 @@ impl Panel {
 
         let seeks = Aloud::of(Kind::Entry, SETTINGS, "Find a setting");
 
-        match self.shown_section() {
-            Some(section) => seeks.about(section.name()),
-            None => seeks
+        match self.shown() {
+            Shown::Found => seeks
                 .holding(self.seek.text.as_str())
                 .about(format!("{} found", fields.len())),
+            shown => seeks.about(shown.name()),
         }
     }
 
@@ -60,7 +60,21 @@ impl Panel {
         let card = match &field.control {
             Control::Switch { is_on, .. } => {
                 return Aloud::of(Kind::Switch { is_on: *is_on }, within, field.label)
-                    .about(field.about);
+                    .about(field.needs.unwrap_or(field.about));
+            }
+
+            Control::Items(items) if self.is_among_the_cards => {
+                if let Some((item, is_on)) = items.get(self.card) {
+                    return Aloud::of(Kind::Switch { is_on: *is_on }, field.label, item.label())
+                        .about(item.when().told());
+                }
+
+                None
+            }
+
+            Control::Button(name) => {
+                return Aloud::of(Kind::Button, field.label, *name)
+                    .about(field.needs.unwrap_or(field.about));
             }
 
             Control::Themes(names) if self.is_among_the_cards => names
@@ -82,7 +96,7 @@ impl Panel {
                 within,
                 format!("{}: {}", field.label, field.control.shown()),
             )
-            .about(field.about),
+            .about(field.needs.unwrap_or(field.about)),
         }
     }
 }

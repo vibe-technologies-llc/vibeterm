@@ -14,7 +14,7 @@ use parking_lot::{Condvar, Mutex, MutexGuard};
 use vibeterm_core::{CellSize, GridSize, Key, KeyEvent, Modifiers, Stroke};
 use vibeterm_pty::{InFront, Program, Session};
 use vibeterm_ui::{Host, PaneId};
-use vibeterm_vt::{Colours, Event, Hidden, LinkSeen, Read, Settings, Terminal, View};
+use vibeterm_vt::{Colours, Event, Hidden, LinkSeen, Read, Settings, Terminal, View, pasted};
 
 use crate::{
     crew,
@@ -68,6 +68,7 @@ pub struct Shell {
     deletes_words_as: Option<Program>,
     has_ended: AtomicBool,
     hides_input: AtomicBool,
+    runs_first: Mutex<Option<String>>,
 }
 
 #[derive(Default)]
@@ -116,6 +117,7 @@ impl Shell {
                 .cloned(),
             has_ended: AtomicBool::new(false),
             hides_input: AtomicBool::new(false),
+            runs_first: Mutex::default(),
         });
 
         let read = Arc::clone(&shell);
@@ -350,6 +352,7 @@ impl Shell {
                     }
 
                     self.look_if_input_is_hidden();
+                    self.run_what_waits_for_a_prompt();
                     continue;
                 }
 
@@ -470,6 +473,34 @@ impl Shell {
             Way::Back => b"\x1b\x7f",
             Way::On => b"\x1bd",
         })
+    }
+
+    pub fn run_once_prompted(&self, command: String) {
+        *self.runs_first.lock() = Some(command);
+        self.run_what_waits_for_a_prompt();
+    }
+
+    pub fn run(&self, command: &str) {
+        let mut bytes = pasted(command, self.terminal.lock().modes());
+
+        bytes.push(b'\r');
+        self.write(&bytes);
+    }
+
+    fn run_what_waits_for_a_prompt(&self) {
+        let mut waiting = self.runs_first.lock();
+
+        if waiting.is_none() || !self.terminal.lock().has_been_prompted() {
+            return;
+        }
+
+        let command = waiting.take();
+
+        drop(waiting);
+
+        if let Some(command) = command {
+            self.run(&command);
+        }
     }
 
     pub fn show(&self, text: &str) {

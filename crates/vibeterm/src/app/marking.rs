@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
-use vibeterm_ui::{Message, Room, Sketch};
+use vibeterm_ui::{Message, Rect, Room, Sketch};
 use vibeterm_vt::{By, Step};
 use vibeterm_wayland::Clipboard;
 
@@ -177,8 +177,8 @@ fn marked_by(event: &KeyEvent) -> Option<Marked> {
     }
 }
 
-pub(super) fn draw_the_keys(room: &Room, on: &mut Sketch<'_>) {
-    Message::new(KEYS, Instant::now()).draw(room, on);
+pub(super) fn draw_the_keys(room: &Room, under: Option<Rect>, on: &mut Sketch<'_>) {
+    Message::new(KEYS, Instant::now()).draw(room, under, on);
 }
 
 #[cfg(test)]
