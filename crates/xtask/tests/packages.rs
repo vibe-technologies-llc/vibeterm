@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use xtask::source;
+use xtask::{flatpak, source};
 
 const DECLARED_IN: [(&str, &str); 3] = [
     ("packaging/vibeterm.spec", "Version:"),
@@ -84,4 +84,20 @@ fn the_newest_release_of_the_metainfo_is_read() {
     assert_eq!(released("<releases></releases>"), None);
     assert_eq!(released(r#"<release date="2026-12-30"/>"#), None);
     assert_eq!(released(r#"<release version=""/>"#), None);
+}
+
+#[test]
+fn the_flatpak_crate_list_matches_the_lock_file() {
+    let root = crate::root();
+    let lock_path = root.join("Cargo.lock");
+    let lock = source::read(&lock_path).expect("Cargo.lock");
+
+    let expected = flatpak::sources_json(&lock, &lock_path).expect("flatpak sources from lock");
+    let actual = source::read(&root.join(flatpak::SOURCES_FILE))
+        .expect("packaging/flatpak/cargo-sources.json; run `cargo xtask flatpak-sources`");
+
+    assert_eq!(
+        actual, expected,
+        "packaging/flatpak/cargo-sources.json disagrees with Cargo.lock; run `cargo xtask flatpak-sources`"
+    );
 }

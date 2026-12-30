@@ -1,4 +1,5 @@
 pub mod error;
+pub mod flatpak;
 pub mod layering;
 pub mod manifests;
 pub mod rules;

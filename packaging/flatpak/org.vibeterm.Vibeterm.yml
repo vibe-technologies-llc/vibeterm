@@ -35,14 +35,12 @@ modules:
     buildsystem: simple
     build-options:
       append-path: /usr/lib/sdk/rust-stable/bin
-      build-args:
-        - --share=network
       env:
         CARGO_HOME: /run/build/vibeterm/cargo
         SLANGC: /app/slang/bin/slangc
     build-commands:
       - sed -i '/^trim-paths/d' Cargo.toml
-      - cargo build --release --locked --package vibeterm
+      - cargo build --release --locked --offline --package vibeterm
       - sh packaging/install.sh target/release staged
       - sed -i 's/>vibeterm.desktop</>org.vibeterm.Vibeterm.desktop</' staged/usr/share/metainfo/org.vibeterm.Vibeterm.metainfo.xml
       - cp -a staged/usr/. /app/
@@ -51,3 +49,4 @@ modules:
         path: ../..
         skip:
           - target
+      - cargo-sources.json

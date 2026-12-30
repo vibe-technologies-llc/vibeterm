@@ -17,7 +17,9 @@ paths:
 `crates/xtask` is the repository's checks. It reaches no workspace crate, so a broken terminal never
 stops the gate from building. `check` runs the format check, the advisories, clippy and the tests, from
 the quickest to the slowest, and never rewrites what it checks. A missing tool is named before any
-step runs. A new step goes in `task.rs`, `USAGE` and `.github/workflows/ci.yml`.
+step runs. `flatpak-sources` writes `packaging/flatpak/cargo-sources.json` from `Cargo.lock`, held in
+step by `the_flatpak_crate_list_matches_the_lock_file`. A new step goes in `task.rs`, `USAGE` and
+`.github/workflows/ci.yml`.
 
 What reads the tree runs as tests of its `suite`: `comments`, `manifests`, `layering`, `packages`,
 `processor` and `rules`. A
@@ -71,7 +73,8 @@ handed to others is built for a baseline.
   `LD_LIBRARY_PATH`), `release/PKGBUILD` (a tagged source, `native`), `release/bin/PKGBUILD` (the tarball),
   `vibeterm.spec`, `deb/build.sh`, `tarball.sh`. The last four are built for `x86-64-v3`, on Debian 12 where
   the libc must be old enough.
-- **The Flatpak** (`flatpak/org.vibeterm.Vibeterm.yml`) starts every program on the host (`start_on_the_host`), in the host's
+- **The Flatpak** (`flatpak/org.vibeterm.Vibeterm.yml`) builds offline from `flatpak/cargo-sources.json`
+  (written by `cargo xtask flatpak-sources`). It starts every program on the host (`start_on_the_host`), in the host's
   environment, and needs the permission that takes. So it is a way to install vibeterm and no sandbox around a
   shell. The host makes the terminal the program's own, which a program that already has one could not be given. What
   runs in it cannot be looked up, so the folder and the title are those the shell says.

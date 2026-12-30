@@ -29,12 +29,30 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("could not write {}", path.display())]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("{} is not a manifest cargo would read", path.display())]
     Manifest {
         path: PathBuf,
         #[source]
         source: Box<toml::de::Error>,
     },
+    #[error("{} is not a lock file cargo would read", path.display())]
+    LockFile {
+        path: PathBuf,
+        #[source]
+        source: Box<toml::de::Error>,
+    },
+    #[error("crate `{name}` comes from unsupported source `{origin}`")]
+    UnsupportedCrateSource { name: String, origin: String },
+    #[error("crate `{name}` {version} has no checksum in Cargo.lock")]
+    MissingChecksum { name: String, version: String },
+    #[error("a Cargo.lock entry is missing or has a bad `{field}`")]
+    MalformedLockEntry { field: &'static str },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

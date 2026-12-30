@@ -3,12 +3,13 @@ use xtask::{Error, Result, Tool};
 pub const USAGE: &str = "\
 cargo xtask <task>
 
-  check   format check, advisories, clippy and tests: the gate before a push
-  fmt     format the workspace
-  audit   look the lock file up in the advisory database
-  lint    clippy over every target, warnings refused
-  test    every test, through nextest
-  help    this list
+  check            format check, advisories, clippy and tests: the gate before a push
+  fmt              format the workspace
+  audit            look the lock file up in the advisory database
+  lint             clippy over every target, warnings refused
+  test             every test, through nextest
+  flatpak-sources  write packaging/flatpak/cargo-sources.json from Cargo.lock
+  help             this list
 ";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +19,7 @@ pub enum Task {
     Audit,
     Lint,
     Test,
+    FlatpakSources,
     Help,
 }
 
@@ -74,7 +76,7 @@ impl Task {
             Self::Audit => &[AUDIT],
             Self::Lint => &[LINT],
             Self::Test => &[TEST],
-            Self::Help => &[],
+            Self::FlatpakSources | Self::Help => &[],
         }
     }
 }
@@ -90,6 +92,7 @@ pub fn parsed(words: impl IntoIterator<Item = String>) -> Result<Task> {
         "audit" => Task::Audit,
         "lint" => Task::Lint,
         "test" => Task::Test,
+        "flatpak-sources" => Task::FlatpakSources,
         "help" => Task::Help,
         _ => return Err(Error::UnknownTask { word: named }),
     };
