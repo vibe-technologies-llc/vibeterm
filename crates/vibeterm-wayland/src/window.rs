@@ -396,8 +396,8 @@ impl Window {
 
         if let Some((shape, entered, factor)) = self.pointer_shape
             && self.state.shape.is_none()
-            && self.state.is_pointed_at
-            && entered == self.state.entered
+            && self.state.pointing.is_over
+            && entered == self.state.pointing.entered
             && factor != scale_factor_of(self.state.scale)
         {
             self.point_with(shape);
@@ -532,7 +532,7 @@ impl Window {
         self.state
             .clerk
             .start_a_drag(&carrier.source, self.surface(), self.state.pressed);
-        self.state.has_dropped = false;
+        self.state.carrying.start();
         self.state.carrier = Some(carrier.clone());
         carrier
     }
@@ -580,7 +580,7 @@ impl Window {
     }
 
     pub fn point_with(&mut self, shape: PointerShape) {
-        let entered = self.state.entered;
+        let entered = self.state.pointing.entered;
         let factor = scale_factor_of(self.state.scale);
 
         if self.pointer_shape == Some((shape, entered, factor)) {
@@ -653,7 +653,7 @@ impl Window {
 impl Drop for Window {
     fn drop(&mut self) {
         if let Some(carrier) = self.state.carrier.take()
-            && self.state.has_dropped
+            && self.state.carrying.has_dropped
         {
             carrier.let_go();
         }

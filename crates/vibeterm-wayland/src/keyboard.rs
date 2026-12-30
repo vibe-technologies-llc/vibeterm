@@ -52,7 +52,7 @@ impl DiagnosticHandler for Silent {
 
 pub type SetTo = fn(Box<dyn FnOnce() + Send>);
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Weights {
     pub pressed: u32,
     pub latched: u32,
@@ -126,6 +126,24 @@ impl Keys {
         if let Some(keyboard) = &mut self.read {
             keyboard.forget_what_is_composed();
         }
+    }
+
+    pub fn forget_what_is_held(&mut self) -> bool {
+        let had = self
+            .read
+            .as_ref()
+            .is_some_and(|keyboard| keyboard.modifiers() != Modifiers::NONE)
+            || self
+                .held
+                .is_some_and(|held| held.pressed | held.latched | held.locked != 0);
+
+        self.held = None;
+
+        if let Some(keyboard) = &mut self.read {
+            keyboard.hold(Weights::default());
+        }
+
+        had
     }
 }
 

@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vibeterm_core::Stroke;
+use vibeterm_core::{Modifiers, Stroke};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop,
     globals::GlobalListContents,
@@ -176,6 +176,112 @@ struct Scrolled {
     has_stopped: bool,
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct Pointing {
+    pub(crate) is_over: bool,
+    pub(crate) entered: u32,
+    scrolled: Scrolled,
+    held: Vec<PointerButton>,
+}
+
+impl Pointing {
+    fn enter(&mut self, serial: u32, x: f64, y: f64, is_ours: bool) -> Option<Pointed> {
+        self.is_over = is_ours;
+
+        if !is_ours {
+            return None;
+        }
+
+        self.entered = serial;
+        Some(Pointed::Moved { x, y })
+    }
+
+    fn leave(&mut self, is_ours: bool) -> Option<Pointed> {
+        if !is_ours {
+            return None;
+        }
+
+        self.is_over = false;
+        Some(Pointed::Left)
+    }
+
+    fn button(&mut self, button: PointerButton, is_pressed: bool, at: u32) -> Pointed {
+        if is_pressed {
+            if !self.held.contains(&button) {
+                self.held.push(button);
+            }
+
+            Pointed::Pressed { button, at }
+        } else {
+            self.held.retain(|held| *held != button);
+            Pointed::Released { button }
+        }
+    }
+
+    fn lose(&mut self) -> Vec<Pointed> {
+        let mut events: Vec<Pointed> = self
+            .held
+            .drain(..)
+            .map(|button| Pointed::Released { button })
+            .collect();
+
+        if self.is_over {
+            events.push(Pointed::Left);
+        }
+
+        self.is_over = false;
+        self.entered = 0;
+        self.scrolled = Scrolled::default();
+        events
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Carrying {
+    pub(crate) has_dropped: bool,
+    is_wanted: bool,
+}
+
+impl Carrying {
+    pub fn start(&mut self) {
+        self.has_dropped = false;
+        self.is_wanted = false;
+    }
+
+    pub fn target(&mut self, mime_type: Option<&str>) {
+        self.is_wanted = mime_type.is_some_and(|kind| !kind.is_empty());
+    }
+
+    pub fn dropped(&mut self) -> Option<Carried> {
+        self.has_dropped = true;
+        self.is_wanted.then_some(Carried::Taken)
+    }
+
+    pub fn ended(&mut self) -> Carried {
+        self.has_dropped = false;
+        self.is_wanted = false;
+        Carried::Over
+    }
+}
+
+fn lose_keyboard(has_the_keys: &mut bool, repeater: &mut Repeater, keys: &mut Keys) -> Vec<Event> {
+    repeater.stop();
+    keys.forget_what_is_composed();
+
+    let had_modifiers = keys.forget_what_is_held();
+    let mut events = Vec::new();
+
+    if std::mem::take(has_the_keys) {
+        if had_modifiers {
+            events.push(Event::Held(Modifiers::NONE));
+        }
+
+        events.push(Event::Focused(false));
+    }
+
+    events
+}
+
 #[derive(Debug)]
 pub struct State {
     pub(crate) events: Vec<Event>,
@@ -188,7 +294,7 @@ pub struct State {
     pub(crate) touch: Option<WlTouch>,
     pub(crate) shapes: Option<WpCursorShapeManagerV1>,
     pub(crate) shape: Option<WpCursorShapeDeviceV1>,
-    pub(crate) entered: u32,
+    pub(crate) pointing: Pointing,
     pub(crate) serial: u32,
     pub(crate) scale: u32,
     pub(crate) has_fractional_scale: bool,
@@ -198,13 +304,10 @@ pub struct State {
     pub(crate) arrived: Sender<Arrived>,
     pub(crate) waker: Waker,
     pending: Configured,
-    scrolled: Scrolled,
     touched: Touch,
     pub(crate) pressed: u32,
     pub(crate) carrier: Option<Carrier>,
-    pub(crate) has_dropped: bool,
-    is_wanted: bool,
-    pub(crate) is_pointed_at: bool,
+    pub(crate) carrying: Carrying,
     has_the_keys: bool,
 }
 
@@ -221,7 +324,7 @@ impl State {
             touch: None,
             shapes: None,
             shape: None,
-            entered: 0,
+            pointing: Pointing::default(),
             serial: 0,
             scale: SCALE_ONE,
             has_fractional_scale: false,
@@ -231,13 +334,10 @@ impl State {
             arrived,
             waker,
             pending: Configured::default(),
-            scrolled: Scrolled::default(),
             touched: Touch::default(),
             pressed: 0,
             carrier: None,
-            has_dropped: false,
-            is_wanted: false,
-            is_pointed_at: false,
+            carrying: Carrying::default(),
             has_the_keys: false,
         }
     }
@@ -491,7 +591,11 @@ impl Dispatch<WlSeat, ()> for State {
             }
         } else if let Some(keyboard) = state.keyboard.take() {
             keyboard.release();
-            state.repeater.stop();
+            state.events.extend(lose_keyboard(
+                &mut state.has_the_keys,
+                &mut state.repeater,
+                &mut state.keys,
+            ));
         }
 
         if has.contains(wl_seat::Capability::Pointer) {
@@ -510,6 +614,9 @@ impl Dispatch<WlSeat, ()> for State {
             }
 
             pointer.release();
+            state
+                .events
+                .extend(state.pointing.lose().into_iter().map(Event::Pointer));
         }
 
         if has.contains(wl_seat::Capability::Touch) {
@@ -641,27 +748,22 @@ impl Dispatch<WlPointer, ()> for State {
                 surface_y,
                 surface,
             } => {
-                state.is_pointed_at = state.is_ours(&surface);
+                let is_ours = state.is_ours(&surface);
 
-                if !state.is_pointed_at {
-                    return;
+                if let Some(event) = state.pointing.enter(serial, surface_x, surface_y, is_ours) {
+                    state.events.push(Event::Pointer(event));
                 }
-
-                state.entered = serial;
-                state.events.push(Event::Pointer(Pointed::Moved {
-                    x: surface_x,
-                    y: surface_y,
-                }));
             }
 
             wl_pointer::Event::Leave { surface, .. } => {
-                if state.is_ours(&surface) {
-                    state.is_pointed_at = false;
-                    state.events.push(Event::Pointer(Pointed::Left));
+                let is_ours = state.is_ours(&surface);
+
+                if let Some(event) = state.pointing.leave(is_ours) {
+                    state.events.push(Event::Pointer(event));
                 }
             }
 
-            _ if !state.is_pointed_at => {}
+            _ if !state.pointing.is_over => {}
 
             wl_pointer::Event::Motion {
                 surface_x,
@@ -683,20 +785,17 @@ impl Dispatch<WlPointer, ()> for State {
                 let Some(button) = button_of(button) else {
                     return;
                 };
+                let is_pressed = pressed == ButtonState::Pressed;
 
                 state.serial = serial;
 
-                if pressed == ButtonState::Pressed {
+                if is_pressed {
                     state.pressed = serial;
                 }
 
-                state
-                    .events
-                    .push(Event::Pointer(if pressed == ButtonState::Pressed {
-                        Pointed::Pressed { button, at: time }
-                    } else {
-                        Pointed::Released { button }
-                    }));
+                let event = state.pointing.button(button, is_pressed, time);
+
+                state.events.push(Event::Pointer(event));
             }
 
             wl_pointer::Event::Axis {
@@ -704,11 +803,11 @@ impl Dispatch<WlPointer, ()> for State {
                 value,
                 ..
             } => {
-                state.scrolled.has_moved = true;
+                state.pointing.scrolled.has_moved = true;
 
                 match axis {
-                    Axis::HorizontalScroll => state.scrolled.across += value,
-                    _ => state.scrolled.down += value,
+                    Axis::HorizontalScroll => state.pointing.scrolled.across += value,
+                    _ => state.pointing.scrolled.down += value,
                 }
 
                 if pointer.version() < 5 {
@@ -723,8 +822,8 @@ impl Dispatch<WlPointer, ()> for State {
                 let steps = f64::from(value120) / STEP;
 
                 match axis {
-                    Axis::HorizontalScroll => state.scrolled.steps_across += steps,
-                    _ => state.scrolled.steps_down += steps,
+                    Axis::HorizontalScroll => state.pointing.scrolled.steps_across += steps,
+                    _ => state.pointing.scrolled.steps_down += steps,
                 }
             }
 
@@ -732,22 +831,25 @@ impl Dispatch<WlPointer, ()> for State {
                 axis: WEnum::Value(axis),
                 discrete,
             } => match axis {
-                Axis::HorizontalScroll => state.scrolled.steps_across += f64::from(discrete),
-                _ => state.scrolled.steps_down += f64::from(discrete),
+                Axis::HorizontalScroll => {
+                    state.pointing.scrolled.steps_across += f64::from(discrete);
+                }
+
+                _ => state.pointing.scrolled.steps_down += f64::from(discrete),
             },
 
             wl_pointer::Event::AxisSource {
                 axis_source: WEnum::Value(source),
             } => {
-                state.scrolled.is_smooth =
+                state.pointing.scrolled.is_smooth =
                     matches!(source, AxisSource::Finger | AxisSource::Continuous);
-                state.scrolled.is_by_a_finger = source == AxisSource::Finger;
+                state.pointing.scrolled.is_by_a_finger = source == AxisSource::Finger;
             }
 
             wl_pointer::Event::AxisStop {
                 axis: WEnum::Value(Axis::VerticalScroll),
                 ..
-            } => state.scrolled.has_stopped = true,
+            } => state.pointing.scrolled.has_stopped = true,
 
             wl_pointer::Event::Frame => state.scroll(),
             _ => {}
@@ -812,7 +914,7 @@ impl Dispatch<WlTouch, ()> for State {
 
 impl State {
     fn scroll(&mut self) {
-        let scrolled = std::mem::take(&mut self.scrolled);
+        let scrolled = std::mem::take(&mut self.pointing.scrolled);
 
         if scrolled.has_stopped && scrolled.is_by_a_finger {
             self.events.push(Event::Pointer(Pointed::Lifted));
@@ -853,14 +955,12 @@ impl Dispatch<WlDataSource, OfATab> for State {
     ) {
         match event {
             wl_data_source::Event::Target { mime_type } => {
-                state.is_wanted = mime_type.is_some_and(|kind| !kind.is_empty());
+                state.carrying.target(mime_type.as_deref());
             }
 
             wl_data_source::Event::DndDropPerformed => {
-                state.has_dropped = true;
-
-                if state.is_wanted {
-                    state.events.push(Event::Carried(Carried::Taken));
+                if let Some(carried) = state.carrying.dropped() {
+                    state.events.push(Event::Carried(carried));
                 }
             }
 
@@ -869,7 +969,7 @@ impl Dispatch<WlDataSource, OfATab> for State {
                     carrier.let_go();
                 }
 
-                state.events.push(Event::Carried(Carried::Over));
+                state.events.push(Event::Carried(state.carrying.ended()));
             }
 
             _ => {}
@@ -958,7 +1058,39 @@ const fn button_of(code: u32) -> Option<PointerButton> {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{Repeat, Repeater};
+    use kbvm::xkb::{
+        Context,
+        diagnostic::{Diagnostic, DiagnosticHandler, DiagnosticKind},
+        rmlvo::Group,
+    };
+    use vibeterm_core::{Modifiers, Stroke};
+
+    use super::{Carrying, Pointing, Repeat, Repeater, lose_keyboard};
+    use crate::{
+        Carried, Event, Pointed, PointerButton,
+        keyboard::{Keys, Weights},
+    };
+
+    struct Silent;
+
+    impl DiagnosticHandler for Silent {
+        fn filter(&self, _: DiagnosticKind, _: bool) -> bool {
+            false
+        }
+
+        fn handle(&mut self, _: Diagnostic) {}
+    }
+
+    fn keymap(layout: &str, variant: &str) -> Option<Vec<u8>> {
+        let context = Context::default();
+        let groups = [Group { layout, variant }];
+
+        let keymap = context.keymap_from_names(Silent, None, None, Some(&groups), None);
+
+        keymap.keys().next()?;
+
+        Some(format!("{}", keymap.format()).into_bytes())
+    }
 
     #[test]
     fn a_repeat_rate_of_zero_forgets_the_held_key_and_stops_waiting() {
@@ -1004,5 +1136,106 @@ mod tests {
 
         assert_eq!(repeater.due(first), Some(30));
         assert_eq!(repeater.next(), Some(first + Duration::from_millis(40)));
+    }
+
+    #[test]
+    fn a_lost_pointer_releases_held_buttons_and_leaves_the_window() {
+        let mut pointing = Pointing::default();
+
+        assert_eq!(
+            pointing.enter(7, 10.0, 20.0, true),
+            Some(Pointed::Moved { x: 10.0, y: 20.0 })
+        );
+        assert_eq!(
+            pointing.button(PointerButton::Left, true, 100),
+            Pointed::Pressed {
+                button: PointerButton::Left,
+                at: 100,
+            }
+        );
+
+        let lost = pointing.lose();
+
+        assert_eq!(
+            lost,
+            [
+                Pointed::Released {
+                    button: PointerButton::Left,
+                },
+                Pointed::Left,
+            ]
+        );
+        assert!(!pointing.is_over);
+        assert_eq!(pointing.entered, 0);
+        assert!(pointing.lose().is_empty());
+    }
+
+    #[test]
+    fn a_lost_keyboard_stops_repeat_forgets_compose_and_modifiers_and_unfocuses() {
+        let Some(keymap) = keymap("us", "intl") else {
+            return;
+        };
+        let now = Instant::now();
+        let mut keys = Keys::read_by(|read| read());
+        let mut repeater = Repeater::default();
+        let mut has_the_keys = true;
+
+        keys.begin_to_read(keymap);
+
+        let _ = keys.once_read();
+        let _ = keys.once_read().unwrap().stroked(40, Stroke::Press);
+        let _ = keys.hold(Weights {
+            pressed: 1 << 2,
+            latched: 0,
+            locked: 0,
+            group: 0,
+        });
+
+        repeater.set(20, 300);
+        repeater.press(30, now);
+
+        let events = lose_keyboard(&mut has_the_keys, &mut repeater, &mut keys);
+
+        assert!(!has_the_keys);
+        assert_eq!(repeater.next(), None);
+        assert_eq!(
+            events,
+            [Event::Held(Modifiers::NONE), Event::Focused(false)]
+        );
+
+        let after = keys
+            .once_read()
+            .unwrap()
+            .stroked(30, Stroke::Press)
+            .unwrap();
+
+        assert_eq!(after.text, "a");
+        assert_eq!(after.modifiers, Modifiers::NONE);
+        assert!(lose_keyboard(&mut has_the_keys, &mut repeater, &mut keys).is_empty());
+    }
+
+    #[test]
+    fn a_new_tab_drag_forgets_whether_the_previous_one_was_wanted() {
+        let mut carrying = Carrying::default();
+
+        carrying.start();
+        carrying.target(Some("application/x-vibeterm-tab-1"));
+
+        assert_eq!(carrying.dropped(), Some(Carried::Taken));
+        assert!(carrying.has_dropped);
+        assert_eq!(carrying.ended(), Carried::Over);
+        assert!(!carrying.has_dropped);
+
+        carrying.start();
+
+        assert_eq!(carrying.dropped(), None);
+        assert!(carrying.has_dropped);
+        assert_eq!(carrying.ended(), Carried::Over);
+        assert!(!carrying.has_dropped);
+
+        carrying.target(Some("application/x-vibeterm-tab-1"));
+        carrying.start();
+
+        assert_eq!(carrying.dropped(), None);
     }
 }
