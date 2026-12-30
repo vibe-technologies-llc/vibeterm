@@ -180,6 +180,18 @@ fn as_xterm(event: &KeyEvent, modes: &Modes, other_keys: u8) -> Option<Vec<u8>> 
         return Some(format!("\x1b[27;{mark};{code}~").into_bytes());
     }
 
+    if modes.application_keypad
+        && !event.modifiers.has(Modifiers::NUM_LOCK)
+        && let Key::Keypad(keypad) = event.key
+        && let Some(letter) = application_keypad_letter(keypad)
+    {
+        return Some(if mark > 1 {
+            format!("\x1bO{mark}{letter}").into_bytes()
+        } else {
+            format!("\x1bO{letter}").into_bytes()
+        });
+    }
+
     match event.key {
         Key::Enter | Key::Keypad(Keypad::Enter) => {
             if modes.line_feed_returns {
@@ -291,6 +303,21 @@ fn has_text(event: &KeyEvent) -> bool {
         .chars()
         .next()
         .is_some_and(|letter| !letter.is_control())
+}
+
+const fn application_keypad_letter(keypad: Keypad) -> Option<char> {
+    Some(match keypad {
+        Keypad::Enter => 'M',
+        Keypad::Equal => 'X',
+        Keypad::Multiply => 'j',
+        Keypad::Add => 'k',
+        Keypad::Separator => 'l',
+        Keypad::Subtract => 'm',
+        Keypad::Decimal => 'n',
+        Keypad::Divide => 'o',
+        Keypad::Digit(digit @ 0..=9) => (b'p' + digit) as char,
+        _ => return None,
+    })
 }
 
 const fn is_a_cursor_key(key: Key) -> bool {
@@ -597,5 +624,82 @@ mod tests {
         assert_eq!(said(&letter('a', CONTROL), 0, 2), "\x1b[27;5;97~");
         assert_eq!(said(&letter('a', CONTROL), 0, 1), "\x01");
         assert_eq!(said(&letter('a', SHIFT), 0, 2), "A");
+    }
+
+    #[test]
+    fn keypad_keys_follow_application_mode_unless_num_lock_is_on() {
+        let application = Modes {
+            application_keypad: true,
+            ..Modes::default()
+        };
+        let plain = Modes::default();
+        let keypad = |key: Keypad, text: &str, modifiers: Modifiers| KeyEvent {
+            text: text.to_owned(),
+            ..KeyEvent::pressed(Key::Keypad(key), modifiers)
+        };
+        let tell = |event: &KeyEvent, modes: &Modes, flags: u8| {
+            typed(event, modes, flags, 0)
+                .map(|bytes| String::from_utf8(bytes).unwrap())
+                .unwrap_or_else(|| "nothing".to_owned())
+        };
+
+        for (key, text, expected) in [
+            (Keypad::Enter, "", "\x1bOM"),
+            (Keypad::Multiply, "*", "\x1bOj"),
+            (Keypad::Add, "+", "\x1bOk"),
+            (Keypad::Separator, ",", "\x1bOl"),
+            (Keypad::Subtract, "-", "\x1bOm"),
+            (Keypad::Decimal, ".", "\x1bOn"),
+            (Keypad::Divide, "/", "\x1bOo"),
+            (Keypad::Digit(0), "0", "\x1bOp"),
+            (Keypad::Digit(4), "4", "\x1bOt"),
+            (Keypad::Digit(9), "9", "\x1bOy"),
+            (Keypad::Equal, "=", "\x1bOX"),
+        ] {
+            let event = keypad(key, text, NONE);
+
+            assert_eq!(tell(&event, &application, 0), expected, "{key:?}");
+        }
+
+        assert_eq!(
+            tell(&keypad(Keypad::Enter, "", SHIFT), &application, 0),
+            "\x1bO2M"
+        );
+        assert_eq!(
+            tell(&keypad(Keypad::Add, "+", CONTROL), &application, 0),
+            "\x1bO5k"
+        );
+        assert_eq!(
+            tell(&keypad(Keypad::Digit(3), "3", ALT), &application, 0),
+            "\x1bO3s"
+        );
+        assert_eq!(
+            tell(&keypad(Keypad::Left, "", NONE), &application, 0),
+            "\x1b[D"
+        );
+
+        let num_lock = Modifiers::NUM_LOCK;
+
+        assert_eq!(
+            tell(&keypad(Keypad::Digit(4), "4", num_lock), &application, 0),
+            "4"
+        );
+        assert_eq!(
+            tell(&keypad(Keypad::Add, "+", num_lock), &application, 0),
+            "+"
+        );
+        assert_eq!(
+            tell(&keypad(Keypad::Enter, "", num_lock), &application, 0),
+            "\r"
+        );
+
+        assert_eq!(tell(&keypad(Keypad::Enter, "", NONE), &plain, 0), "\r");
+        assert_eq!(tell(&keypad(Keypad::Add, "+", NONE), &plain, 0), "+");
+        assert_eq!(tell(&keypad(Keypad::Digit(4), "4", NONE), &plain, 0), "4");
+
+        assert_eq!(
+            tell(&keypad(Keypad::Enter, "", NONE), &application, 1),
+            "\x1b[57414u"
+        );
     }
 }
