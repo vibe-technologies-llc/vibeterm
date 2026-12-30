@@ -23,9 +23,9 @@ step by `the_flatpak_crate_list_matches_the_lock_file`. A new step goes in `task
 `.github/workflows/ci.yml`.
 
 What reads the tree runs as tests of its `suite`: `comments`, `manifests`, `layering`, `packages`,
-`processor` and `rules`. A
+`processor`, `rules`, `trained` and `workflows`. A
 rule a machine can check becomes one of these: a library function returning findings, a test over the
-tree, and tests over inputs that break it.
+tree, and tests over inputs that break it. `trained` runs `packaging/trained.sh` with a stub of every tool.
 
 ## Tests
 
@@ -64,9 +64,9 @@ cargo +nightly fuzz run picture fuzz/corpus/picture fuzz/seeds/picture -- -max_t
 ## CI
 
 `.github/workflows/ci.yml` runs on `master` and on pull requests: `format`, `audit`, `test`, with Mesa's
-software Vulkan, and `packages`. Actions are pinned to a whole version. Stable Rust is updated first, since
-the runner's is often a release behind and the manifests are written for the current one. It builds for
-`x86-64-v2` through `RUSTFLAGS`, which overrides the `target-cpu=native` of `.cargo/config.toml`: a cached
+software Vulkan, and `packages`. Actions are held to a whole version or a commit (`workflows`). Stable Rust is
+updated first, since the runner's is often a release behind and the manifests are written for the current one. It
+builds for `x86-64-v2` through `RUSTFLAGS`, which overrides the `target-cpu=native` of `.cargo/config.toml`: a cached
 build must run on whatever machine the next run gets.
 
 ## The processor

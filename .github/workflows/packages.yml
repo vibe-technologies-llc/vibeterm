@@ -39,7 +39,7 @@ jobs:
           packaging/tarball.sh "$PWD/assets"
       - name: Lint
         run: lintian --fail-on error --suppress-tags no-changelog,maintainer-address-missing assets/*.deb
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: vibeterm-debian
           path: assets/*
@@ -73,7 +73,7 @@ jobs:
           cp "$HOME"/rpmbuild/RPMS/x86_64/*.rpm assets/
       - name: Lint
         run: rpmlint assets/*.rpm
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: vibeterm-fedora
           path: assets/*
@@ -110,7 +110,7 @@ jobs:
         run: |
           namcap packaging/PKGBUILD packaging/release/PKGBUILD packaging/release/bin/PKGBUILD
           namcap assets/*.pkg.tar.zst
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: vibeterm-arch
           path: assets/*
@@ -137,7 +137,7 @@ jobs:
             artifact: vibeterm-arch
             install: pacman -Syu --noconfirm noto-fonts vulkan-swrast && pacman -U --noconfirm /packages/*.pkg.tar.zst
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: ${{ matrix.artifact }}
           path: packages

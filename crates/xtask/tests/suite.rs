@@ -5,6 +5,7 @@ mod packages;
 mod processor;
 mod rules;
 mod trained;
+mod workflows;
 
 use std::{
     collections::BTreeSet,
