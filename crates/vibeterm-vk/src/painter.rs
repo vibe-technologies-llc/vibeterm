@@ -12,6 +12,7 @@ use crate::{
     memory::{For, Image, Mapped, Shape, whole},
     pipeline::Pipeline,
     quad::{Batch, Clip, Look, PictureId, Quad},
+    srgb,
     surface::Surface,
     swapchain::Swapchain,
 };
@@ -432,10 +433,14 @@ impl Painter {
         });
     }
 
-    pub fn add_picture(&mut self, size: (u32, u32), rgba: &[u8]) -> Result<Option<PictureId>> {
+    pub fn add_picture(
+        &mut self,
+        size: (u32, u32),
+        straight_srgb: &[u8],
+    ) -> Result<Option<PictureId>> {
         let (width, height) = size;
 
-        let is_whole = rgba.len() as u64 == u64::from(width) * u64::from(height) * 4;
+        let is_whole = straight_srgb.len() as u64 == u64::from(width) * u64::from(height) * 4;
 
         if !is_whole || width == 0 || height == 0 {
             return Ok(None);
@@ -471,9 +476,17 @@ impl Painter {
         let id = PictureId(self.next_picture);
 
         self.next_picture += 1;
-        self.stage(rgba, image.raw, Some(image.shape), |offset| {
-            region(offset, 0, (0, 0), size)
-        });
+
+        if srgb::needs_premultiplying(straight_srgb) {
+            self.stage_straight_srgb(straight_srgb, image.raw, Some(image.shape), |offset| {
+                region(offset, 0, (0, 0), size)
+            });
+        } else {
+            self.stage(straight_srgb, image.raw, Some(image.shape), |offset| {
+                region(offset, 0, (0, 0), size)
+            });
+        }
+
         self.pictures.insert(id, Held { image, set });
 
         Ok(Some(id))
@@ -501,6 +514,25 @@ impl Painter {
 
         self.staged.resize(offset, 0);
         self.staged.extend_from_slice(pixels);
+        self.copies.push(Copy {
+            into,
+            is_a_picture,
+            region: region(offset as u64),
+        });
+    }
+
+    fn stage_straight_srgb(
+        &mut self,
+        straight_srgb: &[u8],
+        into: vk::Image,
+        is_a_picture: Option<Shape>,
+        region: impl FnOnce(u64) -> vk::BufferImageCopy,
+    ) {
+        let offset = self.staged.len().next_multiple_of(4);
+        let end = offset + straight_srgb.len();
+
+        self.staged.resize(end, 0);
+        srgb::premultiply_straight_into(straight_srgb, &mut self.staged[offset..end]);
         self.copies.push(Copy {
             into,
             is_a_picture,
@@ -1450,5 +1482,42 @@ mod tests {
 
         assert_eq!(painter.size(), (40, 30));
         assert_eq!(painter.read_back().unwrap().len(), 40 * 30 * 4);
+    }
+
+    #[test]
+    fn a_picture_keeps_its_quad_opacity_and_the_windows_corners() {
+        let Some(mut painter) = painter() else {
+            return;
+        };
+        let id = painter.add_picture((1, 1), &WHITE).unwrap().unwrap();
+        let quad = Quad {
+            size: [SIDE as f32; 2],
+            from: [0.0, 0.0, 1.0, 1.0],
+            colour: [255, 255, 255, 128],
+            paint: Paint::Picture,
+            ..Quad::default()
+        };
+        let look = Look {
+            screen: [SIDE as f32; 2],
+            window_at: [0.0; 2],
+            window_size: [SIDE as f32; 2],
+            radius: 6.0,
+            cell_width: 8.0,
+            moved: [0.0; 2],
+        };
+        let batch = Batch {
+            picture: Some(id),
+            ..all(1)
+        };
+
+        painter.quads(1).unwrap()[0] = quad;
+        painter.paint(&look, &[batch]).unwrap();
+
+        let pixels: Vec<[u8; 4]> = painter.read_back().unwrap().as_chunks::<4>().0.to_vec();
+
+        assert_eq!(painter.complaints(), Vec::<String>::new());
+        assert_eq!(at(&pixels, 0, 0), [0; 4]);
+        assert!(at(&pixels, 8, 8)[0].abs_diff(188) <= 1);
+        assert_eq!(at(&pixels, 8, 8)[3], 128);
     }
 }

@@ -263,8 +263,7 @@ float4 quad_pixel(Corner corner) : SV_Target
         float4 found = picture.SampleGrad(quad.from.xy + quad.from.zw * within / quad.size,
             float2(quad.from.z / quad.size.x, 0.0), float2(0.0, quad.from.w / quad.size.y));
 
-        shown *= colour.a * found.a;
-        colour.rgb = found.rgb;
+        return found * (shown * colour.a);
     }
 
     if (quad.kind == SHADOW)

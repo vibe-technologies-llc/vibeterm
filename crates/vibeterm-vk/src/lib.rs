@@ -6,6 +6,7 @@ mod memory;
 mod painter;
 mod pipeline;
 mod quad;
+mod srgb;
 mod surface;
 mod swapchain;
 mod version;

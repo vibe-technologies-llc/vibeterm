@@ -604,3 +604,202 @@ fn panes_typing_in_all_wear_their_own_edge_colour_and_signs() {
     assert!(has_colour_on_edge(&one_out, left_rect, wear.together));
     assert!(!has_colour_on_edge(&one_out, right_rect, wear.together));
 }
+
+fn base64_encoded(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+
+    for chunk in bytes.chunks(3) {
+        let first = u32::from(chunk[0]);
+        let second = u32::from(chunk.get(1).copied().unwrap_or(0));
+        let third = u32::from(chunk.get(2).copied().unwrap_or(0));
+
+        let bits = (first << 16) | (second << 8) | third;
+
+        out.push(TABLE[((bits >> 18) & 63) as usize] as char);
+        out.push(TABLE[((bits >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((bits >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(bits & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+
+    out
+}
+
+fn kitty_rgba(width: u32, height: u32, columns: u32, rows: u32, rgba: &[u8]) -> Vec<u8> {
+    format!(
+        "\x1b_Ga=T,f=32,s={width},v={height},c={columns},r={rows},C=1;{}\x1b\\",
+        base64_encoded(rgba)
+    )
+    .into_bytes()
+}
+
+fn linear_blend(foreground: [u8; 4], background: Rgb) -> Rgb {
+    let to_linear = |byte: u8| {
+        let value = f64::from(byte) / 255.0;
+
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let from_linear = |value: f64| {
+        let encoded = if value <= 0.0031308 {
+            value * 12.92
+        } else {
+            1.055 * value.powf(1.0 / 2.4) - 0.055
+        };
+
+        (encoded.clamp(0.0, 1.0) * 255.0).round() as u8
+    };
+    let alpha = f64::from(foreground[3]) / 255.0;
+
+    let channel =
+        |over, under| from_linear(to_linear(over) * alpha + to_linear(under) * (1.0 - alpha));
+
+    Rgb::new(
+        channel(foreground[0], background.red),
+        channel(foreground[1], background.green),
+        channel(foreground[2], background.blue),
+    )
+}
+
+fn darkest_channel_in_cells(
+    stand: &Stand,
+    pixels: &[[u8; 4]],
+    start: (u32, u32),
+    span: (u32, u32),
+) -> u8 {
+    let inset = crate::INSET as u32;
+    let cell_width = stand.cell.width.get();
+    let cell_height = stand.cell.height.get();
+
+    let left = inset + start.0 * cell_width;
+    let top = inset + start.1 * cell_height;
+    let right = left + span.0 * cell_width;
+    let bottom = top + span.1 * cell_height;
+
+    (top..bottom)
+        .flat_map(|y| (left..right).map(move |x| pixels[(y * stand.size.0 + x) as usize]))
+        .map(|pixel| pixel[0].min(pixel[1]).min(pixel[2]))
+        .min()
+        .unwrap()
+}
+
+#[test]
+fn a_shrunk_picture_with_clear_black_beside_bright_has_no_dark_fringe() {
+    const BRIGHT: u8 = 240;
+
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+    let side = 128u32;
+    let mut rgba = Vec::with_capacity((side * side * 4) as usize);
+
+    for _ in 0..side {
+        for column in 0..side {
+            let pixel = if column < side / 3 {
+                [0, 0, 0, 0]
+            } else {
+                [BRIGHT, BRIGHT, BRIGHT, 255]
+            };
+
+            rgba.extend_from_slice(&pixel);
+        }
+    }
+
+    stand.write(b"\x1b[?25l\x1b[48;2;240;240;240m\x1b[2J\x1b[H");
+    stand.write(&kitty_rgba(side, side, 1, 1, &rgba));
+
+    let pixels = stand.draw(&[]);
+    let darkest = darkest_channel_in_cells(&stand, &pixels, (0, 0), (1, 1));
+
+    assert!(darkest >= BRIGHT - 2, "darkest channel was {darkest}");
+}
+
+#[test]
+fn a_magnified_picture_edge_with_clear_black_beside_bright_has_no_dark_fringe() {
+    const BRIGHT: u8 = 240;
+
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+    let rgba = [0, 0, 0, 0, BRIGHT, BRIGHT, BRIGHT, 255];
+
+    stand.write(b"\x1b[?25l\x1b[48;2;240;240;240m\x1b[2J\x1b[H");
+    stand.write(&kitty_rgba(2, 1, 6, 2, &rgba));
+
+    let pixels = stand.draw(&[]);
+    let darkest = darkest_channel_in_cells(&stand, &pixels, (0, 0), (6, 2));
+
+    assert!(darkest >= BRIGHT - 2, "darkest channel was {darkest}");
+}
+
+#[test]
+fn a_half_translucent_picture_blends_in_linear_light() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+    let ground = Rgb::new(40, 160, 220);
+    let over = [220, 100, 40, 128];
+
+    let expected = linear_blend(over, ground);
+    let rgba = over.repeat(4);
+
+    stand.write(b"\x1b[?25l\x1b[48;2;40;160;220m\x1b[2J\x1b[H");
+    stand.write(&kitty_rgba(2, 2, 4, 3, &rgba));
+
+    let pixels = stand.draw(&[]);
+    let shown = stand.middle_of(&pixels, 1, 1);
+
+    assert!(
+        shown.red.abs_diff(expected.red) <= 1,
+        "{shown} vs {expected}"
+    );
+    assert!(
+        shown.green.abs_diff(expected.green) <= 1,
+        "{shown} vs {expected}"
+    );
+    assert!(
+        shown.blue.abs_diff(expected.blue) <= 1,
+        "{shown} vs {expected}"
+    );
+}
+
+#[test]
+fn an_opaque_picture_comes_out_unchanged() {
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+    let colours = [
+        Rgb::new(255, 0, 0),
+        Rgb::new(12, 134, 210),
+        Rgb::new(18, 22, 28),
+        Rgb::new(250, 240, 10),
+    ];
+
+    stand.write(b"\x1b[?25l\x1b[2J");
+
+    for (index, colour) in colours.into_iter().enumerate() {
+        let column = index as u32 * 3 + 1;
+        let rgba = [colour.red, colour.green, colour.blue, 255];
+
+        stand.write(format!("\x1b[1;{column}H").as_bytes());
+        stand.write(&kitty_rgba(1, 1, 2, 2, &rgba));
+    }
+
+    let pixels = stand.draw(&[]);
+
+    for (index, colour) in colours.into_iter().enumerate() {
+        assert_eq!(stand.middle_of(&pixels, 0, index as u32 * 3), colour);
+    }
+}
