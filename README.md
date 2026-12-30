@@ -42,7 +42,8 @@ cargo run --release              # a window
 cargo run --release -- doctor    # what the compositor, the GPU and the fonts offer
 ```
 
-Recipes for Arch, Fedora, Debian, Flatpak and a plain tarball are in [`packaging/`](packaging).
+Recipes for Arch, Fedora, Debian, Flatpak and a plain tarball are in [`packaging/`](packaging). On Arch,
+`cd packaging && makepkg -si` builds and installs `vibeterm-git` from `master`.
 
 ## Use
 

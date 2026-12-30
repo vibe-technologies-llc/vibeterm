@@ -64,9 +64,11 @@ handed to others is built for a baseline.
   Every recipe calls it.
 - **The manual and the completions come from the command line's own grammar**, written by the binary's build
   script. `install.sh` finds them under the build folder.
-- **Recipes**: `PKGBUILD` (from `master`, built `native`), `release/PKGBUILD` (a tagged source, `native`),
-  `release/bin/PKGBUILD` (the tarball), `vibeterm.spec`, `deb/build.sh`, `tarball.sh`. The last four are built
-  for `x86-64-v3`, on Debian 12 where the libc must be old enough.
+- **Recipes**: `PKGBUILD` and its `.SRCINFO` (from `master`, built `native`; its `check()` skips
+  `vibeterm-vk` and `vibeterm-font` because a clean build root has no GPU or chosen fonts),
+  `release/PKGBUILD` (a tagged source, `native`), `release/bin/PKGBUILD` (the tarball), `vibeterm.spec`,
+  `deb/build.sh`, `tarball.sh`. The last four are built for `x86-64-v3`, on Debian 12 where the libc must be
+  old enough.
 - **The Flatpak** (`flatpak/org.vibeterm.Vibeterm.yml`) starts every program on the host (`start_on_the_host`), in the host's
   environment, and needs the permission that takes. So it is a way to install vibeterm and no sandbox around a
   shell. The host makes the terminal the program's own, which a program that already has one could not be given. What

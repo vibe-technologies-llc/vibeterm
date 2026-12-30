@@ -1,6 +1,6 @@
 pkgname=vibeterm-git
 _pkgname=vibeterm
-pkgver=0.1.0.r5.gf720d98
+pkgver=0.1.0.r92.g07dae6b
 pkgrel=1
 pkgdesc='A terminal for Wayland, drawn with Vulkan and built for low latency'
 arch=('x86_64' 'aarch64')
@@ -44,7 +44,8 @@ check() {
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   export RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=native"
-  cargo nextest run --frozen --release --workspace --exclude xtask
+  cargo nextest run --frozen --release --workspace \
+    --exclude xtask --exclude vibeterm-vk --exclude vibeterm-font
 }
 
 package() {
