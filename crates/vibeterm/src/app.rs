@@ -5,6 +5,7 @@ mod flick;
 mod keyboard;
 mod marking;
 mod measuring;
+mod menu;
 mod palette;
 mod panes;
 mod pointer;
@@ -31,6 +32,7 @@ pub use carrying::Moved;
 use carrying::{Carrying, WayOut};
 use closing::Shut;
 use measuring::Measuring;
+use menu::{Awaited, Deed};
 use palette::Choice;
 use pointer::Pointer;
 use touch::Touches;
@@ -41,9 +43,9 @@ use vibeterm_pty::Program;
 use vibeterm_render::{Hand, Marks, interface_measure, metrics_at};
 use vibeterm_theme::Theme;
 use vibeterm_ui::{
-    CARD_RADIUS, ChromeLook, Landing, Mark, Measure, Message, Palette, PaneId, Panel, Question,
-    Rect, Rename, Room, Scrollbar, Search, Secret, Seen, Sketch, TabId, Tabs, Tiled, Tiles, Track,
-    Wear, Working, draw_what_is_pulled,
+    CARD_RADIUS, ChromeLook, Landing, Mark, Measure, Menu, Message, Palette, PaneId, Panel,
+    Question, Rect, Rename, Room, Scrollbar, Search, Secret, Seen, Sketch, TabId, Tabs, Tiled,
+    Tiles, Track, Wear, Working, draw_what_is_pulled,
 };
 use vibeterm_vk::Wanted;
 use vibeterm_vt::{Colours, Event as Said, SearchOptions};
@@ -111,9 +113,10 @@ enum Asking {
     Connect(Connection),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Closing {
     Tab(TabId),
+    Several(Vec<TabId>),
     Pane(PaneId),
     Window,
 }
@@ -209,6 +212,8 @@ struct App {
     search: Option<Search>,
     searching: Option<Searching>,
     search_options: SearchOptions,
+    menu: Option<Menu<Deed>>,
+    menu_awaited: Option<Awaited>,
     palette: Option<Palette<Choice>>,
     panel: Option<Box<Panel>>,
     panel_aside: Option<Box<Panel>>,
@@ -583,6 +588,8 @@ impl App {
             search: None,
             searching: None,
             search_options: SearchOptions::default(),
+            menu: None,
+            menu_awaited: None,
             palette: None,
             is_hidden: false,
             is_focused: false,
@@ -667,6 +674,7 @@ impl App {
                 .map(|_| Instant::now() + A_FRAME_OF_A_FADE),
             self.pointer.scrolls_at,
             self.pointer.steps_at,
+            self.menu_awaited.as_ref().map(|awaited| awaited.until),
             self.touches.next_deadline(),
             self.first_to_go(),
             self.measuring.as_ref().map(Measuring::next_at),
@@ -700,6 +708,7 @@ impl App {
         self.record_when_due(now);
         self.scroll_while_selecting(now);
         self.step_while_held(now);
+        self.open_the_menu_when_due(now);
         self.hold_touch(now);
         self.type_to_measure(now);
         self.speak(now);
@@ -791,6 +800,7 @@ impl App {
         if !is_focused {
             self.swallowed.clear();
             self.pressed_in.clear();
+            self.leave_the_menu();
         }
 
         if is_focused {
@@ -1156,6 +1166,7 @@ impl App {
                 && self.question.is_none()
                 && self.rename.is_none()
                 && self.palette.is_none()
+                && self.menu.is_none()
                 && !self.panel.is_some(),
             motions: self.dress.motions(),
             shapes,
@@ -1360,6 +1371,10 @@ impl App {
 
         if let Some(palette) = &self.palette {
             palette.draw(&self.room_of_the_palette(), &mut sketch);
+        }
+
+        if let Some(menu) = &self.menu {
+            menu.draw(self.layout.room.window, &mut sketch);
         }
 
         if let Some(rename) = &self.rename {

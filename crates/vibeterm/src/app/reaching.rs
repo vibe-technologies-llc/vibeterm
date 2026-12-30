@@ -67,22 +67,23 @@ impl App {
     }
 
     pub(super) fn connect_as_here(&mut self, side: Option<Side>) {
-        let Some(Open {
-            shell, connection, ..
-        }) = self.open.get(&self.focused_pane())
-        else {
-            return;
-        };
+        let connection = self.connection_of(self.focused_pane());
 
-        let connection = match connection {
+        self.connect_to(connection, side);
+    }
+
+    pub(super) fn connection_of(&self, pane: PaneId) -> Result<Connection, Refusal> {
+        let Open {
+            shell, connection, ..
+        } = self.open.get(&pane).ok_or(Refusal::NoConnection)?;
+
+        match connection {
             Some(connection) => Ok(connection.clone()),
             None => shell
                 .connection()
                 .ok_or(Refusal::NoConnection)
                 .and_then(|arguments| Connection::as_started(&arguments)),
-        };
-
-        self.connect_to(connection, side);
+        }
     }
 
     pub(super) fn connect_to(

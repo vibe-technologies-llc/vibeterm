@@ -6,6 +6,7 @@ use std::{
         Arc,
         mpsc::{Receiver, Sender, channel},
     },
+    time::Instant,
 };
 
 use vibeterm_ui::PaneId;
@@ -55,6 +56,12 @@ pub enum Wanted {
         editor: Option<String>,
         environment: Option<Environment>,
     },
+    Menu {
+        shell: Arc<Shell>,
+        host: String,
+        found: Option<Found>,
+        asked: Instant,
+    },
     Hosts,
 }
 
@@ -72,6 +79,11 @@ pub enum Sought {
     Way {
         way: Way,
         name: OsString,
+    },
+    Menu {
+        asked: Instant,
+        thing: Option<Thing>,
+        folder: Option<PathBuf>,
     },
     Hosts(Vec<String>),
 }
@@ -151,6 +163,21 @@ fn sought(wanted: Wanted) -> Sought {
             way: spot.way(editor.as_deref(), environment.as_deref()),
             name: spot.path.file_name().unwrap_or_default().to_owned(),
         },
+
+        Wanted::Menu {
+            shell,
+            host,
+            found,
+            asked,
+        } => {
+            let folder = shell.folder_here(&host);
+
+            Sought::Menu {
+                asked,
+                thing: found.and_then(|found| thing_in(found, folder.as_deref(), &host)),
+                folder,
+            }
+        }
 
         Wanted::Hosts => Sought::Hosts(
             env::home_dir()

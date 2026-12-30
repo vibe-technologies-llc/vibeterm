@@ -1,3 +1,5 @@
+use std::{thread, time::Duration};
+
 use wayland_client::protocol::wl_data_device_manager::DndAction;
 
 use crate::{
@@ -124,6 +126,55 @@ fn a_word_taken_by_two_clicks_is_copied_and_pasted() {
     hosted.hands.strike("ctrl+shift+c");
     hosted.hands.strike("ctrl+shift+v");
     hosted.wait_for("read", |text| text == "abcdefg-wordy");
+}
+
+#[test]
+fn a_menu_copies_and_pastes_and_keeps_its_keys_from_the_program() {
+    let program = format!("yes abcdefg-wordy | head -c 6000 | tr '\\n' ' '; {KEEP_ALL_READ}");
+    let Some(mut hosted) = Hosted::running(&program) else {
+        return;
+    };
+
+    hosted.wait_for("ready", |text| text == "ready");
+
+    let frame = hosted.wait_for_windows(1)[0];
+
+    hosted
+        .hands
+        .point_at(frame.x + frame.width / 2, frame.y + frame.height / 2);
+    hosted.hands.click();
+    hosted.hands.click();
+
+    for item in ["c", "p"] {
+        hosted.hands.click_right();
+        thread::sleep(Duration::from_millis(200));
+        hosted.hands.say(item);
+        hosted.hands.strike("enter");
+    }
+
+    hosted.wait_for("read", |text| text == "abcdefg-wordy");
+}
+
+#[test]
+fn a_program_that_asks_for_the_mouse_is_told_of_the_right_button_unless_shift_is_held() {
+    let program = format!("printf '\\033[?1000h\\033[?1006h'; {KEEP_ALL_READ}");
+    let Some(mut hosted) = Hosted::running(&program) else {
+        return;
+    };
+
+    hosted.wait_for("ready", |text| text == "ready");
+
+    let frame = hosted.wait_for_windows(1)[0];
+
+    hosted
+        .hands
+        .point_at(frame.x + frame.width / 2, frame.y + frame.height / 2);
+    hosted.hands.click_right();
+    hosted.hands.say("x");
+
+    let read = hosted.wait_for("read", |text| text.ends_with('x'));
+
+    assert!(read.starts_with("\x1b[<2;"), "{read:?}");
 }
 
 #[test]

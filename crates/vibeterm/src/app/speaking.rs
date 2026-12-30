@@ -70,6 +70,8 @@ impl App {
             Some(question.aloud())
         } else if let Some(rename) = &self.rename {
             Some(rename.aloud())
+        } else if let Some(menu) = &self.menu {
+            Some(menu.aloud())
         } else if let Some(palette) = &self.palette {
             Some(palette.aloud())
         } else if let Some(search) = &self.search {

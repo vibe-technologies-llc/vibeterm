@@ -18,7 +18,8 @@ use crate::{
 const ZOOM_STEP: f32 = 1.1;
 const LEAST_ZOOM: f32 = 0.3;
 const MOST_ZOOM: f32 = 6.0;
-const NO_OUTPUT_KNOWN: &str = "The shell has not said where a command's output is (OSC 133)";
+const NO_OUTPUT_KNOWN: &str =
+    "No output of a command is known here; the shell has to mark it (OSC 133)";
 
 impl App {
     pub(super) fn take_key(&mut self, event: &KeyEvent) {
@@ -44,6 +45,11 @@ impl App {
             self.is_stale = true;
             self.swallow(event);
             self.take_renamed(renamed);
+            return;
+        }
+
+        if self.type_in_the_menu(event) {
+            self.swallow(event);
             return;
         }
 
@@ -365,7 +371,7 @@ impl App {
     }
 
     pub(super) fn take_text(&mut self, text: &str) {
-        if self.question.is_some() {
+        if self.question.is_some() || self.menu.is_some() {
             return;
         }
 
@@ -490,6 +496,7 @@ impl App {
             question = question.unless_sure();
         }
 
+        self.leave_the_menu();
         self.leave_the_palette();
         self.question = Some(question);
         self.is_stale = true;
@@ -765,6 +772,7 @@ impl App {
             Action::LastTab => self.focus_at(self.tabs.open().len() - 1),
             Action::WaitingTab => self.focus_the_one_that_waits(),
             Action::OpenWindow => self.open_window(),
+            Action::OpenMenu => self.open_a_menu_at_the_cursor(),
             Action::OpenPalette => self.open_the_palette(),
             Action::OpenSettings => self.open_settings(),
             Action::TextAsSet => self.zoom(1.0),
@@ -823,8 +831,12 @@ impl App {
     }
 
     fn select_the_output(&mut self) {
+        self.select_an_output(Terminal::select_the_last_output);
+    }
+
+    pub(super) fn select_an_output(&mut self, select: impl FnOnce(&mut Terminal) -> bool) {
         if let Some(shell) = self.shell() {
-            let is_found = shell.terminal().select_the_last_output();
+            let is_found = select(&mut shell.terminal());
 
             if is_found {
                 self.stage.touched(shell.pane);
@@ -836,10 +848,14 @@ impl App {
     }
 
     fn copy_the_output(&mut self) {
+        self.copy_an_output(Terminal::text_of_the_last_output);
+    }
+
+    pub(super) fn copy_an_output(&mut self, text_of: impl FnOnce(&Terminal) -> Option<String>) {
         let Some(shell) = self.shell() else {
             return;
         };
-        let text = shell.terminal().text_of_the_last_output();
+        let text = text_of(&shell.terminal());
 
         match text {
             Some(text) => {
@@ -851,7 +867,7 @@ impl App {
         }
     }
 
-    fn edit_scrollback(&mut self, what: WhatToCopy) {
+    pub(super) fn edit_scrollback(&mut self, what: WhatToCopy) {
         if let Some(shell) = self.shell() {
             copy_to_file(shell, what, self.herald.clone());
         }

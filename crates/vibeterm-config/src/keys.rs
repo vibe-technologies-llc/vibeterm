@@ -80,6 +80,7 @@ actions! {
     TabThere "tab-there" "Open a tab on the host this one is on" ["ctrl+shift+s"],
     SplitThere "split-there" "Split onto the host this pane is on" [],
     OpenWindow "open-window" "Open a window" ["ctrl+shift+n"],
+    OpenMenu "open-menu" "Open the menu of a right click" ["menu"],
     OpenPalette "open-palette" "Find anything to do" ["ctrl+shift+p"],
     OpenSettings "open-settings" "Open the settings" ["ctrl+,"],
     ScrollUp "scroll-up" "Scroll up a line" ["ctrl+shift+up"],

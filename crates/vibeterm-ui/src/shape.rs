@@ -54,6 +54,14 @@ pub enum Icon {
     Arrow,
     Lock,
     Together,
+    Paste,
+    Open,
+    Folder,
+    SplitRight,
+    SplitDown,
+    Globe,
+    Pencil,
+    Trash,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,6 +100,7 @@ pub enum Entrance {
     Rename,
     Search,
     Palette,
+    Menu,
     Message,
     Tab(TabId),
     OpenTab,

@@ -3,6 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use vibeterm_config::RightClick;
 use vibeterm_core::{Key, KeyEvent, Modifiers, Position};
 use vibeterm_ui::{Divider, PaneId, PanePart, Panel, Part, Searched};
 use vibeterm_vt::{
@@ -172,7 +173,7 @@ impl App {
             return Target::Grip;
         }
 
-        if self.question.is_some() || self.palette.is_some() {
+        if self.is_covered() {
             return Target::Surface;
         }
 
@@ -268,8 +269,7 @@ impl App {
             TouchAction::BeginSelect { x, y } => {
                 self.place_touch(x, y);
 
-                if self.question.is_some()
-                    || self.palette.is_some()
+                if self.is_covered()
                     || self.panel.is_some()
                     || self
                         .layout
@@ -408,7 +408,7 @@ impl App {
                 }
             }
 
-            None if self.palette.is_some() => {}
+            None if self.palette.is_some() || self.menu.is_some() => {}
 
             None => {
                 self.tell_of_a_move();
@@ -419,6 +419,7 @@ impl App {
         self.look_at_the_chrome();
         self.point_at_the_panel();
         self.point_at_the_palette();
+        self.point_at_the_menu();
 
         if shows_pointer {
             self.point();
@@ -426,7 +427,7 @@ impl App {
     }
 
     fn look_at_the_chrome(&mut self) {
-        let over = if self.question.is_some() || self.palette.is_some() || self.rename.is_some() {
+        let over = if self.is_covered() || self.rename.is_some() {
             None
         } else {
             self.part_under()
@@ -458,10 +459,13 @@ impl App {
         self.pointer.is_at_the_scrollbar = is_at_the_scrollbar;
     }
 
+    fn is_covered(&self) -> bool {
+        self.question.is_some() || self.palette.is_some() || self.menu.is_some()
+    }
+
     fn is_over_the_panes(&self) -> bool {
         self.is_within()
-            && self.question.is_none()
-            && self.palette.is_none()
+            && !self.is_covered()
             && self.pointer.holding.is_none()
             && self.panel.is_none()
             && self.layout.body.holds(self.pointer.x, self.pointer.y)
@@ -630,8 +634,7 @@ impl App {
             return PointerShape::named(name).unwrap_or_default();
         }
 
-        if self.question.is_some()
-            || self.palette.is_some()
+        if self.is_covered()
             || self.pointer.over_a_pane.is_some()
             || is_over_the_search
             || self.pointer.is_at_the_chrome
@@ -721,6 +724,10 @@ impl App {
                 self.leave_the_naming();
             }
 
+            return;
+        }
+
+        if self.press_the_menu(button) {
             return;
         }
 
@@ -820,6 +827,11 @@ impl App {
                         is_pulled: false,
                     }));
                 }
+            }
+
+            (_, PointerButton::Right) => {
+                self.focus_pane(part.pane());
+                self.open_the_menu_of_the_pane();
             }
 
             _ => {}
@@ -937,6 +949,12 @@ impl App {
                 });
             }
 
+            (Part::Tab(tab) | Part::CloseTab(tab), PointerButton::Right) => {
+                self.open_the_menu_of_the_tab(tab);
+            }
+
+            (Part::OpenTab, PointerButton::Right) => self.open_the_menu_of_what_opens(),
+
             (_, PointerButton::Right) if self.extent.can.show_a_menu => {
                 let margins = self.extent.margins();
 
@@ -999,19 +1017,28 @@ impl App {
 
             PointerButton::Middle => self.paste_from(Clipboard::Primary),
 
-            PointerButton::Right => {
-                let at = self.point_under();
+            PointerButton::Right => match self.dress.config.terminal.right_click {
+                RightClick::Menu => self.ask_for_a_menu(),
+                RightClick::Paste => self.copy_or_paste(),
 
-                shell.terminal().select_to(at);
-                self.stage.touched(shell.pane);
-                self.copy(Clipboard::Primary);
-            }
+                RightClick::Extend => {
+                    let at = self.point_under();
+
+                    shell.terminal().select_to(at);
+                    self.stage.touched(shell.pane);
+                    self.copy(Clipboard::Primary);
+                }
+            },
 
             PointerButton::Back | PointerButton::Forward => {}
         }
     }
 
     fn release(&mut self, button: PointerButton) {
+        if self.release_the_menu() {
+            return;
+        }
+
         match self.pointer.holding {
             Some(Holding::Told(held)) if held == told(button) => {
                 self.pointer.holding = None;
@@ -1067,7 +1094,7 @@ impl App {
         )
     }
 
-    fn point_under(&self) -> Point {
+    pub(super) fn point_under(&self) -> Point {
         let (at, ..) = self.cell_under();
         let width = self.layout.cell.width.get() as f32;
 
@@ -1221,6 +1248,10 @@ impl App {
 
             palette.scroll(by, (x, y), is_smooth, &self.layout.room, &self.measure);
             self.is_stale = true;
+            return;
+        }
+
+        if self.scroll_the_menu(by) {
             return;
         }
 
@@ -1398,27 +1429,32 @@ impl App {
         }
     }
 
+    pub(super) fn found_under(&self, shell: &Shell) -> Option<Found> {
+        let at = self.point_under();
+        let terminal = shell.terminal();
+
+        match terminal.link_at(at.line, at.column) {
+            Some(link) => Some(Found::Address(link)),
+
+            None => Some(terminal.paths_at(at.line, at.column))
+                .filter(|paths| !paths.is_empty())
+                .map(Found::Path),
+        }
+    }
+
+    pub(super) fn is_over_the_cells(&self) -> bool {
+        self.place_aimed_at()
+            .cells
+            .holds(self.pointer.x, self.pointer.y)
+    }
+
     pub(super) fn look_for_a_link(&mut self) {
         let is_wanted = self.held.has(Modifiers::CONTROL)
             && self.pointer.surface.is_some()
-            && self
-                .place_aimed_at()
-                .cells
-                .holds(self.pointer.x, self.pointer.y);
+            && self.is_over_the_cells();
         let shell = self.shell_aimed_at().filter(|_| is_wanted);
 
-        let found = shell.as_ref().and_then(|shell| {
-            let at = self.point_under();
-            let terminal = shell.terminal();
-
-            match terminal.link_at(at.line, at.column) {
-                Some(link) => Some(Found::Address(link)),
-
-                None => Some(terminal.paths_at(at.line, at.column))
-                    .filter(|paths| !paths.is_empty())
-                    .map(Found::Path),
-            }
-        });
+        let found = shell.as_ref().and_then(|shell| self.found_under(shell));
 
         if found == self.pointer.sought {
             return;

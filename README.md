@@ -72,6 +72,7 @@ windows share one process, and a second launch opens a window in the first; `--a
 | Keys | What they do |
 |---|---|
 | `Ctrl+Shift+P` | find anything to do: an action, a tab, a setting, a theme |
+| right click, `Menu` | a menu of what can be done there: with a link, a path, a selection, a command's output, a tab, a pane or `+` |
 | `Ctrl+Shift+T`, `Ctrl+Shift+W` | open a tab, close it or the pane in it |
 | `Ctrl+Shift+Z` | bring back what was closed in the last ten seconds, still running |
 | `Ctrl+Shift+D`, `Ctrl+Shift+E` | split to the right, downwards |
@@ -92,7 +93,7 @@ windows share one process, and a second launch opens a window in the first; `--a
 | `Ctrl+,` | the settings, where every key can be changed |
 
 `Ctrl` and a click opens a link, or a path in your editor at the line written after it. A click in the line you are
-typing puts the cursor there. `Ctrl` with `Backspace` or `Delete` deletes one word, and of a path one piece. `Shift` keeps the mouse from a program that asked for it. `Alt` selects a
+typing puts the cursor there. A right click can extend the selection or paste instead (`right-click`). `Ctrl` with `Backspace` or `Delete` deletes one word, and of a path one piece. `Shift` keeps the mouse from a program that asked for it. `Alt` selects a
 block.
 
 A tab or a pane that `ssh`, `mosh` or a shell in a container leads elsewhere says where, in a colour that each host keeps

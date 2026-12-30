@@ -1,6 +1,6 @@
 use vibeterm_config::{
     Action, Chord, Config, CursorMotion, CursorShape, CursorSpeed, Hinting, Length, PasteWarning,
-    Said, ScrollbarShown, Spacing, Themes, Thickness, WheelLines,
+    RightClick, Said, ScrollbarShown, Spacing, Themes, Thickness, WheelLines,
 };
 use vibeterm_theme::{Appearance, Theme};
 
@@ -732,6 +732,16 @@ fn terminal(config: &Config) -> Vec<Field> {
             },
         )
     };
+    let right_click = |config: &Config| {
+        named(
+            &["Menu", "Extend", "Paste"],
+            match config.terminal.right_click {
+                RightClick::Menu => 0,
+                RightClick::Extend => 1,
+                RightClick::Paste => 2,
+            },
+        )
+    };
     let scrollbar = |config: &Config| {
         named(
             &["Auto-hide", "Always", "Never"],
@@ -742,6 +752,8 @@ fn terminal(config: &Config) -> Vec<Field> {
             },
         )
     };
+    let web_search =
+        |config: &Config| Control::Text(config.terminal.web_search.clone(), "No web search");
     let kept = |config: &Config| {
         counted(
             config.terminal.scrollback_lines as f64,
@@ -805,6 +817,20 @@ fn terminal(config: &Config) -> Vec<Field> {
             "Copy on select",
             "To the clipboard, not only the selection",
             switches(|config| config.terminal.copy_on_select),
+        ),
+        field(
+            section,
+            "terminal.right-click",
+            "Right click",
+            "A menu, the selection up to there, or copy and paste",
+            (right_click(config), right_click(&made)),
+        ),
+        field(
+            section,
+            "terminal.web-search",
+            "Web search",
+            "Where the menu looks up a selection, put in place of {}",
+            (web_search(config), web_search(&made)),
         ),
         field(
             section,

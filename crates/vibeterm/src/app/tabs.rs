@@ -306,6 +306,7 @@ impl App {
     }
 
     fn make_way_for_a_question(&mut self) {
+        self.leave_the_menu();
         self.leave_the_palette();
         self.leave_the_naming();
         self.leave_the_search();
@@ -379,6 +380,7 @@ impl App {
 
     pub(super) fn after_a_change_of_tab(&mut self) {
         self.leave_the_settings();
+        self.leave_the_menu();
         self.leave_the_palette();
         self.leave_the_naming();
         self.leave_the_search();
@@ -427,6 +429,21 @@ impl App {
             .unwrap_or_default();
 
         self.ask(&panes, "Close this tab?", Closing::Tab(tab));
+    }
+
+    pub(super) fn ask_to_close_several(&mut self, tabs: Vec<TabId>) {
+        let panes: Vec<PaneId> = tabs
+            .iter()
+            .filter_map(|tab| self.tabs.tab(*tab))
+            .flat_map(|tab| tab.split().panes())
+            .collect();
+        let asked = match tabs.len() {
+            0 => return,
+            1 => "Close the other tab?".to_owned(),
+            count => format!("Close {count} tabs?"),
+        };
+
+        self.ask(&panes, &asked, Closing::Several(tabs));
     }
 
     pub(super) fn ask_to_close_the_pane(&mut self, pane: PaneId) {
@@ -481,6 +498,7 @@ impl App {
     fn close_what_was_asked(&mut self, means: Closing) {
         match means {
             Closing::Tab(tab) => self.shut_tab(tab),
+            Closing::Several(tabs) => tabs.into_iter().for_each(|tab| self.shut_tab(tab)),
             Closing::Pane(pane) => self.shut_pane(pane),
             Closing::Window => self.is_over = true,
         }

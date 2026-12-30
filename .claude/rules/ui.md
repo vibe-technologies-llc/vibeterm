@@ -51,6 +51,13 @@ paths:
   keys pass them and never by the pointer, and settings. A switch is turned there and then; any other setting opens where it is set.
   Its rows come one after another only as it opens. From then on they are one list (`Entrance::List`), scrolled by pixels with
   the choice fixed to it, and a row scrolled to is whole at once (`is_there`).
+- **A `Menu` opens where the button was pressed** and holds only what can be done there: with the thing under the pointer, the
+  selection, the output of the command there, the folder, the host, the panes; a tab, a pane's bar and the button for a new
+  tab have their own. It never leaves the window, scrolls where it is too long, is led by the keys as well, and an item is
+  taken where the button is let go of, so one press can open it and take one. What it says of a path waits for the `Seeker`, at most
+  sixty milliseconds (`Awaited`). A program that asked for the mouse is told of the button instead, unless Shift is held, and
+  the empty strip keeps the compositor's own menu. A selection goes to a web search only when that is chosen, and nowhere
+  but into its place in the address (`address_to_look_up`).
 - **A tab or a pane led to another host says so** (`Host`) on a chip in that host's colour, with the tab tinted by it. The
   colour is one of twelve by the host's name alone (`colour_of_a_host`), the same in every window and after every start, and made legible
   in every theme. The name beside it does not say the host again (`Name::beside`).

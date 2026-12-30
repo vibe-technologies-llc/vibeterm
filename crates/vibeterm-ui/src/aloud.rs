@@ -1,4 +1,4 @@
-use crate::{Palette, Question, Search};
+use crate::{Menu, Palette, Question, Search};
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Kind {
@@ -56,6 +56,17 @@ impl<T: Clone> Palette<T> {
 
                 Aloud::of(Kind::Item, WHAT, entry.text.as_str()).about(about.join(", "))
             },
+        )
+    }
+}
+
+impl<T: Clone> Menu<T> {
+    pub fn aloud(&self) -> Aloud {
+        const WHAT: &str = "Menu";
+
+        self.picked().map_or_else(
+            || Aloud::of(Kind::Item, WHAT, "Nothing chosen"),
+            |item| Aloud::of(Kind::Item, WHAT, item.text.as_str()).about(item.chords.join(" or ")),
         )
     }
 }

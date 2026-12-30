@@ -162,6 +162,20 @@ and without either the desktop chooses.
 .BR copy\-on\-select " = false"
 Whether what is selected goes to the clipboard at once.
 .TP
+.BR right\-click " = \(dqmenu\(dq"
+What the right button does over the text:
+.B menu
+opens a menu of what can be done there,
+.B extend
+takes the selection up to the pointer, and
+.B paste
+copies the selection, or pastes where there is none. A program that asks for the mouse is told of the button instead, unless Shift is held.
+.TP
+.BR web\-search " = \(dqhttps://duckduckgo.com/?q={}\(dq"
+Where the menu looks up what is selected, which is put in place of
+.BR {} .
+Nothing is sent before that is chosen. Empty, or without http or https, the menu does not offer it.
+.TP
 .BR asks\-before\-closing " = true"
 Whether closing a tab or a pane asks first while something runs in it.
 .TP
@@ -248,6 +262,7 @@ or a list of them. An empty list leaves the action without a key.
 .B type\-in\-all
 .B tab\-there
 .B split\-there
+.B open\-menu
 .B open\-palette
 .B open\-window
 .B open\-settings

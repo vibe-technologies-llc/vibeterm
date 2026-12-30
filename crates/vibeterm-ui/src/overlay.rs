@@ -1,4 +1,5 @@
 mod labels;
+mod menu;
 mod message;
 mod palette;
 mod question;
@@ -10,6 +11,7 @@ use vibeterm_core::Rgb;
 
 pub use self::{
     labels::{Label, Labelled, Labels},
+    menu::Menu,
     message::Message,
     palette::{Entry, Palette, Picked},
     question::{Answer, Question},

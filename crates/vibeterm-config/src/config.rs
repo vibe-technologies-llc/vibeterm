@@ -14,6 +14,7 @@ use crate::{
 
 const DEFAULT_SCROLLBACK: usize = 10_000;
 const DEFAULT_PADDING: u16 = 8;
+const DEFAULT_WEB_SEARCH: &str = "https://duckduckgo.com/?q={}";
 const DEFAULT_NOTIFY_AFTER: u32 = 10;
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -127,6 +128,15 @@ pub enum ScrollbarShown {
     Never,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RightClick {
+    #[default]
+    Menu,
+    Extend,
+    Paste,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Terminal {
@@ -135,6 +145,8 @@ pub struct Terminal {
     pub shell: Option<PathBuf>,
     pub editor: Option<String>,
     pub copy_on_select: bool,
+    pub right_click: RightClick,
+    pub web_search: String,
     pub asks_before_closing: bool,
     pub paste_warning: PasteWarning,
     pub click_moves_cursor: bool,
@@ -218,6 +230,8 @@ impl Default for Terminal {
             shell: None,
             editor: None,
             copy_on_select: false,
+            right_click: RightClick::default(),
+            web_search: DEFAULT_WEB_SEARCH.to_owned(),
             asks_before_closing: true,
             paste_warning: PasteWarning::default(),
             click_moves_cursor: true,

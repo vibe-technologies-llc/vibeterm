@@ -22,6 +22,7 @@ impl App {
             return;
         }
 
+        self.leave_the_menu();
         self.leave_the_naming();
         self.leave_the_search();
         self.leave_the_settings();

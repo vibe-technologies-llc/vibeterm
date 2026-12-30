@@ -104,7 +104,10 @@ impl App {
 
     fn pane_uncovered_at(&self, x: f64, y: f64) -> Option<PaneId> {
         let (x, y) = self.extent.within(x, y);
-        let is_covered = self.panel.is_some() || self.question.is_some() || self.palette.is_some();
+        let is_covered = self.panel.is_some()
+            || self.question.is_some()
+            || self.palette.is_some()
+            || self.menu.is_some();
 
         self.layout.pane_at(x, y).filter(|_| !is_covered)
     }

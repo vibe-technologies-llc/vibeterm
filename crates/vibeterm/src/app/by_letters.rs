@@ -41,6 +41,12 @@ impl App {
 
             Sought::Hosts(hosts) => self.hosts = hosts,
 
+            Sought::Menu {
+                asked,
+                thing,
+                folder,
+            } => self.take_what_the_menu_waits_for(asked, thing, folder),
+
             Sought::Everything {
                 pane,
                 things,
@@ -119,7 +125,7 @@ impl App {
         }
     }
 
-    fn copy_a_thing(&mut self, thing: &Thing) {
+    pub(super) fn copy_a_thing(&mut self, thing: &Thing) {
         self.window.copy(Clipboard::Clipboard, &thing.link.address);
         self.say_briefly(&format!("Copied {}", thing.link.address));
     }
