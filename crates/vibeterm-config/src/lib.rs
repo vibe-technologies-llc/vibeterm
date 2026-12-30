@@ -23,7 +23,7 @@ pub use crate::{
     chord::Chord,
     config::{
         Config, Cursor, CursorMotion, CursorShape, CursorSpeed, Font, Hinting, PasteWarning,
-        RightClick, ScrollbarShown, Settings, Terminal, Window,
+        RightClick, ScrollbarShown, Settings, TabStyle, Terminal, Window,
     },
     dimming::Dimming,
     error::{Error, Result},

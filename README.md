@@ -124,6 +124,8 @@ prompt for you to send, and copies it with its output as Markdown.
 `Save the tab as a layout`, in `Ctrl+Shift+P` or by a right click on `+`, keeps its panes, their folders and what runs in them
 in `~/.config/vibeterm/layouts/`, and opens it all again from the same two places.
 
+The tabs you are not on have a background each; `tabs = "lines"` parts them by lines instead.
+
 The scroll bar is there while you scroll or point at it; `scrollbar` keeps it or leaves it out.
 
 Going between prompts, copying output and the marks beside prompts need a shell that says where its prompts

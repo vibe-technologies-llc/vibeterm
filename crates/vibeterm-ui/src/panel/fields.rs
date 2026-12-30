@@ -1,6 +1,6 @@
 use vibeterm_config::{
     Action, Chord, Config, CursorMotion, CursorShape, CursorSpeed, Dimming, Hinting, Length, Menu,
-    MenuItem, PasteWarning, RightClick, Said, ScrollbarShown, Spacing, Themes, Thickness,
+    MenuItem, PasteWarning, RightClick, Said, ScrollbarShown, Spacing, TabStyle, Themes, Thickness,
     WheelLines,
 };
 use vibeterm_theme::{Appearance, Theme};
@@ -26,7 +26,12 @@ const PLACES: &[(Section, &str, &[&str])] = &[
     (
         Section::Appearance,
         "Tabs and panes",
-        &["window.host-colours", "window.dim-panes", "font.interface"],
+        &[
+            "window.tabs",
+            "window.host-colours",
+            "window.dim-panes",
+            "font.interface",
+        ],
     ),
     (
         Section::Text,
@@ -930,6 +935,16 @@ fn window(config: &Config) -> Vec<Field> {
         )
     };
 
+    let tabs = |config: &Config| {
+        named(
+            &["Filled", "Lines"],
+            match config.window.tabs {
+                TabStyle::Filled => 0,
+                TabStyle::Lines => 1,
+            },
+        )
+    };
+
     vec![
         field(
             "window.columns",
@@ -957,6 +972,12 @@ fn window(config: &Config) -> Vec<Field> {
                 Control::switch(config.window.restore),
                 Control::switch(made.window.restore),
             ),
+        ),
+        field(
+            "window.tabs",
+            "Tab style",
+            "The tabs you are not on: each on a background, or parted by lines",
+            (tabs(config), tabs(&made)),
         ),
         field(
             "window.host-colours",

@@ -71,6 +71,7 @@ pub struct Window {
     pub opacity: Opacity,
     pub blur: bool,
     pub restore: bool,
+    pub tabs: TabStyle,
     pub host_colours: bool,
     pub dim_panes: Dimming,
     pub gpu: Option<String>,
@@ -119,6 +120,14 @@ pub enum PasteWarning {
     Never,
     #[default]
     Risky,
+    Lines,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TabStyle {
+    #[default]
+    Filled,
     Lines,
 }
 
@@ -224,6 +233,7 @@ impl Default for Window {
             opacity: Opacity::default(),
             blur: false,
             restore: false,
+            tabs: TabStyle::default(),
             host_colours: true,
             dim_panes: Dimming::default(),
             gpu: None,

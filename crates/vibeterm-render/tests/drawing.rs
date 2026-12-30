@@ -466,6 +466,7 @@ fn panes_typing_in_all_wear_their_own_edge_colour_and_signs() {
         is_in_the_settings: false,
         has_cards: true,
         tells_hosts: true,
+        ..ChromeLook::default()
     };
 
     let mut tab = Tab::of(Pane::new("fish ~/api".to_owned()));

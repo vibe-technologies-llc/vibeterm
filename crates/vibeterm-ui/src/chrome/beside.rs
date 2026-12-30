@@ -1,3 +1,5 @@
+use vibeterm_config::TabStyle;
+
 use super::{
     Chrome, ChromeLook, Part, Placed, STATE, Seen, SettingsPlaced, draw_closing, draw_host,
     draw_state, parts_from_the_right, scrolled_to_show, width_of_a_host, window_parts,
@@ -245,6 +247,8 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
         ..chrome.strip
     }));
 
+    let are_parted = seen.look.style == TabStyle::Lines && chrome.held.is_none();
+
     chrome.draw_tabs(
         seen,
         on,
@@ -259,10 +263,10 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
             });
         },
         |place, tab, placed, on| {
-            let is_parted = place > 0
+            let is_parted = are_parted
+                && place > 0
                 && !seen.is_focused(tab)
-                && !seen.is_focused(&seen.tabs.open()[place - 1])
-                && chrome.held.is_none();
+                && !seen.is_focused(&seen.tabs.open()[place - 1]);
 
             if is_parted {
                 draw_what_parts(placed.rect, on);
@@ -273,8 +277,8 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     );
 
     if let Some(settings) = chrome.settings {
-        let is_parted = !seen.look.is_in_the_settings
-            && chrome.held.is_none()
+        let is_parted = are_parted
+            && !seen.look.is_in_the_settings
             && !seen
                 .tabs
                 .open()
@@ -308,8 +312,8 @@ fn draw_the_settings(
 
     let (behind, colour) = match (is_focused, is_pointed) {
         (true, _) => (seen.ground(&wear), wear.text),
-        (_, true) => (wear.raised, wear.text),
-        _ => (wear.bar, wear.faint),
+        (_, true) => (seen.ground_at_rest(true, &wear), wear.text),
+        _ => (seen.ground_at_rest(false, &wear), wear.faint),
     };
     let sign = if is_focused { wear.accent_ink } else { colour };
     let button = tab.inset(on.of(2.0));
@@ -332,7 +336,7 @@ fn draw_the_settings(
         },
         behind,
         on.of(7.0),
-        is_pointed && !is_focused,
+        !is_focused && seen.has_a_ground(is_pointed),
     );
     on.icon_within(icon, 14.0, Icon::Settings, sign, behind);
 
@@ -370,10 +374,10 @@ fn draw_tab(tab: &Tab, placed: &Placed, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     let is_pointed = seen.is_pointed(tab);
 
     let host = host_told(tab, seen.look);
-    let behind = match (is_focused, is_pointed) {
-        (true, _) => seen.ground(&wear),
-        (_, true) => wear.raised,
-        _ => wear.bar,
+    let behind = if is_focused {
+        seen.ground(&wear)
+    } else {
+        seen.ground_at_rest(is_pointed, &wear)
     };
     let behind = host.map_or(behind, |host| {
         mixed(behind, wear.colour_of_a_host(host.colour), TINTED)
@@ -396,7 +400,7 @@ fn draw_tab(tab: &Tab, placed: &Placed, seen: &Seen<'_>, on: &mut Sketch<'_>) {
         },
         behind,
         on.of(7.0),
-        is_pointed && !is_focused || host.is_some(),
+        !is_focused && seen.has_a_ground(is_pointed) || host.is_some(),
     );
 
     let glyph = Rect::new(

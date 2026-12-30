@@ -1,6 +1,7 @@
 mod beside;
 
 pub(crate) use beside::draw_name;
+use vibeterm_config::TabStyle;
 use vibeterm_core::Rgb;
 
 use crate::{
@@ -38,6 +39,7 @@ pub struct ChromeLook {
     pub is_in_the_settings: bool,
     pub has_cards: bool,
     pub tells_hosts: bool,
+    pub style: TabStyle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,6 +85,18 @@ impl Seen<'_> {
         } else {
             wear.ground
         }
+    }
+
+    fn ground_at_rest(&self, is_pointed: bool, wear: &Wear) -> Rgb {
+        match (self.look.style, is_pointed) {
+            (TabStyle::Filled, false) | (TabStyle::Lines, true) => wear.raised,
+            (TabStyle::Filled, true) => wear.lifted,
+            (TabStyle::Lines, false) => wear.bar,
+        }
+    }
+
+    fn has_a_ground(&self, is_pointed: bool) -> bool {
+        is_pointed || self.look.style == TabStyle::Filled
     }
 
     fn is_at_the_settings(&self) -> bool {
@@ -407,7 +421,7 @@ fn scrolled_to_show(focused: (f32, f32), shown: f32, whole: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use vibeterm_config::HostColour;
+    use vibeterm_config::{HostColour, TabStyle};
     use vibeterm_theme::Catalog;
 
     use super::{Chrome, ChromeLook, Part};
@@ -425,6 +439,7 @@ mod tests {
         is_in_the_settings: false,
         has_cards: false,
         tells_hosts: true,
+        style: TabStyle::Filled,
     };
 
     fn measure() -> Measure {
@@ -593,16 +608,21 @@ mod tests {
 
             lines
         };
+        let alone = ChromeLook {
+            style: TabStyle::Lines,
+            ..LOOK
+        };
         let aside = ChromeLook {
             has_the_settings: true,
-            ..LOOK
+            ..alone
         };
         let open = ChromeLook {
             is_in_the_settings: true,
             ..aside
         };
 
-        assert_eq!(lines(LOOK).len(), 2);
+        assert_eq!(lines(LOOK), [0.0; 0]);
+        assert_eq!(lines(alone).len(), 2);
         assert_eq!(lines(aside).len(), 3);
         assert_eq!(lines(open).len(), 3);
     }
@@ -825,6 +845,48 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn every_tab_without_the_focus_lies_on_a_ground_where_they_are_filled() {
+        let catalog = Catalog::shipped();
+        let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
+        let measure = measure();
+        let tabs = many(3);
+
+        for (style, is_in_the_settings, expected) in [
+            (TabStyle::Filled, false, 3),
+            (TabStyle::Filled, true, 3),
+            (TabStyle::Lines, false, 0),
+            (TabStyle::Lines, true, 0),
+        ] {
+            let look = ChromeLook {
+                has_the_settings: true,
+                is_in_the_settings,
+                style,
+                ..LOOK
+            };
+            let chrome = chrome(&tabs, WINDOW, look);
+            let mut sketch = Sketch::new(&wear, &measure);
+
+            chrome.draw(&tabs, None, look, &mut sketch);
+
+            let grounds = sketch
+                .shapes
+                .iter()
+                .filter(|shape| {
+                    matches!(
+                        shape,
+                        Shape::Moving(Moving::Glow { tint, is_on: true, .. })
+                            if tint.colour == wear.raised
+                    )
+                })
+                .count();
+
+            assert_eq!(grounds, expected, "{style:?} {is_in_the_settings}");
+        }
+
+        assert_ne!(wear.raised, wear.bar);
     }
 
     #[test]

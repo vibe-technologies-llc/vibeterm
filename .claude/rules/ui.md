@@ -46,8 +46,8 @@ paths:
   has its middle cut, since a path differs at its end. A tab has a least width where there is room, and the focused one
   always shows what closes it. A tab dragged is under the pointer (`Chrome::hold`) and the others make way.
 - **The focused tab is the terminal's own ground**, joined to it in one shape (`Moving::Joined`), and the
-  others are words on the strip, with a line between two of them (`draw_what_parts`). The line is within its tab, since what
-  moves with a tab is cut at its sides. A split tab shows its panes as a map, each in the colour of its state.
+  others are as the settings say (`TabStyle`): each on a ground of its own, or words on the strip with a line between two of
+  them (`draw_what_parts`). The line is within its tab, since what moves with a tab is cut at its sides. A split tab shows its panes as a map, each in the colour of its state.
 - **The `Palette` finds everything by typing**: actions with their chords, tabs, themes, which are tried on as the
   keys pass them and never by the pointer, and settings. A switch is turned there and then; any other setting opens where it is set.
   Its rows come one after another only as it opens. From then on they are one list (`Entrance::List`), scrolled by pixels with

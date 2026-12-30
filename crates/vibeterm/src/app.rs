@@ -1199,6 +1199,7 @@ impl App {
             has_the_settings: self.panel.is_some() || self.panel_aside.is_some(),
             is_in_the_settings: self.panel.is_some(),
             has_cards: self.has_cards(),
+            style: self.dress.config.window.tabs,
             tells_hosts: self.dress.config.window.host_colours,
             ..self.extent.chrome_look()
         }
