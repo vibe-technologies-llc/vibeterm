@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use unicode_segmentation::UnicodeSegmentation;
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -58,16 +59,17 @@ impl TextField {
         self.cursor = place;
     }
 
-    fn delete_selected(&mut self) -> bool {
-        let Some(range) = self.selected() else {
-            self.anchor = None;
-            return false;
-        };
+    fn replace(&mut self, range: Range<usize>, with: &str) {
+        let end = range.start + with.len();
 
-        self.text.replace_range(range.clone(), "");
-        self.cursor = range.start;
+        self.text.replace_range(range, with);
         self.anchor = None;
-        true
+        self.cursor = self
+            .text
+            .grapheme_indices(true)
+            .map(|(place, _)| place)
+            .find(|place| *place >= end)
+            .unwrap_or(self.text.len());
     }
 
     pub fn insert(&mut self, text: &str) {
@@ -77,9 +79,9 @@ impl TextField {
             return;
         }
 
-        self.delete_selected();
-        self.text.insert_str(self.cursor, &shown);
-        self.cursor += shown.len();
+        let taken = self.selected().unwrap_or(self.cursor..self.cursor);
+
+        self.replace(taken, &shown);
     }
 
     pub fn typed(&mut self, event: &KeyEvent) -> bool {
@@ -95,20 +97,19 @@ impl TextField {
             Key::Letter('a') if held == Modifiers::CONTROL => self.select_all(),
 
             Key::Backspace => {
-                if !self.delete_selected() {
-                    let start = self.left_of_the_cursor(by_word);
+                let taken = self
+                    .selected()
+                    .unwrap_or_else(|| self.left_of_the_cursor(by_word)..self.cursor);
 
-                    self.text.replace_range(start..self.cursor, "");
-                    self.cursor = start;
-                }
+                self.replace(taken, "");
             }
 
             Key::Delete => {
-                if !self.delete_selected() {
-                    let end = self.right_of_the_cursor(by_word);
+                let taken = self
+                    .selected()
+                    .unwrap_or_else(|| self.cursor..self.right_of_the_cursor(by_word));
 
-                    self.text.replace_range(self.cursor..end, "");
-                }
+                self.replace(taken, "");
             }
 
             Key::Left => {
@@ -143,37 +144,39 @@ impl TextField {
     }
 
     fn left_of_the_cursor(&self, by_word: bool) -> usize {
-        let before = &self.text[..self.cursor];
+        let mut before = self.text[..self.cursor].grapheme_indices(true).rev();
 
-        if by_word {
-            return before
-                .trim_end()
-                .char_indices()
-                .rfind(|(_, letter)| letter.is_whitespace())
-                .map_or(0, |(place, space)| place + space.len_utf8());
-        }
+        let start = if by_word {
+            before
+                .skip_while(|(_, grapheme)| is_a_space(grapheme))
+                .take_while(|(_, grapheme)| !is_a_space(grapheme))
+                .last()
+        } else {
+            before.next()
+        };
 
-        before
-            .char_indices()
-            .next_back()
-            .map_or(0, |(place, _)| place)
+        start.map_or(0, |(place, _)| place)
     }
 
     fn right_of_the_cursor(&self, by_word: bool) -> usize {
         let after = &self.text[self.cursor..];
+        let mut graphemes = after.grapheme_indices(true);
 
-        if by_word {
-            let word = after.trim_start();
-            let skipped = after.len() - word.len();
+        let length = if by_word {
+            graphemes.find(|(_, grapheme)| !is_a_space(grapheme));
+            graphemes
+                .find(|(_, grapheme)| is_a_space(grapheme))
+                .map_or(after.len(), |(place, _)| place)
+        } else {
+            graphemes.next().map_or(0, |(_, grapheme)| grapheme.len())
+        };
 
-            return self.cursor + skipped + word.find(char::is_whitespace).unwrap_or(word.len());
-        }
-
-        after
-            .chars()
-            .next()
-            .map_or(self.cursor, |letter| self.cursor + letter.len_utf8())
+        self.cursor + length
     }
+}
+
+fn is_a_space(grapheme: &str) -> bool {
+    grapheme.starts_with(char::is_whitespace)
 }
 
 #[cfg(test)]
@@ -256,6 +259,138 @@ mod tests {
         press(&mut field, Key::Backspace, Modifiers::CONTROL);
 
         assert_eq!(field.text, "b");
+    }
+
+    const GRAPHEMES: [(&str, &str); 5] = [
+        ("an accent apart", "e\u{301}"),
+        ("a family", "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}"),
+        ("a flag", "\u{1f1e9}\u{1f1ea}"),
+        ("a Hangul syllable in jamo", "\u{1100}\u{1161}\u{11a8}"),
+        ("a plain letter", "q"),
+    ];
+
+    #[test]
+    fn the_caret_goes_over_each_grapheme_whole() {
+        for (name, one) in GRAPHEMES {
+            let text = [one, one].concat();
+            let mut field = TextField::with(&text);
+
+            press(&mut field, Key::Left, Modifiers::NONE);
+
+            assert_eq!(field.before_the_cursor(), one, "{name}");
+
+            press(&mut field, Key::Left, Modifiers::NONE);
+
+            assert_eq!(field.before_the_cursor(), "", "{name}");
+
+            press(&mut field, Key::Right, Modifiers::NONE);
+
+            assert_eq!(field.before_the_cursor(), one, "{name}");
+
+            press(&mut field, Key::End, Modifiers::NONE);
+
+            assert_eq!(field.before_the_cursor(), text, "{name}");
+
+            press(&mut field, Key::Home, Modifiers::NONE);
+
+            assert_eq!(field.before_the_cursor(), "", "{name}");
+        }
+    }
+
+    #[test]
+    fn backspace_and_delete_take_one_grapheme_whole() {
+        for (name, one) in GRAPHEMES {
+            let mut field = TextField::with(&["a", one, one, "b"].concat());
+
+            press(&mut field, Key::Left, Modifiers::NONE);
+            press(&mut field, Key::Backspace, Modifiers::NONE);
+
+            assert_eq!(field.text, ["a", one, "b"].concat(), "{name}");
+
+            press(&mut field, Key::Home, Modifiers::NONE);
+            press(&mut field, Key::Right, Modifiers::NONE);
+            press(&mut field, Key::Delete, Modifiers::NONE);
+
+            assert_eq!(field.text, "ab", "{name}");
+            assert_eq!(field.before_the_cursor(), "a", "{name}");
+        }
+    }
+
+    #[test]
+    fn shift_selects_each_grapheme_whole() {
+        for (name, one) in GRAPHEMES {
+            let mut field = TextField::with(&[one, one].concat());
+
+            press(&mut field, Key::Left, Modifiers::SHIFT);
+
+            assert_eq!(field.selected_text(), Some(one), "{name}");
+
+            press(&mut field, Key::Home, Modifiers::NONE);
+            press(&mut field, Key::Right, Modifiers::SHIFT);
+
+            assert_eq!(field.selected_text(), Some(one), "{name}");
+
+            field.insert("z");
+
+            assert_eq!(field.text, ["z", one].concat(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_word_is_gone_over_and_deleted_by_whole_graphemes() {
+        for (name, one) in GRAPHEMES {
+            let word = [one, one].concat();
+            let marked = " \u{301}";
+
+            let text = [&word, marked, &word].concat();
+            let mut field = TextField::with(&text);
+
+            press(&mut field, Key::Left, Modifiers::CONTROL);
+
+            assert_eq!(
+                field.before_the_cursor(),
+                [&word, marked].concat(),
+                "{name}"
+            );
+
+            press(&mut field, Key::Home, Modifiers::NONE);
+            press(&mut field, Key::Right, Modifiers::CONTROL);
+
+            assert_eq!(field.before_the_cursor(), word, "{name}");
+
+            press(&mut field, Key::Delete, Modifiers::CONTROL);
+
+            assert_eq!(field.text, word, "{name}");
+
+            press(&mut field, Key::Backspace, Modifiers::CONTROL);
+
+            assert_eq!(field.text, "", "{name}");
+        }
+    }
+
+    #[test]
+    fn an_edit_that_joins_what_is_around_it_leaves_the_caret_after_the_whole() {
+        let mut flag = TextField::with("\u{1f1e9}x\u{1f1ea}");
+
+        press(&mut flag, Key::Left, Modifiers::NONE);
+        press(&mut flag, Key::Backspace, Modifiers::NONE);
+
+        assert_eq!(flag.before_the_cursor(), "\u{1f1e9}\u{1f1ea}");
+
+        let mut accent = TextField::with("\u{301}");
+
+        press(&mut accent, Key::Home, Modifiers::NONE);
+        accent.insert("e");
+
+        assert_eq!(accent.before_the_cursor(), "e\u{301}");
+
+        let mut picked = TextField::with("\u{1f1e9}x\u{1f1ea}");
+
+        press(&mut picked, Key::Left, Modifiers::NONE);
+        press(&mut picked, Key::Left, Modifiers::SHIFT);
+        press(&mut picked, Key::Delete, Modifiers::NONE);
+
+        assert_eq!(picked.before_the_cursor(), "\u{1f1e9}\u{1f1ea}");
     }
 
     #[test]

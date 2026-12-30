@@ -1669,6 +1669,7 @@ name = "vibeterm-ui"
 version = "0.1.0"
 dependencies = [
  "toml",
+ "unicode-segmentation",
  "unicode-width",
  "vibeterm-config",
  "vibeterm-core",

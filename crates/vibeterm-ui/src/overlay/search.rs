@@ -274,6 +274,16 @@ mod tests {
     }
 
     #[test]
+    fn the_field_that_searches_takes_the_keys_by_grapheme() {
+        let mut search = Search::default();
+
+        search.field.insert("ae\u{301}");
+
+        assert_eq!(search.typed(&press(Key::Backspace)), Searched::Changed);
+        assert_eq!(search.field.text, "a");
+    }
+
+    #[test]
     fn a_search_has_its_steps_where_they_are_pressed_and_room_to_type() {
         let catalog = Catalog::shipped();
         let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());

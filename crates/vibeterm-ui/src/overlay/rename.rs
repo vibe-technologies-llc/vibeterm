@@ -192,6 +192,16 @@ mod tests {
     }
 
     #[test]
+    fn the_field_that_renames_takes_the_keys_by_grapheme() {
+        let mut rename = Rename::of(TabId::another(), "ae\u{301}");
+
+        rename.typed(&press(Key::Right));
+        rename.typed(&press(Key::Backspace));
+
+        assert_eq!(rename.field.text, "a");
+    }
+
+    #[test]
     fn renaming_draws_composing_text_and_speaks_aloud() {
         let catalog = Catalog::shipped();
         let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());

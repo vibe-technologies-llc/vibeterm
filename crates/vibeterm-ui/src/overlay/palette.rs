@@ -579,6 +579,16 @@ mod tests {
     }
 
     #[test]
+    fn the_field_of_the_palette_takes_the_keys_by_grapheme() {
+        let mut palette = palette();
+
+        palette.insert("ae\u{301}");
+        palette.typed(&press(Key::Backspace));
+
+        assert_eq!(palette.field.text, "a");
+    }
+
+    #[test]
     fn the_choice_goes_round_and_is_taken_by_enter() {
         let mut palette = palette();
 

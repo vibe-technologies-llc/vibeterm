@@ -2,8 +2,10 @@ use vibeterm_config::{Action, Change, Config, Menu, MenuItem, Said, Settings};
 use vibeterm_core::{Key, KeyEvent, Modifiers};
 use vibeterm_theme::{Catalog, Theme};
 
-use super::{Around, Asked, Panel, Section, Told, fields::Control};
-use crate::{Chrome, ChromeLook, Measure, Rect, Room, Shape, Sketch, Tabs, Wear, contrast};
+use super::{Around, Asked, Doing, Panel, Section, Told, fields::Control};
+use crate::{
+    Chrome, ChromeLook, Measure, Rect, Room, Shape, Sketch, Tabs, TextField, Wear, contrast,
+};
 
 const WINDOW: Rect = Rect::new(0.0, 0.0, 1140.0, 680.0);
 
@@ -458,6 +460,53 @@ fn what_is_sought_is_selected_and_replaced_by_the_keys() {
     panel.take_text("cursor");
 
     assert_eq!(panel.typed_in().text, "cursor");
+}
+
+#[test]
+fn every_field_of_the_settings_takes_the_keys_by_grapheme() {
+    let stand = Stand::new();
+    let written = || TextField::with("ae\u{301}");
+
+    let kinds = [
+        (
+            "a setting written",
+            Some(Doing::Text {
+                key: "shell.program".to_owned(),
+                field: written(),
+            }),
+        ),
+        (
+            "a list searched",
+            Some(Doing::List {
+                key: "font.family".to_owned(),
+                typed: written(),
+                at: 0,
+                scrolled: None,
+            }),
+        ),
+        (
+            "a number written",
+            Some(Doing::Number {
+                key: "font.weight".to_owned(),
+                typed: written(),
+                is_all_taken: false,
+            }),
+        ),
+        ("the fonts searched", Some(Doing::Fonts)),
+        ("the settings searched", None),
+    ];
+
+    for (name, doing) in kinds {
+        let mut panel = stand.panel_at(Section::Text);
+
+        panel.doing = doing;
+        panel.fonts = written();
+        panel.seek = written();
+
+        stand.press(&mut panel, Key::Backspace);
+
+        assert_eq!(panel.typed_in().text, "a", "{name}");
+    }
 }
 
 #[test]
