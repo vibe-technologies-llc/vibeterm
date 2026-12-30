@@ -21,6 +21,32 @@ const MOST_ZOOM: f32 = 6.0;
 const NO_OUTPUT_KNOWN: &str =
     "No output of a command is known here; the shell has to mark it (OSC 133)";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ByTheClipboard {
+    Paste,
+    Copy,
+    Cut,
+}
+
+impl ByTheClipboard {
+    fn asked_by(event: &KeyEvent, action: Option<Action>) -> Option<Self> {
+        let is = |held: Modifiers, letter: char| {
+            Chord::new(held, Key::Letter(letter)).is_struck_by(event)
+        };
+        let control = Modifiers::CONTROL;
+
+        if is(control, 'v') || action == Some(Action::Paste) {
+            Some(Self::Paste)
+        } else if is(control, 'x') || is(control | Modifiers::SHIFT, 'x') {
+            Some(Self::Cut)
+        } else if is(control, 'c') || action == Some(Action::Copy) {
+            Some(Self::Copy)
+        } else {
+            None
+        }
+    }
+}
+
 impl App {
     pub(super) fn take_key(&mut self, event: &KeyEvent) {
         if event.stroke == Stroke::Release
@@ -153,8 +179,6 @@ impl App {
         };
         let selected = field.selected_text().map(str::to_owned);
 
-        let is =
-            |letter: char| Chord::new(Modifiers::CONTROL, Key::Letter(letter)).is_struck_by(event);
         let finds_a_chord = self.rename.is_none()
             && self.palette.is_none()
             && self
@@ -163,23 +187,24 @@ impl App {
                 .is_some_and(|panel| panel.is_seeking_alone());
         let action = self.action_of(event).filter(|_| !finds_a_chord);
 
-        if is('v') || action == Some(Action::Paste) {
+        let Some(asked) = ByTheClipboard::asked_by(event, action) else {
+            return false;
+        };
+
+        if asked == ByTheClipboard::Paste {
             self.swallow(event);
             self.paste_from(Clipboard::Clipboard);
             return true;
         }
 
-        let cuts = is('x');
-
-        let Some(selected) = selected.filter(|_| cuts || is('c') || action == Some(Action::Copy))
-        else {
+        let Some(selected) = selected else {
             return false;
         };
 
         self.swallow(event);
         self.window.copy(Clipboard::Clipboard, &selected);
 
-        if cuts {
+        if asked == ByTheClipboard::Cut {
             self.take_key(&KeyEvent::pressed(Key::Backspace, Modifiers::NONE));
             self.swallowed.retain(|key| *key != Key::Backspace);
         }
@@ -1121,10 +1146,11 @@ fn rows_of(text: &str) -> impl Iterator<Item = String> {
 mod tests {
     use std::num::NonZeroU32;
 
+    use vibeterm_config::Action;
     use vibeterm_core::{CellSize, GridSize, Key, KeyEvent, Modifiers, Stroke};
     use vibeterm_vt::{Colours, CursorShape, Modes, Settings, Terminal, pasted};
 
-    use super::{key_bytes, rows_of, strictest_pasting};
+    use super::{ByTheClipboard, key_bytes, rows_of, strictest_pasting};
 
     fn settings() -> Settings {
         Settings {
@@ -1208,5 +1234,33 @@ mod tests {
         assert!(!both_bracketed.runs_at_once);
         assert!(mixed.runs_at_once);
         assert!(mixed.is_risky());
+    }
+
+    #[test]
+    fn a_field_is_cut_and_copied_with_shift_as_without() {
+        let both = Modifiers::CONTROL | Modifiers::SHIFT;
+
+        let asked = |letter: char, held: Modifiers, action: Option<Action>| {
+            ByTheClipboard::asked_by(&KeyEvent::pressed(Key::Letter(letter), held), action)
+        };
+
+        assert_eq!(
+            asked('x', Modifiers::CONTROL, None),
+            Some(ByTheClipboard::Cut)
+        );
+        assert_eq!(asked('x', both, None), Some(ByTheClipboard::Cut));
+        assert_eq!(
+            asked('c', Modifiers::CONTROL, None),
+            Some(ByTheClipboard::Copy)
+        );
+        assert_eq!(
+            asked('c', both, Some(Action::Copy)),
+            Some(ByTheClipboard::Copy)
+        );
+        assert_eq!(
+            asked('v', both, Some(Action::Paste)),
+            Some(ByTheClipboard::Paste)
+        );
+        assert_eq!(asked('x', Modifiers::ALT, None), None);
     }
 }
