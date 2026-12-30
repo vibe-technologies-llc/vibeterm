@@ -1,11 +1,12 @@
 use std::{
     ffi::{OsStr, OsString},
-    fs,
+    fs, io,
     os::unix::ffi::{OsStrExt, OsStringExt},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use rustix::{
+    io::Errno,
     process::{Pid, getpgid},
     termios::{LocalModes, tcgetattr, tcgetpgrp},
 };
@@ -251,16 +252,142 @@ fn descended_from(mut found: Vec<Pid>) -> Vec<Pid> {
 }
 
 fn children_of(process: Pid) -> Option<Vec<Pid>> {
-    let task = format!("task/{}/children", process.as_raw_nonzero());
-    let said = fs::read_to_string(process_file(process, &task)).ok()?;
+    children_under(&process_file(process, "task"))
+}
 
-    Some(
-        said.split_whitespace()
+fn children_under(tasks: &Path) -> Option<Vec<Pid>> {
+    let threads = fs::read_dir(tasks).ok()?;
+    let mut children = Vec::new();
+    let mut saw_a_thread = false;
+
+    for thread in threads {
+        let thread = match thread {
+            Ok(thread) => thread,
+            Err(error) if is_gone(&error) => continue,
+            Err(_) => return None,
+        };
+
+        let said = match fs::read_to_string(thread.path().join("children")) {
+            Ok(said) => said,
+            Err(error) if is_gone(&error) => continue,
+            Err(_) => return None,
+        };
+
+        saw_a_thread = true;
+
+        for child in said
+            .split_whitespace()
             .filter_map(|child| child.parse().ok().and_then(Pid::from_raw))
-            .collect(),
-    )
+        {
+            if !children.contains(&child) {
+                children.push(child);
+            }
+        }
+    }
+
+    saw_a_thread.then_some(children)
+}
+
+fn is_gone(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::NotFound
+        || error.raw_os_error() == Some(Errno::SRCH.raw_os_error())
 }
 
 pub fn process_file(process: Pid, file: &str) -> PathBuf {
     PathBuf::from(format!("/proc/{}/{file}", process.as_raw_nonzero()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        env, fs,
+        os::unix::fs::symlink,
+        process::{self, Command},
+        sync::mpsc::channel,
+        thread,
+    };
+
+    use rustix::process::{Pid, getpid};
+
+    use super::{InFront, children_of, children_under, descended_from};
+
+    #[test]
+    fn a_child_started_by_another_thread_is_seen() {
+        let folder = env::temp_dir().join(format!("vibeterm-thread-child-{}", process::id()));
+        let far = folder.join("ssh");
+        let (started, begun) = channel();
+        let (end, ended) = channel();
+
+        fs::create_dir_all(&folder).unwrap();
+        symlink("/bin/sleep", &far).unwrap();
+
+        let spawned = {
+            let far = far.clone();
+
+            thread::spawn(move || {
+                let mut child = Command::new(&far).arg("30").spawn().unwrap();
+
+                let pid = Pid::from_child(&child);
+
+                started.send(pid).unwrap();
+
+                let _ = ended.recv();
+                let _ = child.kill();
+                let _ = child.wait();
+            })
+        };
+
+        let child = begun.recv().unwrap();
+        let children = children_of(getpid());
+        let below = descended_from(vec![getpid()]);
+        let front = InFront::of(child);
+
+        let _ = end.send(());
+
+        spawned.join().unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+
+        assert!(children.is_some_and(|children| children.contains(&child)));
+        assert!(below.contains(&child));
+        assert_eq!(front.map(|one| one.name).as_deref(), Some("ssh"));
+    }
+
+    #[test]
+    fn children_are_found_once_and_unreadable_threads_are_not_taken_for_empty() {
+        let tasks = env::temp_dir().join(format!("vibeterm-tasks-{}", process::id()));
+        let first = tasks.join("10");
+        let second = tasks.join("11");
+        let gone = tasks.join("12");
+        let unreadable = tasks.join("13");
+
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir_all(&second).unwrap();
+        fs::create_dir_all(&gone).unwrap();
+        fs::write(first.join("children"), "100 200\n").unwrap();
+        fs::write(second.join("children"), "200 300\n").unwrap();
+
+        let mut found = children_under(&tasks).unwrap();
+
+        found.sort_by_key(|pid| pid.as_raw_nonzero().get());
+
+        assert_eq!(
+            found,
+            [100, 200, 300]
+                .into_iter()
+                .filter_map(Pid::from_raw)
+                .collect::<Vec<_>>()
+        );
+
+        fs::create_dir_all(unreadable.join("children")).unwrap();
+
+        assert_eq!(children_under(&tasks), None);
+
+        fs::remove_dir_all(&first).unwrap();
+        fs::remove_dir_all(&second).unwrap();
+        fs::remove_dir_all(&unreadable).unwrap();
+
+        assert_eq!(children_under(&tasks), None);
+
+        fs::remove_dir_all(&tasks).unwrap();
+    }
 }
