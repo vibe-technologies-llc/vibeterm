@@ -46,7 +46,7 @@ Recipes for Arch, Fedora, Debian, Flatpak and a plain tarball are in [`packaging
 `cd packaging && makepkg -si` builds and installs `vibeterm-git` from `master`. With Nix flakes,
 `nix profile install github:vibe-technologies-llc/vibeterm` installs it and `nix develop` opens a build shell.
 For Flatpak, `flatpak-builder --user --install --force-clean build packaging/flatpak/org.vibeterm.Vibeterm.yml`
-builds and installs it offline from the crate list beside the manifest.
+fetches the crates listed beside the manifest, then builds without a network and installs it.
 
 ## Use
 
