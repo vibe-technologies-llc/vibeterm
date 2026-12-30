@@ -224,7 +224,7 @@ fn nothing_a_program_writes_breaks_the_terminal() {
 
 #[test]
 fn many_lines_at_once_leave_what_the_same_lines_leave_byte_by_byte() {
-    const BEFORE: [&str; 13] = [
+    const BEFORE: [&str; 14] = [
         "",
         "",
         "\x1b[2;5r\x1b[5H",
@@ -235,6 +235,7 @@ fn many_lines_at_once_leave_what_the_same_lines_leave_byte_by_byte() {
         "\x1b[2;9r\x1b[9;3H",
         "\x1b[4h",
         "\x1b[1;32m",
+        "\x1b[1\"q",
         "\x1b[?2027h",
         "\x1b[4G\x1bH\x1b[9G\x1bH\r",
         "\x1b[?5W\x1b[3g",

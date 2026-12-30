@@ -358,18 +358,20 @@ impl Terminal {
     }
 
     fn go_back_to_tab_stop(&mut self, count: u16) {
+        let left = self.left_edge();
+
         for _ in 0..count {
             let column = self.cursor().column;
 
-            if column == 0 {
+            if column <= left {
                 break;
             }
 
-            let before = (0..column)
+            let before = (left..column)
                 .rev()
                 .find(|column| self.tab_stops[usize::from(*column)]);
 
-            self.screen_mut().cursor.at.column = before.unwrap_or(0);
+            self.screen_mut().cursor.at.column = before.unwrap_or(left);
         }
 
         self.screen_mut().cursor.wraps_next = false;
@@ -687,6 +689,7 @@ impl Terminal {
         match mode {
             5 => self.is_all_changed = true,
             6 => self.go_to(0, 0),
+            7 if !on => self.screen_mut().cursor.wraps_next = false,
 
             69 => {
                 self.margins.left = 0;

@@ -28,6 +28,14 @@ fn text_wraps_only_when_a_letter_needs_the_next_row() {
 }
 
 #[test]
+fn turning_wrapping_on_after_a_full_row_does_not_wrap_the_next_letter() {
+    assert_eq!(rows(&fed(5, 2, "\x1b[?7labcde\x1b[?7hX")), ["abcdX", ""]);
+    assert_eq!(rows(&fed(5, 2, "\x1b[?7labcde\x1b[?7hXY")), ["abcdX", "Y"]);
+    assert_eq!(rows(&fed(5, 2, "\x1b[?7lééééé\x1b[?7hXY")), ["ééééX", "Y"]);
+    assert_eq!(rows(&fed(5, 2, "abcde\x1b[?7l\x1b[?7hXY")), ["abcdX", "Y"]);
+}
+
+#[test]
 fn a_long_run_wraps_over_several_rows_and_scrolls() {
     let terminal = fed(4, 2, "abcdefghijkl");
 
@@ -204,6 +212,31 @@ fn text_within_side_margins_wraps_and_scrolls_within_them() {
 }
 
 #[test]
+fn backward_tabulation_stops_at_the_left_margin_or_column_one_when_left_of_it() {
+    let mut terminal = fed(20, 1, "\x1b[?69h\x1b[4;18s\x1b[1;17H");
+
+    feed(&mut terminal, "\x1b[Z");
+
+    assert_eq!(at(&terminal), (0, 8));
+
+    feed(&mut terminal, "\x1b[Z");
+
+    assert_eq!(at(&terminal), (0, 3));
+
+    feed(&mut terminal, "\x1b[Z");
+
+    assert_eq!(at(&terminal), (0, 3));
+
+    feed(&mut terminal, "\x1b[?6h\x1b[1;10H\x1b[3Z");
+
+    assert_eq!(at(&terminal), (0, 3));
+
+    feed(&mut terminal, "\x1b[?6l\x1b[1;3H\x1b[Z");
+
+    assert_eq!(at(&terminal), (0, 0));
+}
+
+#[test]
 fn the_origin_may_be_the_region() {
     let terminal = fed(6, 6, "\x1b[2;4r\x1b[?6h\x1b[2;3Hx\x1b[99;1Hy");
 
@@ -245,6 +278,19 @@ fn a_pen_writes_in_the_colours_it_is_given() {
     assert_eq!(cells[2].background, Colour::indexed(11));
     assert_eq!(cells[3].foreground, Colour::DEFAULT);
     assert_eq!(cells[4].foreground, Colour::direct(Rgb::new(1, 2, 3)));
+}
+
+#[test]
+fn bare_sgr_keeps_the_protection_that_sgr_zero_keeps() {
+    let terminal = fed(4, 1, "\x1b[1\"q\x1b[31ma\x1b[0mb\x1b[mc\x1b[?2K");
+
+    let cells = terminal.grid().row(0);
+
+    assert_eq!(rows(&terminal), ["abc"]);
+    assert!(cells[1].attributes.has(Attributes::PROTECTED));
+    assert!(cells[2].attributes.has(Attributes::PROTECTED));
+    assert_eq!(cells[1].foreground, Colour::DEFAULT);
+    assert_eq!(cells[2].foreground, Colour::DEFAULT);
 }
 
 #[test]

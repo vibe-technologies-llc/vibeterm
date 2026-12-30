@@ -69,6 +69,7 @@ impl Terminal {
         self.wrap_if_due();
 
         let right = self.right_edge();
+        let wraps = self.modes.wraps;
         let screen = self.screen_mut();
         let Position { row, column } = screen.cursor.at;
 
@@ -82,7 +83,7 @@ impl Terminal {
 
         if taken > 0 {
             screen.cursor.at.column = after.min(right);
-            screen.cursor.wraps_next = after > right;
+            screen.cursor.wraps_next = after > right && wraps;
             self.last_letter = run[..taken].chars().next_back();
         }
 
@@ -114,7 +115,7 @@ impl Terminal {
             }
 
             screen.cursor.at.column = right;
-            screen.cursor.wraps_next = true;
+            screen.cursor.wraps_next = wraps;
 
             if !wraps {
                 screen
@@ -165,6 +166,7 @@ impl Terminal {
         }
 
         let inserts = self.modes.inserts;
+        let wraps = self.modes.wraps;
         let screen = self.screen_mut();
         let Position { row, column } = screen.cursor.at;
 
@@ -179,7 +181,7 @@ impl Terminal {
         let after = column + 1 + u16::from(wide);
 
         screen.cursor.at.column = after.min(right);
-        screen.cursor.wraps_next = after > right;
+        screen.cursor.wraps_next = after > right && wraps;
     }
 
     fn joined_to_the_last(&mut self, letter: char, width: usize) -> bool {
@@ -243,6 +245,7 @@ impl Terminal {
 
     fn widen(&mut self, at: Position) {
         let right = self.right_edge();
+        let wraps = self.modes.wraps;
         let screen = self.screen_mut();
 
         if at.column >= right {
@@ -267,7 +270,7 @@ impl Terminal {
         let after = at.column + 2;
 
         screen.cursor.at.column = after.min(right);
-        screen.cursor.wraps_next = after > right;
+        screen.cursor.wraps_next = after > right && wraps;
     }
 
     fn last_written(&self) -> Option<Position> {

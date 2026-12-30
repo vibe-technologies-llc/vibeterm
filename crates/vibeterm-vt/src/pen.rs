@@ -5,7 +5,7 @@ use crate::{Attributes, Colour, Pen, Style, Underline, parser::Parameters};
 impl Pen {
     pub(crate) fn change(&mut self, said: &Parameters) {
         if said.is_empty() {
-            self.style = Style::DEFAULT;
+            self.style = reset_preserving_protection(self.style);
             self.underline = Colour::DEFAULT;
             return;
         }
@@ -21,14 +21,8 @@ impl Pen {
 
             match code {
                 0 => {
-                    let has_protection = style.attributes().has(Attributes::PROTECTED);
-
-                    style = Style::DEFAULT;
+                    style = reset_preserving_protection(style);
                     self.underline = Colour::DEFAULT;
-
-                    if has_protection {
-                        style.add(Attributes::PROTECTED);
-                    }
                 }
 
                 1 => style.add(Attributes::BOLD),
@@ -96,6 +90,14 @@ impl Pen {
         }
 
         self.style = style;
+    }
+}
+
+fn reset_preserving_protection(style: Style) -> Style {
+    if style.attributes().has(Attributes::PROTECTED) {
+        Style::of(Colour::DEFAULT, Colour::DEFAULT, Attributes::PROTECTED)
+    } else {
+        Style::DEFAULT
     }
 }
 
