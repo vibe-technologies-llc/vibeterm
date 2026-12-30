@@ -1,4 +1,4 @@
-use vibeterm_vk::{Painter, Patch, Sheet};
+use vibeterm_vk::{Painter, Patch, Sheet, Texels};
 
 const GAP: u32 = 1;
 
@@ -112,11 +112,11 @@ impl Atlas {
 
     pub fn placed(
         &mut self,
-        sheet: Sheet,
         size: (u32, u32),
-        pixels: &[u8],
+        texels: Texels<'_>,
         painter: &mut Painter,
     ) -> Option<Slot> {
+        let sheet = texels.sheet();
         let (width, height) = size;
 
         let dropped = self.dropped.len();
@@ -139,14 +139,13 @@ impl Atlas {
 
         painter.put(
             Patch {
-                sheet,
                 page,
                 x,
                 y,
                 width,
                 height,
             },
-            pixels,
+            texels,
         );
         self.touch(&slot);
 

@@ -252,10 +252,8 @@ float4 quad_pixel(Corner corner) : SV_Target
     if (quad.kind == COLOURED)
     {
         int4 texel = int4(int2(quad.from.xy + within), int(quad.from.z), 0);
-        float4 found = colours.Load(texel);
 
-        shown *= colour.a * found.a;
-        colour.rgb = found.rgb;
+        return colours.Load(texel) * (shown * colour.a);
     }
 
     if (quad.kind == PICTURE)

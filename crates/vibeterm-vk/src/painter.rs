@@ -54,9 +54,29 @@ impl Sheet {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum Texels<'a> {
+    Coverage(&'a [u8]),
+    LinearPremultipliedSrgb(&'a [u8]),
+}
+
+impl<'a> Texels<'a> {
+    pub const fn sheet(self) -> Sheet {
+        match self {
+            Self::Coverage(_) => Sheet::Coverage,
+            Self::LinearPremultipliedSrgb(_) => Sheet::Coloured,
+        }
+    }
+
+    const fn bytes(self) -> &'a [u8] {
+        match self {
+            Self::Coverage(bytes) | Self::LinearPremultipliedSrgb(bytes) => bytes,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Patch {
-    pub sheet: Sheet,
     pub page: u32,
     pub x: u32,
     pub y: u32,
@@ -389,16 +409,18 @@ impl Painter {
         self.quads.length / size_of::<Quad>()
     }
 
-    pub fn put(&mut self, patch: Patch, pixels: &[u8]) {
-        let bytes_a_pixel = match patch.sheet {
+    pub fn put(&mut self, patch: Patch, texels: Texels<'_>) {
+        let sheet = texels.sheet();
+        let pixels = texels.bytes();
+        let bytes_a_pixel = match sheet {
             Sheet::Coverage => 1,
             Sheet::Coloured => 4,
         };
-        let side = patch.sheet.side();
+        let side = sheet.side();
 
         let fits = patch.width > 0
             && patch.height > 0
-            && patch.page < patch.sheet.pages()
+            && patch.page < sheet.pages()
             && patch.x + patch.width <= side
             && patch.y + patch.height <= side
             && pixels.len() == (patch.width * patch.height * bytes_a_pixel) as usize;
@@ -407,7 +429,7 @@ impl Painter {
             return;
         }
 
-        let into = match patch.sheet {
+        let into = match sheet {
             Sheet::Coverage => self.coverage.raw,
             Sheet::Coloured => self.coloured.raw,
         };
@@ -1207,7 +1229,7 @@ fn offscreen(device: &Arc<Device>, extent: vk::Extent2D) -> Result<Target> {
 mod tests {
     use std::env;
 
-    use super::{Painter, Patch, Sheet};
+    use super::{Painter, Patch, Sheet, Texels};
     use crate::{Batch, Clip, Error, Instance, Look, Paint, Quad, Wanted};
 
     const SIDE: u32 = 16;
@@ -1332,8 +1354,7 @@ mod tests {
         let Some(mut painter) = painter() else {
             return;
         };
-        let patch = |sheet, page| Patch {
-            sheet,
+        let patch = |page| Patch {
             page,
             x: 5,
             y: 7,
@@ -1349,8 +1370,11 @@ mod tests {
             ..Quad::default()
         };
 
-        painter.put(patch(Sheet::Coverage, 1), &[255, 0]);
-        painter.put(patch(Sheet::Coloured, 1), &[255, 0, 0, 255, 0, 0, 255, 255]);
+        painter.put(patch(1), Texels::Coverage(&[255, 0]));
+        painter.put(
+            patch(1),
+            Texels::LinearPremultipliedSrgb(&[255, 0, 0, 255, 0, 0, 255, 255]),
+        );
 
         let quads = [
             quad(Paint::Coverage, [1.0, 1.0]),
@@ -1370,7 +1394,6 @@ mod tests {
             return;
         };
         let patch = |page, x| Patch {
-            sheet: Sheet::Coverage,
             page,
             x,
             y: 7,
@@ -1388,11 +1411,11 @@ mod tests {
 
         let before = painter.copies.len();
 
-        painter.put(patch(0, 5), &[255, 255]);
-        painter.put(patch(1, 5), &[255, 255]);
-        painter.put(patch(1, 7), &[255, 255]);
+        painter.put(patch(0, 5), Texels::Coverage(&[255, 255]));
+        painter.put(patch(1, 5), Texels::Coverage(&[255, 255]));
+        painter.put(patch(1, 7), Texels::Coverage(&[255, 255]));
         painter.forget_what_was_put(Sheet::Coverage, 1);
-        painter.put(patch(1, 5), &[0, 255]);
+        painter.put(patch(1, 5), Texels::Coverage(&[0, 255]));
 
         assert_eq!(painter.copies.len(), before + 2);
 
@@ -1519,5 +1542,76 @@ mod tests {
         assert_eq!(at(&pixels, 0, 0), [0; 4]);
         assert!(at(&pixels, 8, 8)[0].abs_diff(188) <= 1);
         assert_eq!(at(&pixels, 8, 8)[3], 128);
+    }
+
+    #[test]
+    fn a_coloured_glyph_blends_once_and_keeps_quad_opacity_and_corners() {
+        let Some(mut painter) = painter() else {
+            return;
+        };
+        let half_white = [188, 188, 188, 128];
+
+        painter.put(
+            Patch {
+                page: 0,
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            },
+            Texels::LinearPremultipliedSrgb(&half_white),
+        );
+
+        let ground = Quad {
+            at: [0.0, 0.0],
+            size: [8.0, 16.0],
+            colour: WHITE,
+            ..Quad::default()
+        };
+        let over_white = Quad {
+            at: [4.0, 4.0],
+            size: [1.0, 1.0],
+            from: [0.0, 0.0, 0.0, 0.0],
+            colour: WHITE,
+            paint: Paint::Coloured,
+            ..Quad::default()
+        };
+        let over_clear = Quad {
+            at: [10.0, 4.0],
+            colour: WHITE,
+            ..over_white
+        };
+        let faded = Quad {
+            at: [10.0, 8.0],
+            colour: [255, 255, 255, 128],
+            ..over_white
+        };
+        let in_corner = Quad {
+            at: [0.0, 0.0],
+            colour: WHITE,
+            ..over_white
+        };
+        let look = Look {
+            screen: [SIDE as f32; 2],
+            window_at: [0.0; 2],
+            window_size: [SIDE as f32; 2],
+            radius: 6.0,
+            cell_width: 8.0,
+            moved: [0.0; 2],
+        };
+
+        let quads = [ground, over_white, over_clear, faded, in_corner];
+
+        painter.quads(quads.len()).unwrap()[..quads.len()].copy_from_slice(&quads);
+        painter.paint(&look, &[all(quads.len() as u32)]).unwrap();
+
+        let pixels: Vec<[u8; 4]> = painter.read_back().unwrap().as_chunks::<4>().0.to_vec();
+
+        assert_eq!(painter.complaints(), Vec::<String>::new());
+        assert_eq!(at(&pixels, 4, 4), WHITE);
+        assert_eq!(at(&pixels, 10, 4), half_white);
+        assert!(at(&pixels, 10, 8)[0].abs_diff(137) <= 2);
+        assert!(at(&pixels, 10, 8)[3].abs_diff(64) <= 1);
+        assert_eq!(at(&pixels, 0, 0), [0; 4]);
     }
 }

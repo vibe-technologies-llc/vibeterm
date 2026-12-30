@@ -4,7 +4,7 @@ use vibeterm_font::{
     Face, Fonts, Glyph, Ink, Lettering, Manner, Metrics, Set, Typeface, Typesetter,
 };
 use vibeterm_ui::Icon;
-use vibeterm_vk::{Painter, Sheet};
+use vibeterm_vk::{Painter, Sheet, Texels};
 
 use crate::{
     atlas::{Atlas, Slot},
@@ -263,7 +263,7 @@ impl Glyphs {
         let pixels = icons::drawn(icon, side);
         let slot = with
             .atlas
-            .placed(Sheet::Coverage, (side, side), &pixels, with.painter);
+            .placed((side, side), Texels::Coverage(&pixels), with.painter);
 
         self.icons.insert((icon, side), slot);
         slot
@@ -336,16 +336,13 @@ fn symbol_in(cluster: &str) -> Option<char> {
 }
 
 fn placed(glyph: &Glyph, with: &mut Setting<'_>) -> Kept {
-    let sheet = match glyph.ink {
-        Ink::Coverage => Sheet::Coverage,
-        Ink::Colour => Sheet::Coloured,
+    let texels = match glyph.ink {
+        Ink::Coverage => Texels::Coverage(&glyph.pixels),
+        Ink::LinearPremultipliedSrgb => Texels::LinearPremultipliedSrgb(&glyph.pixels),
     };
-    let slot = with.atlas.placed(
-        sheet,
-        (glyph.width, glyph.height),
-        &glyph.pixels,
-        with.painter,
-    )?;
+    let slot = with
+        .atlas
+        .placed((glyph.width, glyph.height), texels, with.painter)?;
 
     Some(Slot {
         left: glyph.left,

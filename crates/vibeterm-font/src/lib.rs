@@ -8,6 +8,7 @@ mod prose;
 mod remembered;
 mod sfnt;
 mod shaping;
+mod srgb;
 mod typesetter;
 
 pub use crate::{

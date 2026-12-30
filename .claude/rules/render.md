@@ -23,6 +23,10 @@ paths:
 - **Text is blended in linear light** with a correction for its weight, so it is as heavy light on dark as
   dark on light; so a glyph's `Quad` says the colour behind it. Grey antialiasing only, since a compositor
   may scale or turn what we draw.
+- **Pictures and coloured glyphs are stored premultiplied in linear light**, encoded back into
+  `R8G8B8A8_SRGB` (`Texels::LinearPremultipliedSrgb`, `Ink::LinearPremultipliedSrgb`), so mipmaps,
+  sampling and blending each read linear premultiplied texels and alpha multiplies once; opaque
+  pictures upload as they are.
 - **Shaders are Slang**, compiled to SPIR-V by `slangc` in a build script. `SLANGC` names one that is not on
   the path.
 - **The device is the compositor's**, which it says through linux-dmabuf, then discrete last: a terminal

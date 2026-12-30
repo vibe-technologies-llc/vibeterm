@@ -17,7 +17,7 @@ pub use crate::{
     error::{Error, Op, Result},
     instance::{Adapter, Instance, Kind, Wanted},
     layers::leave_out_a_layer_by,
-    painter::{Painted, Painter, Patch, Primed, Sheet},
+    painter::{Painted, Painter, Patch, Primed, Sheet, Texels},
     quad::{Batch, Clip, Look, Paint, PictureId, Quad},
     version::{BASELINE, Version},
 };

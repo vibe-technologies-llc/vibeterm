@@ -13,6 +13,7 @@ use crate::{
     fitted::{Fitters, Hinting, is_within_reach},
     fonts::is_ignorable,
     shaping::Shaper,
+    srgb,
 };
 
 const WIDTH_IS_THAT_OF: char = '0';
@@ -57,7 +58,7 @@ pub struct Metrics {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ink {
     Coverage,
-    Colour,
+    LinearPremultipliedSrgb,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -246,7 +247,7 @@ impl Typesetter {
         }
 
         match whole {
-            Some(mut glyph) if glyph.ink == Ink::Colour => {
+            Some(mut glyph) if glyph.ink == Ink::LinearPremultipliedSrgb => {
                 let over = height - glyph.height as f32;
 
                 glyph.top = (over / 2.0).floor() as i32;
@@ -425,9 +426,23 @@ impl Typesetter {
             )));
         }
 
-        let image = render.render(&mut scaler, glyph)?;
+        let mut image = render.render(&mut scaler, glyph)?;
+
         let ink = match image.content {
-            Content::Color => Ink::Colour,
+            Content::Color => {
+                match image.source {
+                    Source::ColorOutline(_) => {
+                        srgb::premultiply_from_srgb_premultiplied(&mut image.data);
+                    }
+
+                    Source::ColorBitmap(_) | Source::Bitmap(_) | Source::Outline => {
+                        srgb::premultiply_straight(&mut image.data);
+                    }
+                }
+
+                Ink::LinearPremultipliedSrgb
+            }
+
             Content::Mask | Content::SubpixelMask => Ink::Coverage,
         };
 
@@ -506,14 +521,18 @@ fn whole_pixels(length: f32) -> NonZeroU32 {
 
 fn laid_over(under: &Glyph, over: &Glyph) -> Glyph {
     if under.ink != over.ink {
-        return if under.ink == Ink::Colour {
+        return if under.ink == Ink::LinearPremultipliedSrgb {
             under.clone()
         } else {
             over.clone()
         };
     }
 
-    let bytes = if under.ink == Ink::Colour { 4 } else { 1 };
+    let bytes = if under.ink == Ink::LinearPremultipliedSrgb {
+        4
+    } else {
+        1
+    };
     let left = under.left.min(over.left);
     let top = under.top.min(over.top);
     let right = (under.left + under.width as i32).max(over.left + over.width as i32);
@@ -534,9 +553,21 @@ fn laid_over(under: &Glyph, over: &Glyph) -> Glyph {
             .enumerate()
         {
             let start = ((down + row) * width as usize + across) * bytes;
+            let into = &mut pixels[start..start + line.len()];
 
-            for (place, pixel) in pixels[start..start + line.len()].iter_mut().zip(line) {
-                *place = (*place).max(*pixel);
+            if under.ink == Ink::LinearPremultipliedSrgb {
+                for (place, pixel) in into
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(line.as_chunks::<4>().0)
+                {
+                    srgb::lay_over_linear_premultiplied(place, *pixel);
+                }
+            } else {
+                for (place, pixel) in into.iter_mut().zip(line) {
+                    *place = (*place).max(*pixel);
+                }
             }
         }
     }
@@ -764,7 +795,7 @@ mod tests {
                 panic!("no {emoji}");
             };
 
-            assert_eq!(glyph.ink, Ink::Colour);
+            assert_eq!(glyph.ink, Ink::LinearPremultipliedSrgb);
             assert_eq!(
                 glyph.pixels.len(),
                 4 * (glyph.width * glyph.height) as usize
@@ -897,5 +928,330 @@ mod tests {
             typesetter.set("e\u{0301}", Manner::Plain, 1),
             Set::Glyph(_)
         ));
+    }
+
+    fn sfnt(mut tables: Vec<([u8; 4], Vec<u8>)>) -> Vec<u8> {
+        tables.sort_by_key(|(tag, _)| *tag);
+
+        let count = tables.len() as u16;
+        let mut out = Vec::new();
+
+        out.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        out.extend_from_slice(&count.to_be_bytes());
+        out.extend_from_slice(&[0; 6]);
+
+        let mut offset = 12 + tables.len() * 16;
+
+        for (tag, data) in &tables {
+            out.extend_from_slice(tag);
+            out.extend_from_slice(&0u32.to_be_bytes());
+            out.extend_from_slice(&(offset as u32).to_be_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            offset += data.len().next_multiple_of(4);
+        }
+
+        for (_, data) in tables {
+            out.extend_from_slice(&data);
+            out.resize(out.len().next_multiple_of(4), 0);
+        }
+
+        out
+    }
+
+    fn base_tables() -> Vec<([u8; 4], Vec<u8>)> {
+        let mut head = vec![0u8; 54];
+
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[4..8].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5f0f_3cf5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        head[40..42].copy_from_slice(&1000i16.to_be_bytes());
+        head[42..44].copy_from_slice(&1000i16.to_be_bytes());
+        head[46..48].copy_from_slice(&8u16.to_be_bytes());
+        head[48..50].copy_from_slice(&2i16.to_be_bytes());
+
+        let mut hhea = vec![0u8; 36];
+
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[4..6].copy_from_slice(&800i16.to_be_bytes());
+        hhea[6..8].copy_from_slice(&(-200i16).to_be_bytes());
+        hhea[10..12].copy_from_slice(&1000u16.to_be_bytes());
+        hhea[16..18].copy_from_slice(&1000i16.to_be_bytes());
+        hhea[18..20].copy_from_slice(&1i16.to_be_bytes());
+        hhea[34..36].copy_from_slice(&2u16.to_be_bytes());
+
+        let mut maxp = vec![0u8; 32];
+
+        maxp[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        maxp[4..6].copy_from_slice(&2u16.to_be_bytes());
+        maxp[6..8].copy_from_slice(&4u16.to_be_bytes());
+        maxp[8..10].copy_from_slice(&1u16.to_be_bytes());
+
+        let mut hmtx = Vec::new();
+
+        for _ in 0..2 {
+            hmtx.extend_from_slice(&1000u16.to_be_bytes());
+            hmtx.extend_from_slice(&0i16.to_be_bytes());
+        }
+
+        let mut cmap = Vec::new();
+
+        cmap.extend_from_slice(&0u16.to_be_bytes());
+        cmap.extend_from_slice(&1u16.to_be_bytes());
+        cmap.extend_from_slice(&3u16.to_be_bytes());
+        cmap.extend_from_slice(&1u16.to_be_bytes());
+        cmap.extend_from_slice(&12u32.to_be_bytes());
+        cmap.extend_from_slice(&4u16.to_be_bytes());
+        cmap.extend_from_slice(&32u16.to_be_bytes());
+        cmap.extend_from_slice(&0u16.to_be_bytes());
+        cmap.extend_from_slice(&4u16.to_be_bytes());
+        cmap.extend_from_slice(&4u16.to_be_bytes());
+        cmap.extend_from_slice(&1u16.to_be_bytes());
+        cmap.extend_from_slice(&0u16.to_be_bytes());
+        cmap.extend_from_slice(&0x0041u16.to_be_bytes());
+        cmap.extend_from_slice(&0xffffu16.to_be_bytes());
+        cmap.extend_from_slice(&0u16.to_be_bytes());
+        cmap.extend_from_slice(&0x0041u16.to_be_bytes());
+        cmap.extend_from_slice(&0xffffu16.to_be_bytes());
+        cmap.extend_from_slice(&((1i16 - 0x0041i16) as u16).to_be_bytes());
+        cmap.extend_from_slice(&1u16.to_be_bytes());
+        cmap.extend_from_slice(&0u16.to_be_bytes());
+        cmap.extend_from_slice(&0u16.to_be_bytes());
+
+        vec![
+            (*b"head", head),
+            (*b"hhea", hhea),
+            (*b"maxp", maxp),
+            (*b"hmtx", hmtx),
+            (*b"cmap", cmap),
+        ]
+    }
+
+    fn colr_font(rgba: [u8; 4]) -> Vec<u8> {
+        let mut tables = base_tables();
+
+        let mut glyf = Vec::new();
+
+        glyf.extend_from_slice(&1i16.to_be_bytes());
+        glyf.extend_from_slice(&0i16.to_be_bytes());
+        glyf.extend_from_slice(&0i16.to_be_bytes());
+        glyf.extend_from_slice(&1000i16.to_be_bytes());
+        glyf.extend_from_slice(&1000i16.to_be_bytes());
+        glyf.extend_from_slice(&3u16.to_be_bytes());
+        glyf.extend_from_slice(&0u16.to_be_bytes());
+        glyf.extend_from_slice(&[1, 1, 1, 1]);
+
+        for x in [0i16, 0, 1000, 0] {
+            glyf.extend_from_slice(&x.to_be_bytes());
+        }
+
+        for y in [0i16, 1000, 0, -1000] {
+            glyf.extend_from_slice(&y.to_be_bytes());
+        }
+
+        let half = (glyf.len() / 2) as u16;
+        let mut loca = Vec::new();
+
+        for value in [0u16, 0, half] {
+            loca.extend_from_slice(&value.to_be_bytes());
+        }
+
+        let mut colr = Vec::new();
+
+        colr.extend_from_slice(&0u16.to_be_bytes());
+        colr.extend_from_slice(&1u16.to_be_bytes());
+        colr.extend_from_slice(&14u32.to_be_bytes());
+        colr.extend_from_slice(&20u32.to_be_bytes());
+        colr.extend_from_slice(&1u16.to_be_bytes());
+        colr.extend_from_slice(&1u16.to_be_bytes());
+        colr.extend_from_slice(&0u16.to_be_bytes());
+        colr.extend_from_slice(&1u16.to_be_bytes());
+        colr.extend_from_slice(&1u16.to_be_bytes());
+        colr.extend_from_slice(&0u16.to_be_bytes());
+
+        let mut cpal = Vec::new();
+
+        cpal.extend_from_slice(&0u16.to_be_bytes());
+        cpal.extend_from_slice(&1u16.to_be_bytes());
+        cpal.extend_from_slice(&1u16.to_be_bytes());
+        cpal.extend_from_slice(&1u16.to_be_bytes());
+        cpal.extend_from_slice(&14u32.to_be_bytes());
+        cpal.extend_from_slice(&0u16.to_be_bytes());
+        cpal.extend_from_slice(&[rgba[2], rgba[1], rgba[0], rgba[3]]);
+
+        tables.push((*b"glyf", glyf));
+        tables.push((*b"loca", loca));
+        tables.push((*b"COLR", colr));
+        tables.push((*b"CPAL", cpal));
+
+        sfnt(tables)
+    }
+
+    fn png_of(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+        let crc32 = |bytes: &[u8]| {
+            let mut crc = 0xffff_ffffu32;
+
+            for byte in bytes {
+                crc ^= u32::from(*byte);
+
+                for _ in 0..8 {
+                    crc = if crc & 1 != 0 {
+                        (crc >> 1) ^ 0xedb8_8320
+                    } else {
+                        crc >> 1
+                    };
+                }
+            }
+
+            !crc
+        };
+        let chunk = |out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]| {
+            let mut body = Vec::with_capacity(4 + data.len());
+
+            body.extend_from_slice(kind);
+            body.extend_from_slice(data);
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            out.extend_from_slice(&body);
+            out.extend_from_slice(&crc32(&body).to_be_bytes());
+        };
+
+        let mut ihdr = Vec::new();
+
+        ihdr.extend_from_slice(&width.to_be_bytes());
+        ihdr.extend_from_slice(&height.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+
+        let stride = (width * 4) as usize;
+        let mut raw = Vec::with_capacity(height as usize * (stride + 1));
+
+        for row in rgba.chunks_exact(stride) {
+            raw.push(0);
+            raw.extend_from_slice(row);
+        }
+
+        let mut low = 1u32;
+        let mut high = 0u32;
+
+        for byte in &raw {
+            low = (low + u32::from(*byte)) % 65_521;
+            high = (high + low) % 65_521;
+        }
+
+        let len = raw.len() as u16;
+        let mut zlib = Vec::with_capacity(raw.len() + 11);
+
+        zlib.extend_from_slice(&[0x78, 0x01, 0x01]);
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(&raw);
+        zlib.extend_from_slice(&((high << 16) | low).to_be_bytes());
+
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+
+        chunk(&mut out, b"IHDR", &ihdr);
+        chunk(&mut out, b"IDAT", &zlib);
+        chunk(&mut out, b"IEND", &[]);
+        out
+    }
+
+    fn sbix_font(ppem: u16, width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+        let mut tables = base_tables();
+        let png = png_of(width, height, rgba);
+        let mut sbix = Vec::new();
+
+        sbix.extend_from_slice(&1u16.to_be_bytes());
+        sbix.extend_from_slice(&1u16.to_be_bytes());
+        sbix.extend_from_slice(&1u32.to_be_bytes());
+        sbix.extend_from_slice(&12u32.to_be_bytes());
+        sbix.extend_from_slice(&ppem.to_be_bytes());
+        sbix.extend_from_slice(&72u16.to_be_bytes());
+        sbix.extend_from_slice(&16u32.to_be_bytes());
+        sbix.extend_from_slice(&16u32.to_be_bytes());
+        sbix.extend_from_slice(&(24 + png.len() as u32).to_be_bytes());
+        sbix.extend_from_slice(&0i16.to_be_bytes());
+        sbix.extend_from_slice(&0i16.to_be_bytes());
+        sbix.extend_from_slice(b"png ");
+        sbix.extend_from_slice(&png);
+
+        tables.push((*b"sbix", sbix));
+
+        sfnt(tables)
+    }
+
+    fn synthetic_typesetter(font: Vec<u8>, pixels: f32) -> Typesetter {
+        let installed = Installed {
+            path: "synthetic".into(),
+            index: 0,
+            families: Vec::new(),
+            weight: 400,
+            is_slanted: false,
+            is_monospaced: true,
+        };
+        let face = Face::of((font, 0), &installed, Manner::Plain, 400).unwrap();
+
+        Typesetter::new(Typeface::of_one(face, &installed), Lettering::of(pixels))
+    }
+
+    #[test]
+    fn a_colr_glyph_is_converted_to_linear_premultiplied_srgb() {
+        let mut white = synthetic_typesetter(colr_font([255, 255, 255, 128]), 20.0);
+
+        let Set::Glyph(glyph) = white.set("A", Manner::Plain, 1) else {
+            panic!("no COLR glyph");
+        };
+        let middle = ((glyph.height / 2) * glyph.width + glyph.width / 2) as usize * 4;
+
+        let pixel: [u8; 4] = glyph.pixels[middle..middle + 4].try_into().unwrap();
+
+        assert_eq!(glyph.ink, Ink::LinearPremultipliedSrgb);
+        assert!(pixel[3].abs_diff(126) <= 2, "{pixel:?}");
+        assert!(pixel[0].abs_diff(187) <= 2, "{pixel:?}");
+        assert_eq!(pixel[0], pixel[1]);
+        assert_eq!(pixel[0], pixel[2]);
+
+        let mut amber = synthetic_typesetter(colr_font([180, 120, 60, 128]), 20.0);
+
+        let Set::Glyph(glyph) = amber.set("A", Manner::Plain, 1) else {
+            panic!("no COLR glyph");
+        };
+        let middle = ((glyph.height / 2) * glyph.width + glyph.width / 2) as usize * 4;
+
+        let pixel: [u8; 4] = glyph.pixels[middle..middle + 4].try_into().unwrap();
+
+        assert_eq!(glyph.ink, Ink::LinearPremultipliedSrgb);
+        assert!(pixel[0].abs_diff(131) <= 2, "{pixel:?}");
+        assert!(pixel[1].abs_diff(86) <= 2, "{pixel:?}");
+        assert!(pixel[2].abs_diff(41) <= 2, "{pixel:?}");
+        assert!(pixel[3].abs_diff(126) <= 2, "{pixel:?}");
+    }
+
+    #[test]
+    fn a_colour_bitmap_glyph_is_converted_to_linear_premultiplied_srgb() {
+        let rgba = [255, 255, 255, 128].repeat(16 * 16);
+        let mut unscaled = synthetic_typesetter(sbix_font(16, 16, 16, &rgba), 16.0);
+
+        let Set::Glyph(glyph) = unscaled.set("A", Manner::Plain, 1) else {
+            panic!("no bitmap glyph");
+        };
+        let middle = ((glyph.height / 2) * glyph.width + glyph.width / 2) as usize * 4;
+
+        let pixel: [u8; 4] = glyph.pixels[middle..middle + 4].try_into().unwrap();
+
+        assert_eq!(glyph.ink, Ink::LinearPremultipliedSrgb);
+        assert_eq!(pixel, [188, 188, 188, 128]);
+
+        let scaled_rgba = [255, 255, 255, 128].repeat(32 * 32);
+        let mut scaled = synthetic_typesetter(sbix_font(32, 32, 32, &scaled_rgba), 16.0);
+
+        let Set::Glyph(glyph) = scaled.set("A", Manner::Plain, 1) else {
+            panic!("no scaled bitmap glyph");
+        };
+        let middle = ((glyph.height / 2) * glyph.width + glyph.width / 2) as usize * 4;
+
+        let pixel: [u8; 4] = glyph.pixels[middle..middle + 4].try_into().unwrap();
+
+        assert_eq!(glyph.ink, Ink::LinearPremultipliedSrgb);
+        assert!(pixel[0].abs_diff(188) <= 2, "{pixel:?}");
+        assert!(pixel[3].abs_diff(128) <= 2, "{pixel:?}");
     }
 }
