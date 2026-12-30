@@ -1110,3 +1110,14 @@ fn only_themes_of_the_kind_asked_for_are_shown() {
     assert_eq!(dark.len() + light.len(), all);
     assert!(!dark.is_empty() && dark.iter().all(|theme| !light.contains(theme)));
 }
+
+#[test]
+fn the_card_chosen_begins_anew_when_the_kind_of_themes_changes() {
+    let stand = Stand::new();
+    let mut panel = stand.panel_on(super::fields::KIND);
+
+    panel.card = 5;
+    stand.press(&mut panel, Key::Right);
+
+    assert_eq!((panel.kind, panel.card), (1, 0));
+}

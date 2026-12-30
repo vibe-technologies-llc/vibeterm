@@ -856,6 +856,10 @@ impl Panel {
 
     fn chosen_from(&mut self, field: &Field, option: usize) -> Option<Asked> {
         if field.key == KIND {
+            if option != self.kind {
+                self.card = 0;
+            }
+
             self.kind = option;
             return None;
         }
