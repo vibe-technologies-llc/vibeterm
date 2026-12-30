@@ -54,15 +54,17 @@ impl Mending {
         Step::GoOn
     }
 
+    pub fn wait_longer(&mut self) -> Duration {
+        let factor = 1u32.checked_shl(self.waits).unwrap_or(u32::MAX);
+        let wait = FIRST_WAIT.saturating_mul(factor).min(LONGEST_WAIT);
+
+        self.waits = self.waits.saturating_add(1);
+        wait
+    }
+
     pub fn after(&mut self, fault: Fault) -> Step {
         match fault {
-            Fault::ShortOfMemory if self.has_drawn => {
-                let factor = 1u32.checked_shl(self.waits).unwrap_or(u32::MAX);
-                let wait = FIRST_WAIT.saturating_mul(factor).min(LONGEST_WAIT);
-
-                self.waits = self.waits.saturating_add(1);
-                Step::PassOver(wait)
-            }
+            Fault::ShortOfMemory if self.has_drawn => Step::PassOver(self.wait_longer()),
 
             Fault::ShortOfMemory | Fault::DeviceLost if self.rebuilds < MOST_REBUILDS => {
                 let wait = BEFORE_ANOTHER_DEVICE * self.rebuilds;
@@ -167,6 +169,23 @@ mod tests {
                 Step::PassOver(LONGEST_WAIT)
             );
         }
+    }
+
+    #[test]
+    fn a_frame_no_image_was_free_for_only_waits_even_before_the_window_drew() {
+        let mut mending = Mending::default();
+
+        for _ in 0..MOST_REBUILDS * 2 {
+            assert!(mending.wait_longer() <= LONGEST_WAIT);
+        }
+
+        assert_eq!(mending.wait_longer(), LONGEST_WAIT);
+        assert_eq!(mending.went_well(), Step::GoOn);
+        assert_eq!(mending.wait_longer(), FIRST_WAIT);
+        assert_eq!(
+            mending.after(Fault::DeviceLost),
+            Step::BuildAnew(Duration::ZERO)
+        );
     }
 
     #[test]

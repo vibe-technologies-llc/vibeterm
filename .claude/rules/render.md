@@ -37,6 +37,8 @@ paths:
   an image is taken costs only the frame (`costs_a_frame`): unseen pictures are let go of and the frame is
   tried again after a wait that grows to a second, without end. Want of memory after an image is taken, or before
   the window ever drew, is mended as a lost device is, up to `MOST_REBUILDS` tries (`Mending`).
+- **No image in time costs only the frame** (`Painted::NotInTime`): it is tried again after the same growing wait,
+  with the same swapchain and the same semaphore, which a failed acquire leaves untouched.
 
 ## Glyphs
 

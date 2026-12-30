@@ -14,7 +14,7 @@ use crate::{
     quad::{Batch, Clip, Look, PictureId, Quad},
     srgb,
     surface::Surface,
-    swapchain::Swapchain,
+    swapchain::{Acquired, Swapchain},
 };
 
 const CORNERS: u32 = 6;
@@ -89,6 +89,7 @@ pub enum Painted {
     Shown,
     ShownButStale,
     NotShown,
+    NotInTime,
 }
 
 #[derive(Clone, Copy)]
@@ -585,8 +586,9 @@ impl Painter {
                 swapchain: Some(swapchain),
                 ..
             } => match swapchain.take(self.taken)? {
-                Some(taken) => Some(taken),
-                None => return Ok(Painted::NotShown),
+                Acquired::Taken(taken) => Some(taken),
+                Acquired::OutOfDate => return Ok(Painted::NotShown),
+                Acquired::NotInTime => return Ok(Painted::NotInTime),
             },
             Target::Window {
                 swapchain: None, ..

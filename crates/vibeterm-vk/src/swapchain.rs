@@ -25,6 +25,20 @@ pub(crate) struct Taken {
     pub is_stale: bool,
 }
 
+pub(crate) enum Acquired {
+    Taken(Taken),
+    OutOfDate,
+    NotInTime,
+}
+
+fn without_an_image(result: vk::Result) -> Option<Acquired> {
+    match result {
+        vk::Result::ERROR_OUT_OF_DATE_KHR => Some(Acquired::OutOfDate),
+        vk::Result::TIMEOUT | vk::Result::NOT_READY => Some(Acquired::NotInTime),
+        _ => None,
+    }
+}
+
 pub(crate) struct Swapchain {
     raw: vk::SwapchainKHR,
     calls: khr::swapchain::Device,
@@ -160,7 +174,7 @@ impl Swapchain {
         Ok(())
     }
 
-    pub fn take(&self, taken: vk::Semaphore) -> Result<Option<Taken>> {
+    pub fn take(&self, taken: vk::Semaphore) -> Result<Acquired> {
         let acquired = unsafe {
             self.calls
                 .acquire_next_image(self.raw, LONGEST_WAIT, taken, vk::Fence::null())
@@ -170,7 +184,7 @@ impl Swapchain {
             Ok((index, is_stale)) => {
                 let place = index as usize;
 
-                Ok(Some(Taken {
+                Ok(Acquired::Taken(Taken {
                     index,
                     image: self.images[place],
                     view: self.views[place],
@@ -179,11 +193,7 @@ impl Swapchain {
                 }))
             }
 
-            Err(
-                vk::Result::ERROR_OUT_OF_DATE_KHR | vk::Result::TIMEOUT | vk::Result::NOT_READY,
-            ) => Ok(None),
-
-            Err(error) => Err(lost_or(Op::TakingAnImage)(error)),
+            Err(error) => without_an_image(error).ok_or_else(|| lost_or(Op::TakingAnImage)(error)),
         }
     }
 
@@ -218,5 +228,25 @@ impl Drop for Swapchain {
         }
 
         unsafe { self.calls.destroy_swapchain(self.raw, None) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ash::vk;
+
+    use super::{Acquired, without_an_image};
+
+    #[test]
+    fn waiting_too_long_for_an_image_is_told_apart_from_a_swapchain_out_of_date() {
+        let timed_out = without_an_image(vk::Result::TIMEOUT);
+        let not_ready = without_an_image(vk::Result::NOT_READY);
+        let out_of_date = without_an_image(vk::Result::ERROR_OUT_OF_DATE_KHR);
+        let lost = without_an_image(vk::Result::ERROR_DEVICE_LOST);
+
+        assert!(matches!(timed_out, Some(Acquired::NotInTime)));
+        assert!(matches!(not_ready, Some(Acquired::NotInTime)));
+        assert!(matches!(out_of_date, Some(Acquired::OutOfDate)));
+        assert!(lost.is_none());
     }
 }

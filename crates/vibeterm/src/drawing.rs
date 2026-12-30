@@ -116,7 +116,11 @@ impl Artist {
             };
 
             match drawn {
-                Ok(()) => {
+                Ok(Painted::NotInTime) => {
+                    retry_at = Some(Instant::now() + mending.wait_longer());
+                }
+
+                Ok(_) => {
                     mending.went_well();
                 }
 
@@ -195,7 +199,7 @@ impl Seat {
 }
 
 impl Drawing {
-    fn draw(&mut self, turn: &Turn, artist: &mut Artist) -> vibeterm_render::Result<()> {
+    fn draw(&mut self, turn: &Turn, artist: &mut Artist) -> vibeterm_render::Result<Painted> {
         self.renderer.painter().wait()?;
 
         let now = Instant::now();
@@ -291,6 +295,10 @@ impl Drawing {
 
         let painted = painted?;
 
+        if painted == Painted::NotInTime {
+            return Ok(painted);
+        }
+
         if artist.wants_the_time && turn.is_an_answer {
             artist.herald.tell(News::HandedOver { at: Instant::now() });
         }
@@ -310,7 +318,7 @@ impl Drawing {
             artist.stage.draw_again();
         }
 
-        Ok(())
+        Ok(painted)
     }
 
     fn rouse(&mut self) {
