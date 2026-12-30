@@ -94,6 +94,14 @@ impl Pane {
         }
     }
 
+    pub fn on_a_pill(&self) -> Option<State> {
+        matches!(
+            self.working,
+            Working::Going | Working::Failed | Working::Waiting
+        )
+        .then(|| self.state())
+    }
+
     pub fn new(title: String) -> Self {
         Self {
             id: PaneId::another(),
@@ -308,6 +316,17 @@ impl Tab {
 
     pub fn state(&self) -> State {
         self.the_pane_that_presses_most().state()
+    }
+
+    pub fn working(&self) -> Working {
+        self.the_pane_that_presses_most().working
+    }
+
+    pub fn is_told_on_a_pill(&self) -> bool {
+        let pane = self.the_pane_that_presses_most();
+        let is_on_screen = !self.is_filled_by_one || pane.id == self.focused;
+
+        is_on_screen && pane.on_a_pill().is_some()
     }
 
     pub fn is_marked(&self) -> bool {

@@ -27,7 +27,6 @@ static const uint SHADOW = 4;
 static const uint LINE = 5;
 static const uint BORDER = 6;
 static const uint SMEAR = 7;
-static const uint LIGHT = 8;
 
 static const uint UNDERLINE_SINGLE = 1;
 static const uint UNDERLINE_DOUBLE = 2;
@@ -199,18 +198,6 @@ float smeared(Quad quad, float2 within)
     return covered;
 }
 
-float lit(Quad quad, float2 within)
-{
-    float middle = quad.from.x;
-    float reach = quad.from.y;
-    float shown = quad.from.z;
-    float step = quad.from.w;
-    float away = reach > 0.0 ? (within.x - middle) / reach : 0.0;
-    bool is_in_a_gap = step > 0.0 && fmod(floor(within.x), step) >= shown;
-
-    return is_in_a_gap ? 0.0 : exp(-away * away);
-}
-
 [shader("vertex")]
 Corner quad_corner(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
 {
@@ -276,9 +263,6 @@ float4 quad_pixel(Corner corner) : SV_Target
 
     if (quad.kind == LINE)
         shown *= colour.a * lined(quad, pixel);
-
-    if (quad.kind == LIGHT)
-        shown *= colour.a * lit(quad, within) * within_box(pixel, quad.at, quad.size, quad.extra);
 
     if (quad.kind == SMEAR)
         shown *= colour.a * smeared(quad, within);

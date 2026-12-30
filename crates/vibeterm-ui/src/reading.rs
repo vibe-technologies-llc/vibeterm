@@ -1,7 +1,9 @@
 use vibeterm_core::Rgb;
 
 use crate::{
-    Coming, Entrance, Icon, Ink, Measure, PaneId, Rect, Size, Sketch, mixed,
+    Coming, Entrance, Icon, Ink, Measure, PaneId, Rect, Size, Sketch, State,
+    chrome::draw_state,
+    mixed,
     wear::{LETTER, TINTED, legible},
 };
 
@@ -24,6 +26,7 @@ pub struct Reading {
     pub under: Option<Rect>,
     pub shows_the_command: bool,
     pub counts_new_lines: bool,
+    pub at_work: Option<State>,
     pub pointed: Option<ReadingPart>,
 }
 
@@ -99,21 +102,7 @@ impl Reading {
         let said = measure.width_in(Size::Code, command).ceil();
         let width = (sign + said + beside).min(widest);
 
-        let mut pill = Rect::new(
-            self.within.right() - margin - width,
-            self.within.y + margin,
-            width,
-            height,
-        );
-
-        if let Some(under) = self.under
-            && under.x < pill.right()
-            && pill.x < under.right()
-            && under.y < pill.bottom()
-            && pill.y < under.bottom() + inset
-        {
-            pill.y = under.bottom() + measure.of(8.0);
-        }
+        let pill = self.in_the_corner(width, [self.under, None], measure);
 
         let leaves_room_below = pill.bottom() + 2.0 * margin + height <= self.within.bottom();
 
@@ -143,6 +132,45 @@ impl Reading {
             failure: failure
                 .filter(|_| shows_the_failure)
                 .map(|failure| (chip, failure)),
+        })
+    }
+
+    fn work(&self, out: &OutOfSight<'_>, measure: &Measure) -> Option<(Rect, State)> {
+        let state = self.at_work?;
+        let command = self.command(out, measure).map(|laid| laid.pill);
+
+        let sign = height_of_a_pill(measure);
+        let width = (sign + measure.width_of(told(state)) + measure.of(ASIDE)).ceil();
+        let pill = self.in_the_corner(width, [self.under, command], measure);
+
+        let has_room = pill.x >= self.within.x && pill.bottom() <= self.within.bottom();
+
+        has_room.then_some((pill, state))
+    }
+
+    fn in_the_corner(&self, width: f32, under: [Option<Rect>; 2], measure: &Measure) -> Rect {
+        let margin = measure.of(FROM_THE_EDGE);
+        let corner = Rect::new(
+            self.within.right() - margin - width,
+            self.within.y + margin,
+            width,
+            height_of_a_pill(measure),
+        );
+
+        under.into_iter().flatten().fold(corner, |pill, under| {
+            let is_in_the_way = under.x < pill.right()
+                && pill.x < under.right()
+                && under.y < pill.bottom()
+                && pill.y < under.bottom() + measure.of(INSET);
+
+            if is_in_the_way {
+                Rect {
+                    y: under.bottom() + measure.of(8.0),
+                    ..pill
+                }
+            } else {
+                pill
+            }
         })
     }
 
@@ -185,6 +213,10 @@ impl Reading {
             self.draw_the_command(&laid, command, out.took, on);
         }
 
+        if let Some((pill, state)) = self.work(out, on.measure) {
+            self.draw_the_work(pill, state, on);
+        }
+
         if let Some(rect) = self.new_lines(out, on.measure) {
             self.draw_the_new_lines(rect, out.new_lines, on);
         }
@@ -219,6 +251,36 @@ impl Reading {
             );
         }
 
+        on.entered();
+    }
+
+    fn draw_the_work(&self, pill: Rect, state: State, on: &mut Sketch<'_>) {
+        let wear = *on.wear;
+        let behind = wear.raised;
+        let lowered = pill.y - self.within.y;
+
+        let sign = Rect {
+            width: pill.height - 2.0 * on.of(INSET),
+            ..pill.inset(on.of(INSET))
+        };
+        let colour = match state {
+            State::Waiting => legible(wear.warning, behind, LETTER),
+            State::Failed => legible(wear.danger, behind, LETTER),
+            _ => wear.text,
+        };
+
+        on.come(Coming::from(Entrance::Work(self.pane), (0.0, -on.of(10.0))).at((0.0, lowered)));
+        on.card(pill, behind, pill.height / 2.0);
+        draw_state(state, sign, behind, on);
+        on.left(
+            Rect {
+                x: sign.right() + on.of(INSET),
+                width: pill.right() - sign.right() - on.of(INSET),
+                ..pill
+            },
+            told(state),
+            Ink::of(colour, behind),
+        );
         on.entered();
     }
 
@@ -284,6 +346,14 @@ fn height_of_a_pill(measure: &Measure) -> f32 {
     measure.of(PILL).max(measure.plain.height)
 }
 
+const fn told(state: State) -> &'static str {
+    match state {
+        State::Waiting => "Waiting for you",
+        State::Failed => "Failed",
+        _ => "Working",
+    }
+}
+
 fn said(new_lines: usize) -> String {
     match new_lines {
         1 => "1 new line".to_owned(),
@@ -295,7 +365,7 @@ fn said(new_lines: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::{OutOfSight, Reading, ReadingPart, said};
-    use crate::{Measure, PaneId, Rect};
+    use crate::{Measure, PaneId, Rect, State};
 
     fn reading(width: f32, height: f32) -> Reading {
         Reading {
@@ -304,6 +374,7 @@ mod tests {
             under: None,
             shows_the_command: true,
             counts_new_lines: true,
+            at_work: None,
             pointed: None,
         }
     }
@@ -399,6 +470,43 @@ mod tests {
         assert_eq!(top_under(None), 54.0);
         assert_eq!(top_under(Some(elsewhere)), 54.0);
         assert!(top_under(Some(search)) > search.bottom());
+    }
+
+    #[test]
+    fn work_is_told_in_the_corner_under_the_command_and_takes_no_press() {
+        let measure = measure();
+        let nothing = OutOfSight::default();
+        let scrolled = OutOfSight {
+            command: Some("cargo test"),
+            ..OutOfSight::default()
+        };
+
+        for state in [State::Working, State::Waiting, State::Failed] {
+            let reading = Reading {
+                at_work: Some(state),
+                ..reading(800.0, 400.0)
+            };
+
+            let (alone, _) = reading.work(&nothing, &measure).unwrap();
+            let (below, _) = reading.work(&scrolled, &measure).unwrap();
+            let command = reading.command(&scrolled, &measure).unwrap().pill;
+            let middle = (alone.x + alone.width / 2.0, alone.y + alone.height / 2.0);
+
+            assert_eq!((alone.y, alone.right()), (54.0, 786.0));
+            assert!(below.y > command.bottom());
+            assert_eq!(reading.part_at(middle, &nothing, &measure), None);
+
+            for (width, height) in [(60.0, 400.0), (800.0, 30.0)] {
+                let small = Reading {
+                    within: Rect::new(0.0, 40.0, width, height),
+                    ..reading
+                };
+
+                assert_eq!(small.work(&nothing, &measure), None, "{width} {height}");
+            }
+        }
+
+        assert_eq!(reading(800.0, 400.0).work(&nothing, &measure), None);
     }
 
     #[test]

@@ -446,6 +446,7 @@ impl App {
             is_active: self.is_focused,
             hearing: &self.drawn_hearing,
             tells_hosts: self.dress.config.window.host_colours,
+            tells_progress: self.dress.config.terminal.progress_bar,
         }
     }
 }

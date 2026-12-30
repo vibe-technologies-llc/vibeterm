@@ -41,6 +41,7 @@ pub struct ChromeLook {
     pub is_in_the_settings: bool,
     pub has_cards: bool,
     pub tells_hosts: bool,
+    pub tells_progress: bool,
     pub style: TabStyle,
 }
 
@@ -473,6 +474,7 @@ mod tests {
         is_in_the_settings: false,
         has_cards: false,
         tells_hosts: true,
+        tells_progress: true,
         style: TabStyle::Filled,
     };
 
@@ -853,6 +855,53 @@ mod tests {
         );
 
         assert!(written.contains(&"?"), "{written:?}");
+    }
+
+    #[test]
+    fn the_tab_looked_at_tells_no_work_that_a_pill_tells_and_every_other_does() {
+        let catalog = Catalog::shipped();
+        let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
+        let measure = measure();
+        let mut tabs = many(2);
+
+        let ids: Vec<_> = tabs.open().iter().map(|tab| tab.id).collect();
+
+        let mut told = |working: Working, focused: usize, tells_progress: bool| {
+            let look = ChromeLook {
+                tells_progress,
+                ..LOOK
+            };
+
+            tabs.focus(ids[focused]);
+            pane_of(&mut tabs, ids[0]).working = working;
+
+            let mut sketch = Sketch::new(&wear, &measure);
+
+            chrome(&tabs, WINDOW, look).draw(&tabs, None, look, &mut sketch);
+
+            let lines = sketch
+                .shapes
+                .iter()
+                .filter(|shape| {
+                    matches!(shape, Shape::Moving(Moving::Work { working, .. }) if *working != Working::Not)
+                })
+                .count();
+            let rings = sketch
+                .shapes
+                .iter()
+                .filter(|shape| matches!(shape, Shape::Moving(Moving::Orbit { .. })))
+                .count();
+
+            (lines, rings)
+        };
+
+        assert_eq!(told(Working::Going, 0, true), (0, 0));
+        assert_eq!(told(Working::Going, 1, true), (1, 1));
+        assert_eq!(told(Working::Going, 0, false), (0, 1));
+        assert_eq!(told(Working::Failed, 0, true), (0, 0));
+        assert_eq!(told(Working::Waiting, 0, true), (0, 0));
+        assert_eq!(told(Working::Somewhat(45), 0, true), (1, 0));
+        assert_eq!(told(Working::Paused(45), 0, true), (1, 0));
     }
 
     #[test]

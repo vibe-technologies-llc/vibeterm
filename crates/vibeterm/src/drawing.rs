@@ -12,8 +12,8 @@ use vibeterm_core::{CellSize, GridSize};
 use vibeterm_font::Fonts;
 use vibeterm_render::{CursorLook, CursorPath, Renderer, Scene, Screen, spoken};
 use vibeterm_ui::{
-    COMES, Entrance, Meter, Moment, Mover, OutOfSight, PaneId, Position, Rect, Secret, Shape,
-    Sketch, Spring, Stand, Stirred, mixed,
+    COMES, Entrance, Moment, Mover, OutOfSight, PaneId, Position, Rect, Secret, Shape, Sketch,
+    Spring, Stand, Stirred, mixed,
 };
 use vibeterm_vk::{Painted, Painter, Primed, Wanted};
 use vibeterm_vt::{Colours, CommandSeen, Hidden, View};
@@ -30,7 +30,6 @@ use crate::{
 };
 
 const BETWEEN_TRIES: Duration = Duration::from_millis(4);
-const A_FRAME_OF_PROGRESS: Duration = Duration::from_millis(16);
 const FIRST_STEP: f32 = 0.008;
 const LONGEST_STEP: f32 = 0.05;
 
@@ -47,7 +46,6 @@ struct Seat {
     view: View,
     viewed: Option<PaneId>,
     glide: CursorGlide,
-    meter: Meter,
     stirred: Stirred,
 }
 
@@ -192,7 +190,6 @@ impl Seat {
             view: View::new(GridSize::CLASSIC, cell),
             viewed: None,
             glide: CursorGlide::default(),
-            meter: Meter::default(),
             stirred: Stirred::default(),
         }
     }
@@ -511,7 +508,6 @@ impl Drawing {
             seat.viewed = Some(screen.shell.pane);
             seat.view.look_again_at_all();
             seat.glide.forget();
-            seat.meter = Meter::default();
             seat.stirred = Stirred::default();
         }
 
@@ -541,17 +537,9 @@ impl Drawing {
             |out| screen.reading.draw(out, &mut sketch),
         );
 
-        if screen.is_production {
-            sketch.fill(screen.track.rect, frame.wear.danger, 0.0);
+        if let Some(line) = screen.production {
+            sketch.fill(line.rect, frame.wear.danger, line.radius);
         }
-
-        let is_metered = seat.meter.draw(
-            screen.working,
-            &screen.track,
-            now,
-            frame.motions.is_still,
-            &mut sketch,
-        );
 
         let bar_hides_at = screen.scrollbar.draw(
             &Position {
@@ -580,10 +568,6 @@ impl Drawing {
 
         if let Some(at) = bar_hides_at {
             self.wake_at(at);
-        }
-
-        if is_metered {
-            self.wake_at(now + A_FRAME_OF_PROGRESS);
         }
     }
 

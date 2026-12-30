@@ -12,7 +12,6 @@ pub enum Paint {
     Line = 5,
     Border = 6,
     Smear = 7,
-    Light = 8,
 }
 
 #[repr(C)]

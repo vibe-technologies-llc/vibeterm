@@ -1184,24 +1184,6 @@ impl Renderer {
                         .push(boxed(rect.moved(from.0, from.1), *tint, *radius));
                 }
 
-                Shape::Light {
-                    rect,
-                    tint,
-                    radius,
-                    middle,
-                    reach,
-                    gaps,
-                } => self.loose.push(Quad {
-                    from: [
-                        *middle,
-                        *reach,
-                        gaps.map_or(0.0, |gaps| gaps.shown),
-                        gaps.map_or(0.0, |gaps| gaps.step),
-                    ],
-                    paint: Paint::Light,
-                    ..boxed(rect.moved(from.0, from.1), *tint, *radius)
-                }),
-
                 Shape::Border {
                     rect,
                     tint,

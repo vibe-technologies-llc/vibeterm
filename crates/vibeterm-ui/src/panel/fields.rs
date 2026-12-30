@@ -1251,7 +1251,7 @@ fn terminal(config: &Config) -> Vec<Field> {
         field(
             "terminal.progress-bar",
             "Progress bar",
-            "Along the top, where a program tells it",
+            "Under the name of its tab, or in the corner without a percent",
             switches(|config| config.terminal.progress_bar),
         ),
         field(

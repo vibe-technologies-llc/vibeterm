@@ -1,6 +1,6 @@
 use vibeterm_core::Rgb;
 use vibeterm_render::CursorPath;
-use vibeterm_ui::{Gaps, Rect, Shape, Tint};
+use vibeterm_ui::{Rect, Shape, Tint};
 use vibeterm_vt::{By, Point};
 
 use crate::Stand;
@@ -187,35 +187,6 @@ fn a_failed_command_is_marked_beside_its_prompt_and_nowhere_in_its_text() {
 
     assert!(in_the_margin > 8, "{in_the_margin}");
     assert_eq!(in_the_text, 0);
-}
-
-#[test]
-fn a_light_is_brightest_in_its_middle_and_keeps_its_gaps() {
-    let Some(mut stand) = Stand::found() else {
-        return;
-    };
-    let light = |gaps: Option<Gaps>| Shape::Light {
-        rect: Rect::new(0.0, 0.0, 100.0, 4.0),
-        tint: Tint::solid(Rgb::new(255, 255, 255)),
-        radius: 0.0,
-        middle: 50.0,
-        reach: if gaps.is_some() { 0.0 } else { 20.0 },
-        gaps,
-    };
-
-    let glow = stand.draw(&[light(None)]);
-    let segments = stand.draw(&[light(Some(Gaps {
-        shown: 7.0,
-        step: 9.0,
-    }))]);
-    let row = stand.size.0 as usize;
-
-    assert!(glow[row + 50][0] > 240);
-    assert!(glow[row + 30][0] < glow[row + 40][0]);
-    assert!(glow[row + 2][0] < 60);
-    assert_eq!(segments[row + 3][0], 255);
-    assert!(segments[row + 8][0] < 60);
-    assert_eq!(segments[row + 9][0], 255);
 }
 
 #[test]
@@ -466,6 +437,7 @@ fn panes_typing_in_all_wear_their_own_edge_colour_and_signs() {
         is_in_the_settings: false,
         has_cards: true,
         tells_hosts: true,
+        tells_progress: true,
         ..ChromeLook::default()
     };
 
@@ -503,6 +475,7 @@ fn panes_typing_in_all_wear_their_own_edge_colour_and_signs() {
             is_active: true,
             hearing,
             tells_hosts: true,
+            tells_progress: true,
         }
         .draw(&mut sketch);
         chrome.draw(&tabs, None, look, &mut sketch);

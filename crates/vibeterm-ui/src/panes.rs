@@ -1,7 +1,8 @@
 use crate::{
     Along, Divider, Entrance, Glider, Icon, Ink, Landing, Measure, Moving, PaneId, Rect, Side,
-    Size, Sketch, Split, State, Tab, Tint,
+    Size, Sketch, Split, State, Tab, Tint, Track, Working,
     chrome::{draw_host, draw_name, draw_state, width_of_a_host},
+    progress::draw_work,
     split::Parted,
 };
 
@@ -46,6 +47,7 @@ pub struct Panes<'a> {
     pub is_active: bool,
     pub hearing: &'a [PaneId],
     pub tells_hosts: bool,
+    pub tells_progress: bool,
 }
 
 impl PanePart {
@@ -121,7 +123,29 @@ impl PaneBar {
         let mut left = sign.right() + on.of(6.0);
         let mut right = self.filling.x - on.of(4.0);
 
-        draw_state(pane.state(), sign, behind, on);
+        let is_on_a_pill = panes.tells_progress && pane.on_a_pill().is_some();
+        let (state, working) = if is_on_a_pill {
+            (State::Idle, Working::Not)
+        } else {
+            (pane.state(), pane.working)
+        };
+
+        draw_state(state, sign, behind, on);
+
+        if panes.tells_progress {
+            let below = Rect {
+                y: self.rect.bottom(),
+                ..self.rect
+            };
+            let track = Track::over_a_pane(below, self.aside, true, on.measure);
+
+            draw_work(
+                (PanePart::Bar(self.pane), "work"),
+                working,
+                track.beginning_at(left),
+                on,
+            );
+        }
 
         if panes.tab.is_typing_in_all() && panes.hearing.contains(&self.pane) {
             let badge = Rect {
@@ -374,6 +398,7 @@ mod tests {
                 is_active: true,
                 hearing: &[],
                 tells_hosts: true,
+                tells_progress: true,
             }
             .draw(&mut sketch);
             draw_what_is_pulled("claude", (890.0, 530.0), BODY, &mut sketch);
@@ -421,6 +446,7 @@ mod tests {
                 is_active: true,
                 hearing,
                 tells_hosts: true,
+                tells_progress: true,
             }
             .draw(&mut sketch);
 

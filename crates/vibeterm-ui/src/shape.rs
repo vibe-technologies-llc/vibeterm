@@ -3,7 +3,7 @@ use std::sync::Arc;
 use vibeterm_config::{CursorMotion, CursorSpeed};
 use vibeterm_core::Rgb;
 
-use crate::{PaneId, Rect, Size, TabId};
+use crate::{PaneId, Rect, Size, TabId, Track, Working};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tint {
@@ -69,12 +69,6 @@ pub enum Icon {
     Arc { from: u8, length: u8 },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Gaps {
-    pub shown: f32,
-    pub step: f32,
-}
-
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Glider {
     Lens,
@@ -119,6 +113,7 @@ pub enum Entrance {
     Scrollbar(PaneId),
     Command(PaneId),
     NewLines(PaneId),
+    Work(PaneId),
     Row(u64),
     List,
 }
@@ -244,6 +239,12 @@ pub enum Moving {
         tint: Tint,
         behind: Rgb,
     },
+    Work {
+        who: u64,
+        track: Track,
+        working: Working,
+        tint: Tint,
+    },
     Card {
         who: Glider,
         rect: Rect,
@@ -270,14 +271,6 @@ pub enum Shape {
         rect: Rect,
         tint: Tint,
         radius: f32,
-    },
-    Light {
-        rect: Rect,
-        tint: Tint,
-        radius: f32,
-        middle: f32,
-        reach: f32,
-        gaps: Option<Gaps>,
     },
     Border {
         rect: Rect,

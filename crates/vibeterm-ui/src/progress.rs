@@ -1,17 +1,19 @@
 use std::{
     f32::consts::TAU,
+    hash::Hash,
     time::{Duration, Instant},
 };
 
-use crate::{Measure, Rect, Shape, Sketch, Tint, Working};
+use crate::{Measure, Moving, Rect, Shape, Sketch, Tint, Working, sketch::named};
 
+const THICK: f32 = 3.0;
 const THERE_AND_BACK: Duration = Duration::from_millis(2400);
 const APPEARS_IN: f32 = 0.08;
 const FILLS_IN: f32 = 0.12;
 const LONGEST_STEP: f32 = 0.05;
 const FIRST_STEP: f32 = 0.016;
-const GLOW: f32 = 0.18;
-const FAINT_TRACK: f32 = 0.16;
+const FAINT_TRACK: f32 = 0.24;
+const GOES_ABOUT: f32 = 0.26;
 const STILL_AND_GOING: f32 = 0.6;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -20,79 +22,111 @@ pub struct Track {
     pub radius: f32,
 }
 
-impl Track {
-    pub fn of(body: Rect, aside: f32, is_under_a_bar: bool, measure: &Measure) -> Self {
-        let height = measure.of(2.0).max(2.0).round();
-        let under = measure.of(if is_under_a_bar { -3.0 } else { 3.0 });
-
-        Self {
-            rect: Rect::new(
-                body.x + aside,
-                body.y + under,
-                (body.width - 2.0 * aside).max(0.0),
-                height,
-            ),
-            radius: height / 2.0,
-        }
-    }
-
-    fn lit(&self, width: f32, tint: Tint, glow: Option<f32>) -> Shape {
-        Shape::Light {
-            rect: Rect { width, ..self.rect },
-            tint,
-            radius: self.radius,
-            middle: glow.unwrap_or(0.0),
-            reach: glow.map_or(0.0, |_| self.rect.width * GLOW),
-            gaps: None,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Meter {
+pub(crate) struct Meter {
     shown: Working,
+    tint: Option<Tint>,
     since: Option<Instant>,
     last: Option<Instant>,
     share: f32,
     opacity: f32,
 }
 
-impl Meter {
-    pub fn draw(
-        &mut self,
-        working: Working,
-        track: &Track,
-        now: Instant,
-        is_still: bool,
-        on: &mut Sketch<'_>,
-    ) -> bool {
-        let is_moving = self.go_on(working, now, is_still);
+impl Track {
+    pub fn over_a_pane(body: Rect, aside: f32, is_under_a_bar: bool, measure: &Measure) -> Self {
+        let under = measure.of(if is_under_a_bar { -THICK } else { THICK });
 
-        if self.opacity == 0.0 {
-            return is_moving;
-        }
-
-        let colour = match self.shown {
-            Working::Failed => on.wear.danger,
-            Working::Paused(_) | Working::Waiting => on.wear.warning,
-            _ => on.wear.accent,
-        };
-
-        let tint = |opacity: f32| Tint::solid(colour).faded(self.opacity * opacity);
-        let whole = track.rect.width;
-
-        on.shapes.push(track.lit(whole, tint(FAINT_TRACK), None));
-
-        on.shapes.push(match (self.shown, is_still) {
-            (Working::Going, true) => track.lit(whole, tint(STILL_AND_GOING), None),
-            (Working::Going, false) => track.lit(whole, tint(1.0), Some(self.middle(whole, now))),
-            _ => track.lit((whole * self.share).round(), tint(1.0), None),
-        });
-
-        is_moving
+        Self::along(
+            (body.x + aside, body.right() - aside),
+            body.y + under,
+            measure,
+        )
     }
 
-    fn go_on(&mut self, working: Working, now: Instant, is_still: bool) -> bool {
+    pub(crate) fn within_a_tab(tab: Rect, (left, right): (f32, f32), measure: &Measure) -> Self {
+        const OVER_THE_FOOT: f32 = 4.0;
+        const HANGS_BY: f32 = 0.4;
+
+        let letters = &measure.plain;
+        let hangs_to = letters.top_within(tab.y, tab.height)
+            + letters.baseline
+            + (letters.capital * HANGS_BY).round();
+        let track = Self::along((left, right), 0.0, measure);
+        let lowest = tab.bottom() - track.rect.height;
+
+        let y = (lowest - measure.of(OVER_THE_FOOT))
+            .max(hangs_to)
+            .min(lowest)
+            .round();
+
+        Self {
+            rect: Rect { y, ..track.rect },
+            ..track
+        }
+    }
+
+    pub(crate) fn beginning_at(self, left: f32) -> Self {
+        let width = (self.rect.right() - left).max(0.0);
+
+        Self {
+            rect: Rect {
+                x: left,
+                width,
+                ..self.rect
+            },
+            ..self
+        }
+    }
+
+    fn along((left, right): (f32, f32), y: f32, measure: &Measure) -> Self {
+        let height = measure.of(THICK).max(THICK).round();
+
+        Self {
+            rect: Rect::new(left, y, (right - left).max(0.0), height),
+            radius: height / 2.0,
+        }
+    }
+
+    fn filled(&self, share: f32) -> Rect {
+        let width = (self.rect.width * share)
+            .round()
+            .max(self.rect.height)
+            .min(self.rect.width);
+
+        Rect { width, ..self.rect }
+    }
+
+    fn lit(&self, rect: Rect, tint: Tint) -> Shape {
+        Shape::Fill {
+            rect,
+            tint,
+            radius: self.radius,
+        }
+    }
+}
+
+impl Meter {
+    pub(crate) fn drawn(&self, track: &Track, now: Instant, is_still: bool) -> Option<[Shape; 2]> {
+        let tint = self.tint.filter(|_| self.opacity > 0.0)?;
+        let tint = |opacity: f32| tint.faded(self.opacity * opacity);
+
+        Some([
+            track.lit(track.rect, tint(FAINT_TRACK)),
+            match (self.shown, is_still) {
+                (Working::Going, true) => track.lit(track.rect, tint(STILL_AND_GOING)),
+                (Working::Going, false) => track.lit(self.about(track, now), tint(1.0)),
+                _ => track.lit(track.filled(self.share), tint(1.0)),
+            },
+        ])
+    }
+
+    pub(crate) fn go_on(
+        &mut self,
+        working: Working,
+        tint: Tint,
+        now: Instant,
+        is_still: bool,
+    ) -> bool {
         let is_there = working != Working::Not;
 
         if !is_there && self.opacity == 0.0 {
@@ -109,6 +143,7 @@ impl Meter {
             }
 
             self.shown = working;
+            self.tint = Some(tint);
         }
 
         let share = match self.shown {
@@ -148,14 +183,32 @@ impl Meter {
         is_moving
     }
 
-    fn middle(&self, whole: f32, now: Instant) -> f32 {
+    fn about(&self, track: &Track, now: Instant) -> Rect {
         let since = self
             .since
             .map_or(Duration::ZERO, |since| now.saturating_duration_since(since));
         let turn = since.as_secs_f32() / THERE_AND_BACK.as_secs_f32();
 
-        whole * (0.5 - 0.5 * (turn * TAU).cos())
+        let part = track.filled(GOES_ABOUT);
+        let room = track.rect.width - part.width;
+
+        part.moved(room * (0.5 - 0.5 * (turn * TAU).cos()), 0.0)
     }
+}
+
+pub(crate) fn draw_work(who: impl Hash, working: Working, track: Track, on: &mut Sketch<'_>) {
+    let colour = match working {
+        Working::Failed => on.wear.danger,
+        Working::Paused(_) | Working::Waiting => on.wear.warning,
+        _ => on.wear.accent,
+    };
+
+    on.moving(Moving::Work {
+        who: named(who),
+        track,
+        working,
+        tint: Tint::solid(colour),
+    });
 }
 
 fn eased(from: f32, to: f32, by: f32) -> f32 {
@@ -175,42 +228,35 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use vibeterm_core::Rgb;
-    use vibeterm_theme::Catalog;
 
     use super::{Meter, Track};
-    use crate::{Measure, PaneBar, Rect, Shape, Sketch, Wear, Working};
+    use crate::{Measure, PaneBar, Rect, Shape, Tint, Working};
 
-    const WITHIN: Rect = Rect {
-        x: 0.0,
-        y: 40.0,
-        width: 800.0,
-        height: 400.0,
-    };
+    const TAB: Rect = Rect::new(9.0, 6.0, 230.0, 32.0);
     const FRAME: Duration = Duration::from_millis(16);
+    const TINT: Tint = Tint::solid(Rgb::new(200, 0, 90));
 
     struct Shown {
         is_moving: bool,
-        shapes: Vec<(Rect, f32, Rgb)>,
+        rects: Vec<Rect>,
+    }
+
+    fn track() -> Track {
+        Track::within_a_tab(TAB, (42.0, 229.0), &Measure::like(1.0, 8.0, 17.0))
     }
 
     fn drawn(meter: &mut Meter, working: Working, now: Instant, is_still: bool) -> Shown {
-        let catalog = Catalog::shipped();
-        let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
-        let measure = Measure::like(1.0, 8.0, 18.0);
-        let track = Track::of(WITHIN, 10.0, false, &measure);
-
-        let mut sketch = Sketch::new(&wear, &measure);
-
-        let is_moving = meter.draw(working, &track, now, is_still, &mut sketch);
+        let is_moving = meter.go_on(working, TINT, now, is_still);
 
         Shown {
             is_moving,
-            shapes: sketch
-                .shapes
-                .iter()
+            rects: meter
+                .drawn(&track(), now, is_still)
+                .into_iter()
+                .flatten()
                 .map(|shape| match shape {
-                    Shape::Light { rect, tint, .. } => (*rect, tint.opacity, tint.colour),
-                    _ => panic!("not a light"),
+                    Shape::Fill { rect, .. } => rect,
+                    _ => panic!("not a fill"),
                 })
                 .collect(),
         }
@@ -236,9 +282,38 @@ mod tests {
             .unwrap();
 
         assert!(!last.is_moving);
-        assert_eq!(last.shapes[1].0.width, last.shapes[0].0.width / 2.0);
-        assert!(last.shapes[1].0.y > WITHIN.y);
-        assert!(last.shapes[1].0.bottom() <= WITHIN.y + 8.0);
+        assert_eq!(last.rects[1].width, (last.rects[0].width / 2.0).round());
+    }
+
+    #[test]
+    fn a_line_has_round_ends_however_little_is_filled() {
+        for scale in [0.75, 1.0, 1.25, 1.5, 2.0] {
+            let measure = Measure::like(scale, 8.0, 17.0);
+            let track = Track::within_a_tab(TAB, (42.0, 229.0), &measure);
+
+            assert!(track.rect.height >= 3.0);
+            assert_eq!(track.radius, track.rect.height / 2.0);
+            assert_eq!(track.filled(0.0).width, track.rect.height);
+            assert_eq!(track.filled(1.0), track.rect);
+        }
+    }
+
+    #[test]
+    fn a_line_lies_within_its_tab_and_under_the_letters_of_its_name() {
+        for (scale, letters) in [(1.0, 17.0), (1.5, 25.0), (2.0, 34.0), (1.0, 30.0)] {
+            let measure = Measure::like(scale, 8.0, letters);
+            let tab = Rect {
+                height: (32.0 * scale).max(letters + 4.0 * scale),
+                ..TAB
+            };
+
+            let line = Track::within_a_tab(tab, (42.0, 229.0), &measure).rect;
+            let plain = &measure.plain;
+            let written_on = plain.top_within(tab.y, tab.height) + plain.baseline;
+
+            assert!(line.y > written_on, "{scale} {letters}");
+            assert!(line.bottom() <= tab.bottom(), "{scale} {letters}");
+        }
     }
 
     #[test]
@@ -258,7 +333,7 @@ mod tests {
                 ..card
             };
 
-            let line = Track::of(body, 10.0, true, &measure).rect;
+            let line = Track::over_a_pane(body, 10.0, true, &measure).rect;
             let letters = &measure.plain;
             let name = letters.top_within(bar.y, bar.height) + letters.baseline - letters.capital;
 
@@ -270,15 +345,21 @@ mod tests {
     }
 
     #[test]
-    fn work_without_a_share_moves_until_it_ends_and_leaves_nothing() {
+    fn work_without_a_share_moves_within_its_track_until_it_ends_and_leaves_nothing() {
         let mut meter = Meter::default();
         let start = Instant::now();
+        let whole = track().rect;
 
         for frame in 0..300 {
             let shown = drawn(&mut meter, Working::Going, start + frame * FRAME, false);
 
             assert!(shown.is_moving);
-            assert!(shown.shapes.iter().all(|(rect, ..)| rect.right() <= 800.0));
+            assert!(
+                shown
+                    .rects
+                    .iter()
+                    .all(|rect| rect.x >= whole.x && rect.right() <= whole.right() + 0.01)
+            );
         }
 
         let after: Vec<Shown> = (300..400)
@@ -287,7 +368,7 @@ mod tests {
 
         assert!(after[0].is_moving);
         assert!(!after[99].is_moving);
-        assert!(after[99].shapes.is_empty());
+        assert!(after[99].rects.is_empty());
     }
 
     #[test]
@@ -297,6 +378,6 @@ mod tests {
         let shown = drawn(&mut meter, Working::Going, Instant::now(), true);
 
         assert!(!shown.is_moving);
-        assert_eq!(shown.shapes[1].0, shown.shapes[0].0);
+        assert_eq!(shown.rects[1], shown.rects[0]);
     }
 }

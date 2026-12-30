@@ -41,9 +41,9 @@ use vibeterm_pty::Program;
 use vibeterm_render::{Hand, Marks, interface_measure, metrics_at};
 use vibeterm_theme::Theme;
 use vibeterm_ui::{
-    CARD_RADIUS, ChromeLook, Landing, Mark, Measure, Menu, Message, Palette, PaneId, Panel,
+    CARD_RADIUS, ChromeLook, Landing, Mark, Measure, Menu, Message, Palette, Pane, PaneId, Panel,
     Question, Reading, Rect, Rename, Room, Scrollbar, Search, Secret, Seen, Side, Sketch, TabId,
-    Tabs, Tiled, Tiles, Track, Wear, Working, draw_what_is_pulled,
+    Tabs, Tiled, Tiles, Track, Wear, draw_what_is_pulled,
 };
 use vibeterm_vk::Wanted;
 use vibeterm_vt::{Colours, Event as Said, SearchOptions};
@@ -1280,6 +1280,7 @@ impl App {
             has_cards: self.has_cards(),
             style: self.dress.config.window.tabs,
             tells_hosts: self.dress.config.window.host_colours,
+            tells_progress: self.dress.config.terminal.progress_bar,
             ..self.extent.chrome_look()
         }
     }
@@ -1312,6 +1313,11 @@ impl App {
             under: self.in_the_corner(),
             shows_the_command: terminal.command_in_sight,
             counts_new_lines: terminal.new_lines,
+            at_work: self
+                .tabs
+                .pane(place.pane)
+                .filter(|_| terminal.progress_bar)
+                .and_then(Pane::on_a_pill),
             pointed: self
                 .pointer
                 .over_what_is_read
@@ -1358,20 +1364,16 @@ impl App {
             on: place.cells.moved(window.x, window.y),
             within: place.body.moved(window.x, window.y),
             has_the_keys,
-            working: self
-                .tabs
-                .pane(place.pane)
-                .filter(|_| terminal.progress_bar)
-                .map_or(Working::Not, |pane| pane.working),
-            track: Track::of(
-                place.body,
-                self.layout.margin,
-                self.layout.has_cards(),
-                &self.measure,
-            ),
             scrollbar: self.scrollbar(place),
             reading: self.reading(place),
-            is_production: self.is_production(place.pane).is_some(),
+            production: self.is_production(place.pane).map(|_| {
+                Track::over_a_pane(
+                    place.body,
+                    self.layout.margin,
+                    self.layout.has_cards(),
+                    &self.measure,
+                )
+            }),
             marks: terminal.command_marks.then_some(Marks {
                 margin: self.layout.margin,
             }),
