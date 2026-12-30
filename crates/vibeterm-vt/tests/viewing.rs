@@ -230,6 +230,7 @@ fn what_scrolled_off_is_found_and_copied_as_what_is_on_screen() {
         ("ab", false),
         ("Ab", false),
         ("gh", false),
+        ("e\u{301}", false),
         (r"b\w+", true),
         ("b *", true),
     ] {
@@ -537,6 +538,51 @@ fn a_regex_matches_over_wraps_wide_and_combined_letters_and_respects_case_escape
             "regex words piece {piece}"
         );
     }
+}
+
+#[test]
+fn plain_text_search_finds_letters_with_joined_marks_as_regex_does() {
+    let mut terminal = fed(6, 4, "ae\u{0301}漢xy\r\ncafe\u{0301} E\u{0301}\r\ne");
+    let regex = SearchOptions {
+        is_regex: true,
+        ..SearchOptions::default()
+    };
+
+    for (wanted, expected_count) in [
+        ("e\u{0301}", 3),
+        ("E\u{0301}", 1),
+        ("e\u{0301}漢x", 1),
+        ("e", 4),
+        ("e漢", 0),
+    ] {
+        assert_eq!(terminal.search(wanted), expected_count, "{wanted:?}");
+
+        let plain_matches = terminal.matches().to_vec();
+
+        assert_eq!(
+            terminal.search_with(wanted, regex),
+            Some(expected_count),
+            "regex {wanted:?}"
+        );
+        assert_eq!(plain_matches, terminal.matches(), "{wanted:?}");
+
+        for piece in [1, 2, 3, 5, 7] {
+            assert_eq!(
+                search_by_pieces(&mut terminal, wanted, piece),
+                plain_matches,
+                "{wanted:?} piece {piece}"
+            );
+        }
+    }
+
+    assert_eq!(terminal.search("e\u{0301}漢x"), 1);
+    assert_eq!(
+        terminal.matches(),
+        &[Match {
+            from: Edge { line: 0, column: 1 },
+            to: Edge { line: 0, column: 5 },
+        }]
+    );
 }
 
 #[test]

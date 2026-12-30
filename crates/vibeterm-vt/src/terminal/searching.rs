@@ -326,23 +326,39 @@ impl Searching {
                 } else {
                     row.used()
                 };
+                let has_more = !row.more.is_empty();
 
                 for (column, cell) in (0..).zip(&row.cells()[..used]) {
-                    if matches!(cell.span, Span::One | Span::Two) {
-                        let at = Edge {
-                            line: line_number,
-                            column,
-                        };
-                        let past = Edge {
-                            line: line_number,
-                            column: column + 1 + u16::from(cell.span == Span::Two),
-                        };
+                    if !matches!(cell.span, Span::One | Span::Two) {
+                        continue;
+                    }
 
-                        carry.push(Letter {
-                            letter: fold(cell.letter, *minds_case),
-                            at,
-                            past,
-                        });
+                    let at = Edge {
+                        line: line_number,
+                        column,
+                    };
+                    let past = Edge {
+                        line: line_number,
+                        column: column + 1 + u16::from(cell.span == Span::Two),
+                    };
+
+                    carry.push(Letter {
+                        letter: fold(cell.letter, *minds_case),
+                        at,
+                        past,
+                    });
+
+                    if has_more
+                        && cell.has_more
+                        && let Some(more) = row.more(column)
+                    {
+                        for joined in more.joined.chars() {
+                            carry.push(Letter {
+                                letter: fold(joined, *minds_case),
+                                at,
+                                past,
+                            });
+                        }
                     }
                 }
             }
