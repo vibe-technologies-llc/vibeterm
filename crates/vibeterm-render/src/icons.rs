@@ -12,8 +12,7 @@ pub fn drawn(icon: Icon, side: u32) -> Vec<u8> {
         Icon::Arc { from, length } => Some((from, length)),
         _ => None,
     };
-    let half = (STROKE / 2.0).max(0.5 / side as f32);
-    let lines = lines_of(icon);
+    let (lines, half) = strokes_of(icon, side);
     let dots = dots_of(icon);
     let mut pixels = Vec::with_capacity((side * side) as usize);
 
@@ -26,7 +25,7 @@ pub fn drawn(icon: Icon, side: u32) -> Vec<u8> {
                     let x = (column as f32 + across / SAMPLES as f32) / side as f32;
                     let y = (row as f32 + down / SAMPLES as f32) / side as f32;
 
-                    is_on(x, y, lines, half)
+                    is_on(x, y, &lines, half)
                         || is_in(x, y, dots)
                         || arc.is_some_and(|(from, length)| is_on_an_arc(x, y, from, length))
                 })
@@ -39,7 +38,31 @@ pub fn drawn(icon: Icon, side: u32) -> Vec<u8> {
     pixels
 }
 
-fn is_on(x: f32, y: f32, lines: &[Line], half: f32) -> bool {
+fn strokes_of(icon: Icon, side: u32) -> (Vec<Vec<(f32, f32)>>, f32) {
+    let lines = lines_of(icon);
+    let side = side as f32;
+
+    if !matches!(icon, Icon::Minimize | Icon::Maximize | Icon::Restore) {
+        let half = (STROKE / 2.0).max(0.5 / side);
+
+        return (lines.iter().map(|line| line.to_vec()).collect(), half);
+    }
+
+    let half = (STROKE * side).round().max(1.0) / 2.0;
+    let on_whole_pixels = |at: f32| ((at * side - half).round() + half) / side;
+    let fitted = lines
+        .iter()
+        .map(|line| {
+            line.iter()
+                .map(|(x, y)| (on_whole_pixels(*x), on_whole_pixels(*y)))
+                .collect()
+        })
+        .collect();
+
+    (fitted, half / side)
+}
+
+fn is_on(x: f32, y: f32, lines: &[Vec<(f32, f32)>], half: f32) -> bool {
     lines.iter().any(|line| {
         line.windows(2)
             .any(|ends| distance((x, y), ends[0], ends[1]) <= half)
@@ -94,7 +117,7 @@ const fn lines_of(icon: Icon) -> &'static [Line] {
         Icon::Close => &[&[(0.2, 0.2), (0.8, 0.8)], &[(0.8, 0.2), (0.2, 0.8)]],
         Icon::Plus => &[&[(0.5, 0.14), (0.5, 0.86)], &[(0.14, 0.5), (0.86, 0.5)]],
         Icon::Minus => &[&[(0.14, 0.5), (0.86, 0.5)]],
-        Icon::Minimize => &[&[(0.18, 0.72), (0.82, 0.72)]],
+        Icon::Minimize => &[&[(0.2, 0.5), (0.8, 0.5)]],
         Icon::Maximize => &[&[(0.2, 0.2), (0.8, 0.2), (0.8, 0.8), (0.2, 0.8), (0.2, 0.2)]],
         Icon::Restore => &[
             &[
@@ -446,6 +469,38 @@ mod tests {
     use vibeterm_ui::Icon;
 
     use super::drawn;
+
+    #[test]
+    fn the_signs_of_the_window_are_sharp_and_in_the_middle_of_their_buttons() {
+        for side in [12, 14, 17, 21, 28, 42] {
+            let half = side as usize / 2;
+            let whole = side as usize;
+
+            let least_and_most = |icon: Icon| {
+                let pixels = drawn(icon, side);
+                let through_the_middle: Vec<u8> =
+                    (0..whole).map(|row| pixels[row * whole + half]).collect();
+
+                assert!(
+                    through_the_middle
+                        .iter()
+                        .all(|covered| matches!(covered, 0 | 255)),
+                    "{icon:?} {side} {through_the_middle:?}"
+                );
+
+                let first = through_the_middle.iter().position(|covered| *covered > 0);
+                let last = through_the_middle.iter().rposition(|covered| *covered > 0);
+
+                (first.unwrap(), last.unwrap())
+            };
+
+            for icon in [Icon::Minimize, Icon::Maximize, Icon::Restore] {
+                let (first, last) = least_and_most(icon);
+
+                assert!((first + last).abs_diff(whole - 1) <= 1, "{icon:?} {side}");
+            }
+        }
+    }
 
     #[test]
     fn every_icon_is_seen_at_the_smallest_size_and_leaves_its_edge_clear() {
