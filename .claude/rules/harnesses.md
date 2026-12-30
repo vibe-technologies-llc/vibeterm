@@ -27,7 +27,7 @@ What Claude Code 2.1.358 was seen to ask as it starts, in the session recorded o
 | Kitty graphics, `a=T,U=1` and `a=p,U=1` | pictures by Unicode placeholder | placeholders (`images.md`) |
 | Kitty graphics, `t=d`, `t=f`, a shared-memory name, `f=24`, `f=32`, `f=100` | the ways and formats of sending | bytes, files, shared memory; RGB, RGBA, PNG |
 | OSC 9, 99, 777 and BEL | notifications | a desktop notification when the tab is not looked at, a mark on the tab |
-| OSC 9;4 | progress | a line at the foot of the screen, a ring on the tab, the taskbar's |
+| OSC 9;4 | progress | a line along the top of the screen, a ring on the tab, the taskbar's |
 | OSC 7501 | what it is doing, by the Program Status Protocol: asked with `?`, then idle, working, blocked, done, failed | answered; the same bar, a mark on the tab, and a notification when it waits or is done unwatched, with a button that goes to it, withdrawn once it is looked at |
 | OSC 0 and 2 | the title | the tab's title |
 | Focus events, bracketed paste | modes 1004 and 2004 | both |

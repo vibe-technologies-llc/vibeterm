@@ -115,7 +115,7 @@ paths:
 - **What an input method composes is shown where the keys go** (`Sketch::composing`), in a field of the interface as in
   the terminal, and its candidates are asked for there (`Sketch::typed_at`).
 - **Letters are centred by their capitals** (`Letters::top_within`), on whole pixels, in every control. A sign beside
-  them has its middle where theirs is (`beside_the_letters`): its side is even or odd as their height is, or it would be half a pixel off.
+  them has its middle where theirs is (`beside_the_letters`), or where that of the small letters is beside a name (`beside_the_name`): its side is even or odd as their height is, or it would be half a pixel off.
 - **What moves says so and does not move itself** (`Moving`). The interface is drawn only when it changes; the
   `Mover`, in the render thread, puts the moving shapes where they are at each frame and says when it needs
   the next.
@@ -135,5 +135,5 @@ paths:
   sweep, for a frame every sixteen milliseconds.
 - **Motion is short, never in the way of a key** (`latency.md`), can be turned off, and is none where the desktop
   asks for less (`IsStill`).
-- **Work is shown by a ring on the tab** (`Icon::Arc`), filled as far as it is or going round, **and at the foot of the screen**, where it parts no tab from its terminal, by a `Meter`, on its `Track`: filled as
+- **Work is shown by a ring on the tab** (`Icon::Arc`), filled as far as it is or going round, **and along the top of the screen**, a little under its edge so that it parts no tab from its terminal, or at the foot of a pane's bar, so that the name is in the middle, by a `Meter`, on its `Track`: filled as
   far as it is, sweeping where no share is known, red where it failed, amber where it waits for the person.

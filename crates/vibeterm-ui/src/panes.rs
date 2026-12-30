@@ -14,6 +14,8 @@ const LONGEST_GRIP: f32 = 40.0;
 const ASIDE: f32 = 10.0;
 const STATE: f32 = 16.0;
 const BUTTON: f32 = 22.0;
+const RING_BEGINS_AT: f32 = 2.0;
+const CROSS_ENDS_AT: f32 = 16.0;
 const WIDEST_TAG: f32 = 240.0;
 const LEAST_BESIDE_A_HOST: f32 = 40.0;
 const LANDS_ON: f32 = 0.1;
@@ -29,6 +31,7 @@ pub enum PanePart {
 pub struct PaneBar {
     pub pane: PaneId,
     pub rect: Rect,
+    aside: f32,
     filling: Rect,
     closing: Rect,
 }
@@ -58,7 +61,7 @@ impl PaneBar {
         measure.of(BAR)
     }
 
-    pub fn over(pane: PaneId, body: Rect, measure: &Measure) -> Self {
+    pub fn over(pane: PaneId, body: Rect, aside: f32, measure: &Measure) -> Self {
         let rect = Rect {
             height: Self::height(measure).min(body.height),
             ..body
@@ -66,7 +69,7 @@ impl PaneBar {
         let side = measure.of(BUTTON).min(rect.height);
 
         let closing = Rect {
-            x: rect.right() - side - measure.of(5.0),
+            x: rect.right() - aside - measure.of(CROSS_ENDS_AT),
             width: side,
             ..rect
         }
@@ -75,6 +78,7 @@ impl PaneBar {
         Self {
             pane,
             rect,
+            aside,
             filling: closing.moved(-side - measure.of(1.0), 0.0),
             closing,
         }
@@ -110,7 +114,7 @@ impl PaneBar {
         );
 
         let sign = Rect {
-            x: self.rect.x + on.of(ASIDE),
+            x: self.rect.x + self.aside - on.of(RING_BEGINS_AT),
             width: on.of(STATE),
             ..self.rect
         };
@@ -126,7 +130,12 @@ impl PaneBar {
                 ..self.rect
             };
 
-            on.icon_within(badge, 14.0, Icon::Together, wear.together, behind);
+            on.icon(
+                on.measure.beside_the_letters(badge, 14.0),
+                Icon::Together,
+                wear.together,
+                behind,
+            );
             left = badge.right() + on.of(6.0);
         }
 
@@ -190,9 +199,8 @@ impl PaneBar {
             on.glow(part, rect, behind, on.of(5.0), is_at_it);
 
             if is_pointed || is_focused {
-                on.icon_within(
-                    rect,
-                    11.0,
+                on.icon(
+                    on.measure.beside_the_letters(rect, 11.0),
                     icon,
                     if is_pointed { wear.text } else { wear.faint },
                     behind,
@@ -317,7 +325,7 @@ mod tests {
         let measure = Measure::like(1.0, 8.0, 17.0);
         let pane = split().focused();
 
-        let bar = PaneBar::over(pane, BODY, &measure);
+        let bar = PaneBar::over(pane, BODY, 11.0, &measure);
 
         assert_eq!(bar.part_at(40.0, 40.0), Some(PanePart::Bar(pane)));
         assert_eq!(bar.part_at(886.0, 50.0), Some(PanePart::Close(pane)));
@@ -343,7 +351,7 @@ mod tests {
             let bars: Vec<PaneBar> = parted
                 .panes
                 .iter()
-                .map(|(pane, rect)| PaneBar::over(*pane, *rect, &measure))
+                .map(|(pane, rect)| PaneBar::over(*pane, *rect, 11.0, &measure))
                 .collect();
             let mut sketch = Sketch::new(&wear, &measure);
 
@@ -388,7 +396,7 @@ mod tests {
         let bars: Vec<PaneBar> = parted
             .panes
             .iter()
-            .map(|(pane, rect)| PaneBar::over(*pane, *rect, &measure))
+            .map(|(pane, rect)| PaneBar::over(*pane, *rect, 11.0, &measure))
             .collect();
 
         let signs = |tab: &Tab, hearing: &[crate::PaneId]| -> usize {

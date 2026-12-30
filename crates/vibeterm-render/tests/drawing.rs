@@ -490,7 +490,7 @@ fn panes_typing_in_all_wear_their_own_edge_colour_and_signs() {
         let bars: Vec<PaneBar> = parted
             .panes
             .iter()
-            .map(|(pane, rect)| PaneBar::over(*pane, *rect, &measure))
+            .map(|(pane, rect)| PaneBar::over(*pane, *rect, 16.0, &measure))
             .collect();
         let mut sketch = Sketch::new(&wear, &measure);
 

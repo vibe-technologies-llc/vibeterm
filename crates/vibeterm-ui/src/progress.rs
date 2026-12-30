@@ -21,15 +21,14 @@ pub struct Track {
 }
 
 impl Track {
-    pub fn of(body: Rect, measure: &Measure) -> Self {
+    pub fn of(body: Rect, aside: f32, is_under_a_bar: bool, measure: &Measure) -> Self {
         let height = measure.of(2.0).max(2.0).round();
-        let aside = measure.of(10.0).round();
-        let below = measure.of(3.0).round();
+        let under = measure.of(if is_under_a_bar { -3.0 } else { 3.0 });
 
         Self {
             rect: Rect::new(
                 body.x + aside,
-                body.bottom() - below - height,
+                body.y + under,
                 (body.width - 2.0 * aside).max(0.0),
                 height,
             ),
@@ -179,7 +178,7 @@ mod tests {
     use vibeterm_theme::Catalog;
 
     use super::{Meter, Track};
-    use crate::{Measure, Rect, Shape, Sketch, Wear, Working};
+    use crate::{Measure, PaneBar, Rect, Shape, Sketch, Wear, Working};
 
     const WITHIN: Rect = Rect {
         x: 0.0,
@@ -198,7 +197,7 @@ mod tests {
         let catalog = Catalog::shipped();
         let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
         let measure = Measure::like(1.0, 8.0, 18.0);
-        let track = Track::of(WITHIN, &measure);
+        let track = Track::of(WITHIN, 10.0, false, &measure);
 
         let mut sketch = Sketch::new(&wear, &measure);
 
@@ -238,8 +237,36 @@ mod tests {
 
         assert!(!last.is_moving);
         assert_eq!(last.shapes[1].0.width, last.shapes[0].0.width / 2.0);
-        assert!(last.shapes[1].0.bottom() <= WITHIN.bottom());
-        assert!(last.shapes[1].0.y > WITHIN.bottom() - 8.0);
+        assert!(last.shapes[1].0.y > WITHIN.y);
+        assert!(last.shapes[1].0.bottom() <= WITHIN.y + 8.0);
+    }
+
+    #[test]
+    fn a_line_under_the_bar_of_a_pane_leaves_as_much_above_the_name_as_below_it() {
+        const EDGE: f32 = 2.0;
+
+        for scale in [1.0, 1.5, 2.0] {
+            let measure = Measure::like(scale, 8.0 * scale, (16.0 * scale).round());
+            let card = Rect::new(0.0, 0.0, 800.0, 400.0);
+
+            let bar = Rect {
+                height: PaneBar::height(&measure),
+                ..card
+            };
+            let body = Rect {
+                y: bar.bottom(),
+                ..card
+            };
+
+            let line = Track::of(body, 10.0, true, &measure).rect;
+            let letters = &measure.plain;
+            let name = letters.top_within(bar.y, bar.height) + letters.baseline - letters.capital;
+
+            let above = name - measure.of(EDGE);
+            let below = line.y - name - letters.capital;
+
+            assert!((above - below).abs() <= scale + 1.0, "{above} {below}");
+        }
     }
 
     #[test]

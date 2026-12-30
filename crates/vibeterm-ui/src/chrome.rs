@@ -349,7 +349,7 @@ fn draw_button(
 
 pub(crate) fn draw_state(state: State, at: Rect, behind: Rgb, on: &mut Sketch<'_>) {
     let wear = *on.wear;
-    let beside = |side: f32, on: &Sketch<'_>| on.measure.beside_the_letters(at, side);
+    let beside = |side: f32, on: &Sketch<'_>| on.measure.beside_the_name(at, side);
 
     match state {
         State::Working => {

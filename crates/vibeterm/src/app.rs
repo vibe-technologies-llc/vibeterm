@@ -1270,7 +1270,12 @@ impl App {
                 .pane(place.pane)
                 .filter(|_| terminal.progress_bar)
                 .map_or(Working::Not, |pane| pane.working),
-            track: Track::of(place.body, &self.measure),
+            track: Track::of(
+                place.body,
+                self.layout.margin,
+                self.layout.has_cards(),
+                &self.measure,
+            ),
             scrollbar: self.scrollbar(place),
             reading: self.reading(place),
             is_production: self.is_production(place.pane).is_some(),

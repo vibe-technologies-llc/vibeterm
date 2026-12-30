@@ -228,16 +228,17 @@ impl Layout {
             in_cards(tab.split(), body, measure)
         };
 
+        let margin = arranged.margin(measure);
+        let aside = measure.of(EDGE) + margin;
         let bars: Vec<PaneBar> = parted
             .panes
             .iter()
             .filter(|_| tab.is_split())
-            .map(|(pane, rect)| PaneBar::over(*pane, *rect, measure))
+            .map(|(pane, rect)| PaneBar::over(*pane, *rect, aside, measure))
             .collect();
         let above = bars.first().map(|bar| bar.rect.height);
 
         let padding = measure.of(f32::from(arranged.padding));
-        let margin = arranged.margin(measure);
         let top = above.map_or(padding, |_| padding.min(measure.of(UNDER_A_NAME)));
 
         let place = |(pane, rect): &(PaneId, Rect)| {
@@ -373,7 +374,7 @@ impl Layout {
                 let rect = filled
                     .filter(|(focused, _)| *focused == pane)
                     .map_or(rect, |(_, filled)| filled);
-                let above = PaneBar::over(pane, rect, measure).rect.height;
+                let above = PaneBar::height(measure).min(rect.height);
                 let width = (rect.width - 2.0 * edge).max(1.0);
 
                 let height = (rect.height - above - edge).max(1.0);

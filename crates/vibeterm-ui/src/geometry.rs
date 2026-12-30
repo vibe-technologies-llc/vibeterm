@@ -125,16 +125,25 @@ impl Letters {
 
 impl Measure {
     pub fn beside_the_letters(&self, within: Rect, side: f32) -> Rect {
+        self.beside(self.plain.capital, within, side)
+    }
+
+    pub fn beside_the_name(&self, within: Rect, side: f32) -> Rect {
+        const OF_A_CAPITAL: f32 = 0.75;
+
+        self.beside((self.plain.capital * OF_A_CAPITAL).round(), within, side)
+    }
+
+    fn beside(&self, letters: f32, within: Rect, side: f32) -> Rect {
         let capital = self.plain.capital;
         let side = self.of(side);
+        let side = side - (side - letters).rem_euclid(2.0);
 
-        let side = side - (side - capital).rem_euclid(2.0);
-
-        let above = ((within.height - capital) / 2.0).floor();
+        let baseline = within.y.round() + ((within.height - capital) / 2.0).floor() + capital;
 
         Rect::new(
             (within.x + (within.width - side) / 2.0).round(),
-            within.y.round() + above + (capital - side) / 2.0,
+            baseline - (letters + side) / 2.0,
             side,
             side,
         )
