@@ -461,7 +461,8 @@ mod tests {
 
     use super::{Chrome, ChromeLook, Part};
     use crate::{
-        Host, Measure, Moving, Name, Pane, Rect, Shape, Sketch, Tab, TabId, Tabs, Wear, Working,
+        Host, Icon, Measure, Moving, Name, Pane, Rect, Shape, Sketch, Tab, TabId, Tabs, Wear,
+        Working,
     };
 
     const WINDOW: Rect = Rect::new(0.0, 0.0, 1140.0, 680.0);
@@ -879,29 +880,35 @@ mod tests {
 
             chrome(&tabs, WINDOW, look).draw(&tabs, None, look, &mut sketch);
 
-            let lines = sketch
+            sketch
                 .shapes
                 .iter()
                 .filter(|shape| {
-                    matches!(shape, Shape::Moving(Moving::Work { working, .. }) if *working != Working::Not)
+                    matches!(
+                        shape,
+                        Shape::Moving(Moving::Orbit { .. })
+                            | Shape::Icon {
+                                icon: Icon::Arc { .. } | Icon::Close,
+                                ..
+                            }
+                    ) || matches!(shape, Shape::Text { text, .. } if text == "45%" || text == "?")
                 })
-                .count();
-            let rings = sketch
-                .shapes
-                .iter()
-                .filter(|shape| matches!(shape, Shape::Moving(Moving::Orbit { .. })))
-                .count();
-
-            (lines, rings)
+                .count()
         };
 
-        assert_eq!(told(Working::Going, 0, true), (0, 0));
-        assert_eq!(told(Working::Going, 1, true), (1, 1));
-        assert_eq!(told(Working::Going, 0, false), (0, 1));
-        assert_eq!(told(Working::Failed, 0, true), (0, 0));
-        assert_eq!(told(Working::Waiting, 0, true), (0, 0));
-        assert_eq!(told(Working::Somewhat(45), 0, true), (1, 0));
-        assert_eq!(told(Working::Paused(45), 0, true), (1, 0));
+        let nothing = told(Working::Not, 0, true);
+
+        assert_eq!(told(Working::Going, 0, true), nothing);
+        assert_eq!(told(Working::Failed, 0, true), nothing);
+        assert_eq!(told(Working::Waiting, 0, true), nothing);
+
+        assert_eq!(told(Working::Going, 1, true), nothing + 1);
+        assert_eq!(told(Working::Failed, 1, true), nothing + 1);
+        assert_eq!(told(Working::Waiting, 1, true), nothing + 1);
+
+        assert_eq!(told(Working::Going, 0, false), nothing + 1);
+        assert_eq!(told(Working::Somewhat(45), 0, true), nothing + 3);
+        assert_eq!(told(Working::Paused(45), 0, true), nothing + 1);
     }
 
     #[test]

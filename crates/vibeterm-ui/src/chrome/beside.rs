@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     Coming, Entrance, Glider, Host, Icon, Ink, Measure, Moving, Name, Rect, Sketch, State, Tab,
-    Tabs, Tint, Track, Working, mixed, progress::draw_work, wear::TINTED,
+    Tabs, Tint, mixed, wear::TINTED,
 };
 
 const HEIGHT: f32 = 38.0;
@@ -26,7 +26,6 @@ const LEFT: f32 = 10.0;
 const RIGHT: f32 = 10.0;
 const BETWEEN: f32 = 7.0;
 const PERCENT_ASIDE: f32 = 8.0;
-const LEAST_LINE: f32 = 40.0;
 const CLOSING: f32 = 18.0;
 const BEFORE_A_FOLDER: f32 = 6.0;
 const LEAST_NAME: f32 = 70.0;
@@ -387,10 +386,10 @@ fn draw_tab(tab: &Tab, placed: &Placed, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     let rect = placed.rect;
     let is_focused = seen.is_focused(tab);
     let is_on_a_pill = seen.look.tells_progress && is_focused && tab.is_told_on_a_pill();
-    let (state, working) = if is_on_a_pill {
-        (State::Idle, Working::Not)
+    let state = if is_on_a_pill {
+        State::Idle
     } else {
-        (tab.state(), tab.working())
+        tab.state()
     };
     let is_pointed = seen.is_pointed(tab);
 
@@ -433,22 +432,6 @@ fn draw_tab(tab: &Tab, placed: &Placed, seen: &Seen<'_>, on: &mut Sketch<'_>) {
         draw_map(tab, glyph, on);
     } else {
         draw_state(state, glyph, behind, on);
-    }
-
-    if seen.look.tells_progress {
-        let end = rect.right() - on.of(RIGHT);
-        let start = if end - left < on.of(LEAST_LINE) {
-            glyph.x
-        } else {
-            left
-        };
-
-        draw_work(
-            (Part::Tab(tab.id), "work"),
-            working,
-            Track::within_a_tab(rect, (start, end), on.measure),
-            on,
-        );
     }
 
     if tab.is_typing_in_all() {

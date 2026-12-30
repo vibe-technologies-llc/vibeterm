@@ -43,7 +43,7 @@ use vibeterm_theme::Theme;
 use vibeterm_ui::{
     CARD_RADIUS, ChromeLook, Landing, Mark, Measure, Menu, Message, Palette, Pane, PaneId, Panel,
     Question, Reading, Rect, Rename, Room, Scrollbar, Search, Secret, Seen, Side, Sketch, TabId,
-    Tabs, Tiled, Tiles, Track, Wear, draw_what_is_pulled,
+    Tabs, Tiled, Tiles, Wear, draw_what_is_pulled, production_line,
 };
 use vibeterm_vk::Wanted;
 use vibeterm_vt::{Colours, Event as Said, SearchOptions};
@@ -1367,7 +1367,7 @@ impl App {
             scrollbar: self.scrollbar(place),
             reading: self.reading(place),
             production: self.is_production(place.pane).map(|_| {
-                Track::over_a_pane(
+                production_line(
                     place.body,
                     self.layout.margin,
                     self.layout.has_cards(),

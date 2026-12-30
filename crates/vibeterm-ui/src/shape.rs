@@ -3,7 +3,7 @@ use std::sync::Arc;
 use vibeterm_config::{CursorMotion, CursorSpeed};
 use vibeterm_core::Rgb;
 
-use crate::{PaneId, Rect, Size, TabId, Track, Working};
+use crate::{PaneId, Rect, Size, TabId};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tint {
@@ -238,12 +238,6 @@ pub enum Moving {
         rect: Rect,
         tint: Tint,
         behind: Rgb,
-    },
-    Work {
-        who: u64,
-        track: Track,
-        working: Working,
-        tint: Tint,
     },
     Card {
         who: Glider,

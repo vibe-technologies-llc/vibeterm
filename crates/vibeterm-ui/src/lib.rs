@@ -9,7 +9,6 @@ mod naming;
 mod overlay;
 mod panel;
 mod panes;
-mod progress;
 mod reading;
 mod scrollbar;
 mod shape;
@@ -33,9 +32,8 @@ pub use crate::{
     panel::{Around, Asked, Knob, Panel, Section, Told, icon_of_an_item, knobs, wearing},
     panes::{
         CARD_RADIUS, PaneBar, PanePart, Panes, draw_what_is_pulled, has_room_to_part, in_cards,
-        one_card,
+        one_card, production_line,
     },
-    progress::Track,
     reading::{OutOfSight, Reading, ReadingPart},
     scrollbar::{Position, Scrollbar, Stirred},
     shape::{Along, Coming, Entrance, Glider, Icon, Lettered, Moving, Shape, Tint, Word},

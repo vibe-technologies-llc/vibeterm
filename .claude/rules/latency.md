@@ -132,7 +132,7 @@ started. Loading the driver is more than half of what is left, and nothing here 
 - **A pane beside never slows the one that has the keys.** What it says waits for the refresh and never spends the
   frame a key is owed (`has_changed_beside`), and an update it is in the middle of is passed over, not waited for.
 - **Motion comes after keys.** What glides in the interface (`Mover`), a gliding scroll, a cursor on its way
-  and the sweeping progress bar ask for the next frame only while they move, and only by the callback.
+  and the ring that goes round ask for the next frame only while they move, and only by the callback.
   `takes_its_turn` never spends on them the frame a key is owed. A frame of motion already handed over can
   still cost a key one refresh, so a cursor that moves by a letter or two moves at once (`CursorGlide`), and
   only a jump glides. It never glides in a pane that is itself on its way. After a clear or a new line the cursor stays

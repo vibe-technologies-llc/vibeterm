@@ -143,13 +143,9 @@ paths:
 - **What a hand moves is never sprung**: a tab held, a slider, a page scrolled by a touchpad (`is_held`). Nor is
   anything while the window changes its size, or its scale (`Stand`).
 - **What is in motion asks for the next refresh, whatever the display's rate**; what turns without end, as a
-  sweep, for a frame every sixteen milliseconds.
+  ring, only for its next step (`A_STEP_AROUND`).
 - **Motion is short, never in the way of a key** (`latency.md`), can be turned off, and is none where the desktop
   asks for less (`IsStill`).
-- **Work is shown by a ring on the tab** (`Icon::Arc`), filled as far as it is or going round, **and by a line under the name** in the tab and in a pane's bar (`draw_work`), never over the terminal. It lies on its `Track`, thick
-  enough for round ends, and is moved by the `Mover` as all else is (`Moving::Work`): filled as far as it is, a piece of it going to and fro where no share
-  is known, red where it failed, amber where it waits for the person. In a tab too narrow for its name it lies under the sign.
-- **Work that tells no share is on a pill** at the top right of its pane (`on_a_pill`): that it goes on, waits for the person or failed. It lies under the
-  pill of the command and takes no press. What a pill tells is told once: the tab looked at and the bar of the pane then show neither ring nor line
-  (`is_told_on_a_pill`), while every other tab does. A share is never on a pill, since the tab has room for it.
+- **Work is shown by a ring on the tab** and in a pane's bar (`Icon::Arc`), filled as far as it is, with the share beside the name, or going round where
+  no share is known. No line is drawn for it, neither under the name nor over the terminal.
 - **What moves is known by its name** (`named`), which holds what kind of thing it is: a tab and a pane may have the same number.

@@ -538,7 +538,7 @@ impl Drawing {
         );
 
         if let Some(line) = screen.production {
-            sketch.fill(line.rect, frame.wear.danger, line.radius);
+            sketch.fill(line, frame.wear.danger, line.height / 2.0);
         }
 
         let bar_hides_at = screen.scrollbar.draw(

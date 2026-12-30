@@ -1,8 +1,7 @@
 use crate::{
     Along, Divider, Entrance, Glider, Icon, Ink, Landing, Measure, Moving, PaneId, Rect, Side,
-    Size, Sketch, Split, State, Tab, Tint, Track, Working,
+    Size, Sketch, Split, State, Tab, Tint,
     chrome::{draw_host, draw_name, draw_state, width_of_a_host},
-    progress::draw_work,
     split::Parted,
 };
 
@@ -124,28 +123,13 @@ impl PaneBar {
         let mut right = self.filling.x - on.of(4.0);
 
         let is_on_a_pill = panes.tells_progress && pane.on_a_pill().is_some();
-        let (state, working) = if is_on_a_pill {
-            (State::Idle, Working::Not)
+        let state = if is_on_a_pill {
+            State::Idle
         } else {
-            (pane.state(), pane.working)
+            pane.state()
         };
 
         draw_state(state, sign, behind, on);
-
-        if panes.tells_progress {
-            let below = Rect {
-                y: self.rect.bottom(),
-                ..self.rect
-            };
-            let track = Track::over_a_pane(below, self.aside, true, on.measure);
-
-            draw_work(
-                (PanePart::Bar(self.pane), "work"),
-                working,
-                track.beginning_at(left),
-                on,
-            );
-        }
 
         if panes.tab.is_typing_in_all() && panes.hearing.contains(&self.pane) {
             let badge = Rect {
@@ -315,6 +299,20 @@ pub fn one_card(body: Rect, measure: &Measure) -> Rect {
     body.inset(measure.of(AROUND))
 }
 
+pub fn production_line(body: Rect, aside: f32, is_under_a_bar: bool, measure: &Measure) -> Rect {
+    const THICK: f32 = 3.0;
+
+    let height = measure.of(THICK).max(THICK).round();
+    let under = measure.of(if is_under_a_bar { -THICK } else { THICK });
+
+    Rect::new(
+        body.x + aside,
+        body.y + under,
+        (body.width - 2.0 * aside).max(0.0),
+        height,
+    )
+}
+
 pub fn draw_what_is_pulled(title: &str, at: (f32, f32), window: Rect, on: &mut Sketch<'_>) {
     let wear = *on.wear;
     let aside = on.of(ASIDE);
@@ -341,7 +339,7 @@ pub fn draw_what_is_pulled(title: &str, at: (f32, f32), window: Rect, on: &mut S
 mod tests {
     use vibeterm_theme::Catalog;
 
-    use super::{PaneBar, PanePart, Panes, draw_what_is_pulled, in_cards};
+    use super::{PaneBar, PanePart, Panes, draw_what_is_pulled, in_cards, production_line};
     use crate::{Landing, Measure, Pane, Rect, Shape, Side, Sketch, Tab, Wear, Working};
 
     const BODY: Rect = Rect::new(0.0, 36.0, 901.0, 500.0);
@@ -365,6 +363,34 @@ mod tests {
         assert_eq!(bar.part_at(886.0, 50.0), Some(PanePart::Close(pane)));
         assert_eq!(bar.part_at(862.0, 50.0), Some(PanePart::Fill(pane)));
         assert_eq!(bar.part_at(40.0, 100.0), None);
+    }
+
+    #[test]
+    fn a_line_under_the_bar_of_a_pane_leaves_as_much_above_the_name_as_below_it() {
+        const EDGE: f32 = 2.0;
+
+        for scale in [1.0, 1.5, 2.0] {
+            let measure = Measure::like(scale, 8.0 * scale, (16.0 * scale).round());
+            let card = Rect::new(0.0, 0.0, 800.0, 400.0);
+
+            let bar = Rect {
+                height: PaneBar::height(&measure),
+                ..card
+            };
+            let body = Rect {
+                y: bar.bottom(),
+                ..card
+            };
+
+            let line = production_line(body, 10.0, true, &measure);
+            let letters = &measure.plain;
+            let name = letters.top_within(bar.y, bar.height) + letters.baseline - letters.capital;
+
+            let above = name - measure.of(EDGE);
+            let below = line.y - name - letters.capital;
+
+            assert!((above - below).abs() <= scale + 1.0, "{above} {below}");
+        }
     }
 
     #[test]

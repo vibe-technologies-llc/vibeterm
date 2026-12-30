@@ -318,10 +318,6 @@ impl Tab {
         self.the_pane_that_presses_most().state()
     }
 
-    pub fn working(&self) -> Working {
-        self.the_pane_that_presses_most().working
-    }
-
     pub fn is_told_on_a_pill(&self) -> bool {
         let pane = self.the_pane_that_presses_most();
         let is_on_screen = !self.is_filled_by_one || pane.id == self.focused;

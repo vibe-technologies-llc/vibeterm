@@ -15,14 +15,10 @@ pub use tiling::{Seen, Tile, Tiled, Tiles};
 use vibeterm_config::CursorMotion;
 use vibeterm_core::Rgb;
 
-use crate::{
-    Along, Coming, Entrance, Glider, Icon, Moving, PaneId, Rect, Shape, Tint, Track, Working,
-    progress::Meter,
-};
+use crate::{Along, Coming, Entrance, Glider, Icon, Moving, PaneId, Rect, Shape, Tint};
 
 const A_STEP_AROUND: Duration = Duration::from_millis(45);
 const A_HOP: Duration = Duration::from_millis(1100);
-const A_FRAME_OF_WORK: Duration = Duration::from_millis(16);
 const LONGEST_STEP: f32 = 0.05;
 const FIRST_STEP: f32 = 0.008;
 const NEAR: f32 = 0.25;
@@ -60,12 +56,6 @@ struct Gliding {
 struct Glowing {
     strength: Spring,
     tint: Tint,
-    is_seen: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct Metered {
-    meter: Meter,
     is_seen: bool,
 }
 
@@ -125,7 +115,6 @@ pub struct Mover {
     tiling: Tiling,
     gliding: HashMap<Glider, Gliding>,
     glowing: HashMap<u64, Glowing>,
-    metered: HashMap<u64, Metered>,
     groups: HashMap<Entrance, Group>,
     here: HashSet<Entrance>,
     leaving: Vec<Leaving>,
@@ -256,9 +245,6 @@ impl Mover {
         self.glowing
             .values_mut()
             .for_each(|glowing| glowing.is_seen = false);
-        self.metered
-            .values_mut()
-            .for_each(|metered| metered.is_seen = false);
         self.part_with_those_gone(shapes.clone());
 
         let mut level = Level {
@@ -316,7 +302,6 @@ impl Mover {
         self.let_leave(None, now);
         self.gliding.retain(|_, gliding| gliding.is_seen);
         self.glowing.retain(|_, glowing| glowing.is_seen);
-        self.metered.retain(|_, metered| metered.is_seen);
         self.last = (self.wakes_at == Some(now)).then_some(now);
         self.wakes_at
     }
@@ -720,18 +705,6 @@ impl Mover {
                 }
             }
 
-            Moving::Work {
-                who,
-                track,
-                working,
-                tint,
-            } => {
-                let shapes = self.worked(*who, track, *working, *tint, now, is_still);
-
-                self.placed
-                    .extend(shapes.iter().flatten().map(|shape| by.applied(shape)));
-            }
-
             Moving::Hop {
                 stops,
                 tint,
@@ -973,37 +946,6 @@ impl Mover {
         (strength > 0.0).then_some(shown)
     }
 
-    fn worked(
-        &mut self,
-        who: u64,
-        track: &Track,
-        working: Working,
-        tint: Tint,
-        now: Instant,
-        is_still: bool,
-    ) -> Option<[Shape; 2]> {
-        let is_there = working != Working::Not;
-
-        if !is_there && !self.metered.contains_key(&who) {
-            return None;
-        }
-
-        let Metered { meter, is_seen } = self.metered.entry(who).or_default();
-
-        let is_moving = meter.go_on(working, tint, now, is_still);
-        let shapes = meter.drawn(track, now, is_still);
-
-        *is_seen = is_there || is_moving;
-
-        if is_moving && working == Working::Going {
-            self.wake_at(now + A_FRAME_OF_WORK);
-        } else if is_moving {
-            self.goes_on(now);
-        }
-
-        shapes
-    }
-
     fn hopped(&mut self, to: Rect, motion: CursorMotion, speed: f32, now: Instant) -> Rect {
         let step = self.step;
         let hopping = self.hopping.get_or_insert(Spring::resting(to.x));
@@ -1071,9 +1013,7 @@ mod tests {
     use vibeterm_core::Rgb;
 
     use super::{Moment, Mover, Seen, Stand, Tiles};
-    use crate::{
-        Along, Coming, Entrance, Glider, Measure, Moving, Rect, Shape, Tint, Track, Working,
-    };
+    use crate::{Along, Coming, Entrance, Glider, Moving, Rect, Shape, Tint};
 
     const FRAME: Duration = Duration::from_millis(16);
     const TINT: Tint = Tint::solid(Rgb::new(200, 0, 90));
@@ -1221,46 +1161,6 @@ mod tests {
         let (fills, moves) = watched.at(3, &[]);
 
         assert!(fills.is_empty() && !moves);
-    }
-
-    #[test]
-    fn work_told_is_filled_in_and_wakes_nothing_once_it_is_or_where_there_is_none() {
-        let mut watched = Watched::new();
-        let work = |who: u64, working: Working| {
-            Shape::Moving(Moving::Work {
-                who,
-                track: Track::over_a_pane(
-                    Rect::new(0.0, 0.0, 120.0, 40.0),
-                    10.0,
-                    false,
-                    &Measure::like(1.0, 8.0, 17.0),
-                ),
-                working,
-                tint: TINT,
-            })
-        };
-
-        assert_eq!(watched.at(1, &[work(1, Working::Not)]), (Vec::new(), false));
-
-        let told = [work(1, Working::Somewhat(50)), work(2, Working::Failed)];
-
-        assert!(watched.at(2, &told).1);
-
-        let (filled, moves) = (3..100)
-            .map(|frame| watched.at(frame, &told))
-            .last()
-            .unwrap();
-        let widths: Vec<f32> = filled.iter().map(|(rect, _)| rect.width).collect();
-
-        assert_eq!((widths, moves), (vec![100.0, 50.0, 100.0, 100.0], false));
-
-        let over = [work(1, Working::Not), work(2, Working::Not)];
-
-        assert!(watched.at(100, &over).1);
-        assert_eq!(
-            (101..200).map(|frame| watched.at(frame, &over)).last(),
-            Some((Vec::new(), false))
-        );
     }
 
     #[test]
