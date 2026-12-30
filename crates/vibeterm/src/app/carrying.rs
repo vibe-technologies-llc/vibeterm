@@ -20,6 +20,17 @@ pub struct Moved {
     pub(super) zoom: f32,
 }
 
+#[cfg(test)]
+impl Moved {
+    pub(crate) fn empty(tab: Tab) -> Self {
+        Self {
+            tab,
+            open: Vec::new(),
+            zoom: 1.0,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Grip {
     pub tab: TabId,
@@ -561,8 +572,12 @@ impl App {
             refused = self.house.hand_over(Box::new(moved), to, its);
         });
 
-        if let Some(moved) = refused {
+        if let Some((moved, its)) = refused {
             self.open_beside(moved, None);
+
+            for news in its {
+                self.hear(news);
+            }
         }
 
         for news in others {

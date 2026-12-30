@@ -265,22 +265,13 @@ impl House {
         }
     }
 
-    pub fn hand_over(&self, moved: Box<Moved>, to: WindowId, its: Vec<News>) -> Option<Box<Moved>> {
-        let mut kept = self.kept.lock();
-        let tab = moved.tab.clone();
-
-        let Some(room) = kept.rooms.get_mut(&to).filter(|room| !room.is_left) else {
-            return Some(moved);
-        };
-
-        room.tell(News::CameIn(moved));
-
-        for news in its {
-            room.tell(news);
-        }
-
-        kept.settle(&tab, to);
-        None
+    pub fn hand_over(
+        &self,
+        moved: Box<Moved>,
+        to: WindowId,
+        its: Vec<News>,
+    ) -> Option<(Box<Moved>, Vec<News>)> {
+        self.kept.lock().hand_over(moved, to, its)
     }
 
     pub fn address_of(&self, id: WindowId) -> Option<Address> {
@@ -378,6 +369,28 @@ impl House {
 }
 
 impl Kept {
+    fn hand_over(
+        &mut self,
+        moved: Box<Moved>,
+        to: WindowId,
+        its: Vec<News>,
+    ) -> Option<(Box<Moved>, Vec<News>)> {
+        let tab = moved.tab.clone();
+
+        let Some(room) = self.rooms.get_mut(&to).filter(|room| !room.is_left) else {
+            return Some((moved, its));
+        };
+
+        room.tell(News::CameIn(moved));
+
+        for news in its {
+            room.tell(news);
+        }
+
+        self.settle(&tab, to);
+        None
+    }
+
     fn settle(&mut self, tab: &Tab, home: WindowId) {
         for pane in tab.panes() {
             self.homes.insert(pane.id, home);
@@ -391,5 +404,88 @@ impl Room {
             Some(address) => address.herald.tell(news),
             None => self.waiting.push(news),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vibeterm_ui::{Pane, Tab};
+
+    use super::{Kept, Room, WindowId};
+    use crate::{app::Moved, news::News};
+
+    #[test]
+    fn a_refused_hand_over_gives_back_the_moved_tab_and_its_news_in_order() {
+        let to = WindowId::from_raw(1);
+        let tab = Tab::of(Pane::new("shell".to_owned()));
+        let pane = tab.focused();
+        let moved = Box::new(Moved::empty(tab.clone()));
+        let its = vec![
+            News::HidesInput(pane),
+            News::Ended {
+                pane,
+                code: Some(0),
+            },
+        ];
+
+        let mut kept = Kept::default();
+
+        kept.rooms.insert(
+            to,
+            Room {
+                is_left: true,
+                ..Room::default()
+            },
+        );
+
+        let (returned, returned_news) = kept.hand_over(moved, to, its).unwrap();
+
+        assert_eq!(returned.tab.id, tab.id);
+        assert_eq!(returned_news.len(), 2);
+        assert!(matches!(returned_news[0], News::HidesInput(id) if id == pane));
+        assert!(matches!(
+            returned_news[1],
+            News::Ended {
+                pane: id,
+                code: Some(0),
+            } if id == pane
+        ));
+        assert!(kept.rooms[&to].waiting.is_empty());
+        assert!(!kept.homes.contains_key(&pane));
+    }
+
+    #[test]
+    fn an_accepted_hand_over_delivers_the_tab_then_its_news_in_order() {
+        let to = WindowId::from_raw(2);
+        let tab = Tab::of(Pane::new("shell".to_owned()));
+        let pane = tab.focused();
+        let moved = Box::new(Moved::empty(tab.clone()));
+        let its = vec![
+            News::HidesInput(pane),
+            News::Ended {
+                pane,
+                code: Some(7),
+            },
+        ];
+
+        let mut kept = Kept::default();
+
+        kept.rooms.insert(to, Room::default());
+
+        assert!(kept.hand_over(moved, to, its).is_none());
+        assert_eq!(kept.homes.get(&pane), Some(&to));
+
+        let waiting = &kept.rooms[&to].waiting;
+
+        assert_eq!(waiting.len(), 3);
+        assert!(matches!(&waiting[0], News::CameIn(came) if came.tab.id == tab.id));
+        assert!(matches!(waiting[1], News::HidesInput(id) if id == pane));
+        assert!(matches!(
+            waiting[2],
+            News::Ended {
+                pane: id,
+                code: Some(7),
+            } if id == pane
+        ));
     }
 }
