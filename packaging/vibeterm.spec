@@ -35,7 +35,7 @@ coding harnesses ask for.
 %build
 export RUSTFLAGS="-C target-cpu=%{rust_baseline}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}"
-cargo build --locked --release --package vibeterm
+sh packaging/trained.sh cargo build --locked --release --package vibeterm
 
 %install
 sh packaging/install.sh "${CARGO_TARGET_DIR:-target}/release" %{buildroot} usr/share/licenses/%{name}

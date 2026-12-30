@@ -14,7 +14,7 @@ if [ "$machine" = x86_64 ]; then
     export RUSTFLAGS="-C target-cpu=x86-64-v3"
 fi
 
-cargo build --locked --release --package vibeterm
+sh packaging/trained.sh cargo build --locked --release --package vibeterm
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

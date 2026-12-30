@@ -40,11 +40,8 @@ built and installed in a container by hand; the workflows that do it have not ru
 - [S] ARM64 builds of the same packages.
 - [S] The Flatpak on Flathub. The crates are listed beside the manifest and the build was tried without a network, by hand
   in a container; `flatpak-builder` itself has not run it since, and nothing was submitted.
-- [M] Profile-guided builds for every package and for an install from source: built once to measure, trained, and
-  built again by what was seen, in one script the recipes share. What it trains on needs no window: the recorded sessions
-  and the text of the parser's bench, and frames drawn off screen where there is a Vulkan device. It needs `llvm-profdata`
-  of the compiler's own LLVM, and a build without it goes on as now. Kept only if the bench and `vibeterm latency` say it is
-  faster.
+- [S] The Nix flake built by `packaging/trained.sh` as the other recipes are: its sandbox needs a software Vulkan driver, a
+  font and the `llvm-profdata` of its compiler. And whether the Flatpak's sandbox has them, or goes on without a profile.
 - [S] A screen reader tried with the Flatpak, whose permissions do not name the accessibility bus.
 - [M] The first release, 0.1.0. From then on settings and theme files are migrated, never broken.
 

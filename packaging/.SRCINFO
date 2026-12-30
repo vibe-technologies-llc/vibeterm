@@ -9,6 +9,7 @@ pkgbase = vibeterm-git
 	checkdepends = cargo-nextest
 	makedepends = cargo
 	makedepends = git
+	makedepends = llvm
 	makedepends = pkgconf
 	makedepends = shader-slang
 	depends = glibc

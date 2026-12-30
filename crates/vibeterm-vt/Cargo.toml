@@ -21,6 +21,10 @@ harness = false
 name = "parsing"
 harness = false
 
+[[bench]]
+name = "picturing"
+harness = false
+
 [dependencies]
 regex.workspace = true
 simdutf8.workspace = true

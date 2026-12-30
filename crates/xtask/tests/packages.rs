@@ -7,6 +7,15 @@ const DECLARED_IN: [(&str, &str); 3] = [
     ("packaging/release/PKGBUILD", "_version="),
     ("packaging/release/bin/PKGBUILD", "_version="),
 ];
+const BUILT_BY: [&str; 6] = [
+    "packaging/PKGBUILD",
+    "packaging/release/PKGBUILD",
+    "packaging/vibeterm.spec",
+    "packaging/deb/build.sh",
+    "packaging/tarball.sh",
+    "packaging/flatpak/org.vibeterm.Vibeterm.yml",
+];
+const TRAINED: &str = "sh packaging/trained.sh cargo build ";
 const METAINFO: &str = "packaging/org.vibeterm.Vibeterm.metainfo.xml";
 
 fn declared(text: &str, after: &str) -> Option<String> {
@@ -35,6 +44,15 @@ fn released(metainfo: &str) -> Option<String> {
     None
 }
 
+fn is_trained(recipe: &str) -> bool {
+    let mut builds = recipe
+        .lines()
+        .filter(|line| line.contains("cargo build "))
+        .peekable();
+
+    builds.peek().is_some() && builds.all(|line| line.contains(TRAINED))
+}
+
 fn read(path: &str) -> String {
     source::read(&crate::root().join(Path::new(path))).expect("a file of the packages")
 }
@@ -52,6 +70,25 @@ fn every_package_is_of_the_version_the_workspace_says() {
         Some(&said),
         "{METAINFO}"
     );
+}
+
+#[test]
+fn every_recipe_builds_by_a_profile() {
+    for path in BUILT_BY {
+        assert!(is_trained(&read(path)), "{path}");
+    }
+}
+
+#[test]
+fn a_recipe_with_a_build_of_its_own_or_with_none_is_told_apart() {
+    assert!(is_trained(
+        "  sh packaging/trained.sh cargo build --release\n"
+    ));
+    assert!(!is_trained("cargo build --release\n"));
+    assert!(!is_trained(
+        "sh packaging/trained.sh cargo build --release\ncargo build --release\n"
+    ));
+    assert!(!is_trained("make\n"));
 }
 
 #[test]

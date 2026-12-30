@@ -32,8 +32,12 @@ shaders (Arch has it as `shader-slang`), libwayland with its headers, and a Vulk
 To install it for yourself, built for the processor you have:
 
 ```sh
-cargo install --locked --path crates/vibeterm
+sh packaging/trained.sh cargo install --locked --path crates/vibeterm
 ```
+
+`packaging/trained.sh` first builds vibeterm once to see which of its code runs most, then runs the command it is given with
+what it saw, which makes for a faster program and a build some two and a half times as long. It needs a Vulkan device
+and `llvm-profdata` (rustup's `llvm-tools`) and says so where it goes on without. The `cargo install` alone works as well.
 
 Or run it from the tree:
 

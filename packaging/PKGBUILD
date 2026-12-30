@@ -8,7 +8,7 @@ url='https://github.com/vibe-technologies-llc/vibeterm'
 license=('AGPL-3.0-or-later')
 depends=('glibc' 'hicolor-icon-theme' 'libgcc' 'ttf-font' 'vulkan-driver' 'vulkan-icd-loader'
          'wayland')
-makedepends=('cargo' 'git' 'pkgconf' 'shader-slang')
+makedepends=('cargo' 'git' 'llvm' 'pkgconf' 'shader-slang')
 checkdepends=('cargo-nextest')
 optdepends=('noto-fonts-emoji: emoji in colour'
             'xdg-utils: opening links')
@@ -36,13 +36,13 @@ build() {
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   export RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=native"
-  cargo build --frozen --release --package vibeterm
+  sh packaging/trained.sh cargo build --frozen --release --package vibeterm
 }
 
 check() {
   cd "$_pkgname"
   export RUSTUP_TOOLCHAIN=stable
-  export CARGO_TARGET_DIR=target
+  export CARGO_TARGET_DIR=target/checked
   export RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=native"
   cargo nextest run --frozen --release --workspace \
     --exclude xtask --exclude vibeterm-vk --exclude vibeterm-font

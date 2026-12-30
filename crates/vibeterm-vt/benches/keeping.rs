@@ -64,7 +64,7 @@ const fn sized(columns: u16, rows: u16) -> GridSize {
     }
 }
 
-fn main() {
+pub fn main() {
     let wanted = env::args().skip(1).find(|said| !said.starts_with("--"));
     let source = fs::read_to_string("src/terminal/control.rs").expect("a source file");
     let coloured: String = source

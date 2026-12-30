@@ -78,6 +78,19 @@ handed to others is built for a baseline.
   environment, and needs the permission that takes. So it is a way to install vibeterm and no sandbox around a
   shell. The host makes the terminal the program's own, which a program that already has one could not be given. What
   runs in it cannot be looked up, so the folder and the title are those the shell says.
+- **Every recipe but the flake builds through `packaging/trained.sh`**, which runs the cargo command it is given, `cargo install`
+  too, with a profile of what the program does most. It builds the example `training` of the binary's crate to count, runs
+  it and merges what it saw. Without an `llvm-profdata` of the compiler's own LLVM, a Vulkan device or a font it says so and
+  builds as ever. A profile newer than what was trained is used again, so a DEB and a tarball train once.
+  - **`training` is an example and not a bench**, since a bench is built to unwind and with the features of the tests, and
+    a profile fits only the same crates built the same way.
+  - **It runs the benches themselves**, so what matters has a bench. **All of it or nothing**: code that is linked and
+    never runs in training is taken for cold and built small, which made a PNG a fifth slower before pictures were in it.
+  - `check()` of `PKGBUILD` has a build folder of its own, or its tests would put an untrained program in the place of
+    the one that is packaged.
+  - What it gave on 2026-12-30, built for `x86-64-v3`: the parser 6 to 16 %, a full scrollback searched, copied and wrapped 14 to
+    46 %, a frame up to 14 %, sixels 22 %; through a window, a harness 440 to 465 MB a second and many languages 390
+    to 470. The quickest key went from 1.7 to 1.2 ms; the median is the refresh. The program is 4 % smaller.
 - **The version is said once**, in the root manifest. A test holds the recipes and the AppStream metainfo to it, and a tag that disagrees
   is refused.
 - `packages.yml` builds each, lints it, installs it in a clean container and runs it. `release.yml` does the

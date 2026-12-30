@@ -39,14 +39,15 @@ struct Stand {
     size: (u32, u32),
 }
 
-fn main() {
+pub fn main() {
     let wanted = env::args().skip(1).find(|said| !said.starts_with("--"));
-    let fonts = Arc::new(Fonts::installed());
 
-    if fonts.monospace().is_err() || opened().is_none() {
+    if !can_draw() {
         println!("nothing to draw with");
         return;
     }
+
+    let fonts = Arc::new(Fonts::installed());
 
     for sample in samples().into_iter().filter(|sample| {
         wanted
@@ -57,6 +58,10 @@ fn main() {
             println!("{}: {:.1} µs a frame", sample.name, stand.pace_of(&sample));
         }
     }
+}
+
+pub fn can_draw() -> bool {
+    Fonts::installed().monospace().is_ok() && opened().is_some()
 }
 
 fn opened() -> Option<Painter> {

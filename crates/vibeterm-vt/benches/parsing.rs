@@ -20,7 +20,7 @@ const CELL: CellSize = CellSize {
     height: NonZeroU32::new(20).unwrap(),
 };
 
-fn main() {
+pub fn main() {
     let recorded = fs::read("tests/recorded/claude-code.bytes").expect("a recorded session");
     let source = fs::read_to_string("src/terminal/control.rs")
         .expect("a source file")

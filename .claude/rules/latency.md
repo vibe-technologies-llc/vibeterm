@@ -131,5 +131,6 @@ letter shown costs its font's 16 MB.
 - `cargo bench -p vibeterm-vt`: the parser and the screen over a recorded session, source code and
   coloured text, in bytes a second, or over the files it is given.
 - `cargo bench -p vibeterm-vt --bench keeping`: what is done with a full scrollback, as a change of width and a search.
+- `cargo bench -p vibeterm-vt --bench picturing`: a picture from the bytes a program sends to its pixels.
 - `cargo bench -p vibeterm-render`: what a frame costs the processor, off screen, from the look at the terminal to the
   frame handed to the driver. `VIBETERM_GPU` names another device.
