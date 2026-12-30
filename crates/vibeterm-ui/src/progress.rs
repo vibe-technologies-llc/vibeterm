@@ -22,12 +22,18 @@ pub struct Track {
 
 impl Track {
     pub fn of(body: Rect, measure: &Measure) -> Self {
+        let height = measure.of(2.0).max(2.0).round();
+        let aside = measure.of(10.0).round();
+        let below = measure.of(3.0).round();
+
         Self {
-            rect: Rect {
-                height: measure.of(3.0).max(2.0),
-                ..body
-            },
-            radius: 0.0,
+            rect: Rect::new(
+                body.x + aside,
+                body.bottom() - below - height,
+                (body.width - 2.0 * aside).max(0.0),
+                height,
+            ),
+            radius: height / 2.0,
         }
     }
 
@@ -231,8 +237,9 @@ mod tests {
             .unwrap();
 
         assert!(!last.is_moving);
-        assert_eq!(last.shapes[1].0.width, 400.0);
-        assert_eq!(last.shapes[1].0.y, 40.0);
+        assert_eq!(last.shapes[1].0.width, last.shapes[0].0.width / 2.0);
+        assert!(last.shapes[1].0.bottom() <= WITHIN.bottom());
+        assert!(last.shapes[1].0.y > WITHIN.bottom() - 8.0);
     }
 
     #[test]
@@ -263,6 +270,6 @@ mod tests {
         let shown = drawn(&mut meter, Working::Going, Instant::now(), true);
 
         assert!(!shown.is_moving);
-        assert_eq!(shown.shapes[1].0.width, 800.0);
+        assert_eq!(shown.shapes[1].0, shown.shapes[0].0);
     }
 }

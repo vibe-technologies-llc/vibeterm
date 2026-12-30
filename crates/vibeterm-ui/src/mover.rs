@@ -15,9 +15,9 @@ pub use tiling::{Seen, Tile, Tiled, Tiles};
 use vibeterm_config::CursorMotion;
 use vibeterm_core::Rgb;
 
-use crate::{Along, Coming, Entrance, Glider, Moving, PaneId, Rect, Shape, Tint};
+use crate::{Along, Coming, Entrance, Glider, Icon, Moving, PaneId, Rect, Shape, Tint};
 
-const A_STEP_AROUND: Duration = Duration::from_millis(300);
+const A_STEP_AROUND: Duration = Duration::from_millis(45);
 const A_HOP: Duration = Duration::from_millis(1100);
 const LONGEST_STEP: f32 = 0.05;
 const FIRST_STEP: f32 = 0.008;
@@ -27,7 +27,7 @@ const LIGHTS_UP: f32 = 54.0;
 const LEADS: f32 = 1.55;
 const FOLLOWS: f32 = 0.8;
 const DEEP: f32 = 1e5;
-const RESTING_SQUARE: f32 = 0.3;
+pub(crate) const FAINT_RING: f32 = 0.25;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stand {
@@ -601,6 +601,7 @@ impl Mover {
                 tint,
                 behind,
                 radius,
+                foot,
                 is_held,
             } => {
                 let shown = self.stretched(*who, *rect, *is_held, level, now);
@@ -610,6 +611,7 @@ impl Mover {
                     by.tint(*tint),
                     by.tint(Tint::solid(*behind)),
                     *radius,
+                    *foot,
                 );
             }
 
@@ -678,24 +680,28 @@ impl Mover {
                 ]);
             }
 
-            Moving::Drain {
-                rect,
-                tint,
-                from,
-                until,
-            } => self.drain(by.rect(*rect), by.tint(*tint), (*from, *until), moment),
+            Moving::Orbit { rect, tint, behind } => {
+                const STEPS: u8 = 24;
+                const LENGTH: u8 = 14;
 
-            Moving::Orbit { rect, tint } => {
                 let step = self.step_of(began, now, A_STEP_AROUND, is_still);
+                let from = (step % usize::from(STEPS)) as u8 * (Icon::PARTS_OF_A_RING / STEPS);
 
-                for (place, square) in (0..).zip(squares(by.rect(*rect))) {
-                    let is_lit = is_still || place == step % 4;
-                    let opacity = if is_lit { 1.0 } else { RESTING_SQUARE };
-
-                    self.placed.push(Shape::Fill {
-                        rect: square,
+                for (icon, opacity) in [
+                    (Icon::RING, FAINT_RING),
+                    (
+                        Icon::Arc {
+                            from,
+                            length: LENGTH,
+                        },
+                        1.0,
+                    ),
+                ] {
+                    self.placed.push(Shape::Icon {
+                        rect: by.rect(*rect),
+                        icon,
                         tint: by.tint(*tint).faded(opacity),
-                        radius: (square.width / 5.0).round(),
+                        behind: *behind,
                     });
                 }
             }
@@ -723,21 +729,28 @@ impl Mover {
         }
     }
 
-    fn join_to_what_is_below(&mut self, rect: Rect, tint: Tint, behind: Tint, radius: f32) {
+    fn join_to_what_is_below(
+        &mut self,
+        rect: Rect,
+        tint: Tint,
+        behind: Tint,
+        radius: f32,
+        reach: f32,
+    ) {
         let foot = Rect {
-            y: rect.bottom() - radius,
-            width: radius,
-            height: radius,
+            y: rect.bottom() - reach,
+            width: reach,
+            height: reach,
             ..rect
         };
         let rounded = Rect {
-            y: rect.bottom() - 2.0 * radius,
-            width: 2.0 * radius,
-            height: 2.0 * radius,
+            y: rect.bottom() - 2.0 * reach,
+            width: 2.0 * reach,
+            height: 2.0 * reach,
             ..rect
         };
         let feet = [
-            (rect.x - radius, rect.x - 2.0 * radius),
+            (rect.x - reach, rect.x - 2.0 * reach),
             (rect.right(), rect.right()),
         ];
 
@@ -753,7 +766,7 @@ impl Mover {
                     ..rounded
                 },
                 tint: behind,
-                radius,
+                radius: reach,
             });
         }
 
@@ -897,30 +910,6 @@ impl Mover {
         }
     }
 
-    fn drain(
-        &mut self,
-        rect: Rect,
-        tint: Tint,
-        (from, until): (Instant, Instant),
-        moment: &Moment,
-    ) {
-        if moment.is_still || moment.now >= until {
-            return;
-        }
-
-        let whole = until.saturating_duration_since(from);
-        let left = until - moment.now;
-
-        let width = (rect.width * left.as_secs_f32() / whole.as_secs_f32()).floor();
-
-        self.placed.push(Shape::Fill {
-            rect: Rect { width, ..rect },
-            tint,
-            radius: rect.height / 2.0,
-        });
-        self.wake_at(moment.now + whole.div_f32(rect.width.max(1.0)));
-    }
-
     fn glowed(&mut self, who: u64, tint: Tint, is_on: bool, now: Instant) -> Option<Tint> {
         if !is_on && !self.glowing.contains_key(&who) {
             return None;
@@ -1016,20 +1005,6 @@ fn narrowed(rect: Option<Rect>, outer: Option<Rect>) -> Option<Rect> {
         (Some(rect), Some(outer)) => Some(rect.shared_with(&outer)),
         (rect, outer) => rect.or(outer),
     }
-}
-
-fn squares(within: Rect) -> [Rect; 4] {
-    let side = (within.width * 5.0 / 14.0).round();
-    let far = within.width - side - (within.width / 14.0).round();
-    let near = (within.width / 14.0).round();
-    let square = |x: f32, y: f32| Rect::new(within.x + x, within.y + y, side, side);
-
-    [
-        square(near, near),
-        square(far, near),
-        square(far, far),
-        square(near, far),
-    ]
 }
 
 #[cfg(test)]
@@ -1165,6 +1140,7 @@ mod tests {
                 Shape::Moving(Moving::Orbit {
                     rect: around,
                     tint: TINT,
+                    behind: Rgb::new(0, 0, 0),
                 }),
                 Shape::Moving(Moving::Glow {
                     who: 1,
@@ -1182,7 +1158,7 @@ mod tests {
         let (fills, moves) = watched.at(2, &shapes(300.0));
 
         assert_eq!(fills[0], (Rect::new(300.0, 5.0, 100.0, 26.0), 1.0));
-        assert_eq!(fills.len(), 6);
+        assert_eq!(fills.len(), 2);
         assert!(!moves);
 
         let (fills, moves) = watched.at(3, &[]);

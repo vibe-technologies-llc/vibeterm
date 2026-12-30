@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Instant};
+use std::sync::Arc;
 
 use vibeterm_config::{CursorMotion, CursorSpeed};
 use vibeterm_core::Rgb;
@@ -66,6 +66,7 @@ pub enum Icon {
     Scroll,
     Restart,
     Fetch,
+    Arc { from: u8, length: u8 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -99,6 +100,7 @@ pub enum Along {
 pub enum Entrance {
     Settings,
     SettingsTab,
+    GroundOfTheSettings,
     Page(u64),
     Question,
     Rename,
@@ -108,6 +110,9 @@ pub enum Entrance {
     Message,
     Address,
     Tab(TabId),
+    GroundOfATab(TabId),
+    MarkOfATab(TabId),
+    MarkOfTheSettings,
     OpenTab,
     Pane(PaneId),
     PaneEdge(PaneId),
@@ -129,6 +134,23 @@ pub struct Coming {
     pub fades: bool,
     pub is_held: bool,
     pub is_there: bool,
+}
+
+impl Icon {
+    pub const PARTS_OF_A_RING: u8 = 48;
+    pub const RING: Self = Self::Arc {
+        from: 0,
+        length: Self::PARTS_OF_A_RING,
+    };
+
+    pub fn share_of_a_ring(percent: u8) -> Self {
+        let parts = u16::from(percent.min(100)) * u16::from(Self::PARTS_OF_A_RING);
+
+        Self::Arc {
+            from: 0,
+            length: parts.div_ceil(100) as u8,
+        }
+    }
 }
 
 impl Coming {
@@ -200,6 +222,7 @@ pub enum Moving {
         tint: Tint,
         behind: Rgb,
         radius: f32,
+        foot: f32,
         is_held: bool,
     },
     Ring {
@@ -219,6 +242,7 @@ pub enum Moving {
     Orbit {
         rect: Rect,
         tint: Tint,
+        behind: Rgb,
     },
     Card {
         who: Glider,
@@ -230,12 +254,6 @@ pub enum Moving {
         reach: f32,
     },
     ClipTo(Glider),
-    Drain {
-        rect: Rect,
-        tint: Tint,
-        from: Instant,
-        until: Instant,
-    },
     Hop {
         stops: Vec<Rect>,
         tint: Tint,

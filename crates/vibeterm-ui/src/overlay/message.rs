@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use super::Room;
-use crate::{Entrance, Ink, Moving, Rect, Sketch, Tint, geometry::longest};
+use crate::{Entrance, Ink, Rect, Sketch, geometry::longest};
 
 const LASTS: Duration = Duration::from_secs(6);
 const BRIEF_ONE_LASTS: Duration = Duration::from_millis(700);
@@ -12,7 +12,6 @@ const FROM_THE_EDGE: f32 = 14.0;
 pub struct Message {
     pub text: String,
     pub until: Instant,
-    pub drains_from: Option<Instant>,
 }
 
 impl Message {
@@ -20,7 +19,6 @@ impl Message {
         Self {
             text: text.to_owned(),
             until: now + LASTS,
-            drains_from: None,
         }
     }
 
@@ -81,23 +79,6 @@ impl Message {
         let card = Rect::new(left.round(), top.round(), width, tall);
 
         on.card(card, wear.raised, on.of(9.0));
-
-        if let Some(from) = self.drains_from {
-            let aside = on.of(9.0);
-            let line = Rect {
-                x: card.x + aside,
-                y: card.bottom() - on.of(4.0),
-                width: card.width - 2.0 * aside,
-                height: on.of(2.0).max(1.0),
-            };
-
-            on.moving(Moving::Drain {
-                rect: line,
-                tint: Tint::solid(wear.accent),
-                from,
-                until: self.until,
-            });
-        }
 
         let top = card.y + ((card.height - height) / 2.0).round();
 

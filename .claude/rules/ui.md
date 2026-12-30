@@ -47,7 +47,7 @@ paths:
   always shows what closes it. A tab dragged is under the pointer (`Chrome::hold`) and the others make way.
 - **The focused tab is the terminal's own ground**, joined to it in one shape (`Moving::Joined`), and the
   others are as the settings say (`TabStyle`): each on a ground of its own, or words on the strip with a line between two of
-  them (`draw_what_parts`). The line is within its tab, since what moves with a tab is cut at its sides. A split tab shows its panes as a map, each in the colour of its state.
+  them (`draw_what_parts`). On grounds the shape does not go from tab to tab, which would have it cross those between: it fades in where it is wanted (`MarkOfATab`), over the grounds and under the names. The line is within its tab, since what moves with a tab is cut at its sides. A split tab shows its panes as a map, each in the colour of its state.
 - **The `Palette` finds everything by typing**: actions with their chords, tabs, themes, which are tried on as the
   keys pass them and never by the pointer, and settings. A switch is turned there and then; any other setting opens where it is set.
   Its rows come one after another only as it opens. From then on they are one list (`Entrance::List`), scrolled by pixels with
@@ -114,7 +114,8 @@ paths:
   nothing at all while nobody listens.
 - **What an input method composes is shown where the keys go** (`Sketch::composing`), in a field of the interface as in
   the terminal, and its candidates are asked for there (`Sketch::typed_at`).
-- **Letters are centred by their capitals** (`Letters::top_within`), on whole pixels, in every control.
+- **Letters are centred by their capitals** (`Letters::top_within`), on whole pixels, in every control. A sign beside
+  them has its middle where theirs is (`beside_the_letters`): its side is even or odd as their height is, or it would be half a pixel off.
 - **What moves says so and does not move itself** (`Moving`). The interface is drawn only when it changes; the
   `Mover`, in the render thread, puts the moving shapes where they are at each frame and says when it needs
   the next.
@@ -134,5 +135,5 @@ paths:
   sweep, for a frame every sixteen milliseconds.
 - **Motion is short, never in the way of a key** (`latency.md`), can be turned off, and is none where the desktop
   asks for less (`IsStill`).
-- **Work is shown along an edge of the screen** by a `Meter`, on its `Track`: filled as
+- **Work is shown by a ring on the tab** (`Icon::Arc`), filled as far as it is or going round, **and at the foot of the screen**, where it parts no tab from its terminal, by a `Meter`, on its `Track`: filled as
   far as it is, sweeping where no share is known, red where it failed, amber where it waits for the person.

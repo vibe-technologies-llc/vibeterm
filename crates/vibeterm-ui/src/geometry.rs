@@ -124,6 +124,22 @@ impl Letters {
 }
 
 impl Measure {
+    pub fn beside_the_letters(&self, within: Rect, side: f32) -> Rect {
+        let capital = self.plain.capital;
+        let side = self.of(side);
+
+        let side = side - (side - capital).rem_euclid(2.0);
+
+        let above = ((within.height - capital) / 2.0).floor();
+
+        Rect::new(
+            (within.x + (within.width - side) / 2.0).round(),
+            within.y.round() + above + (capital - side) / 2.0,
+            side,
+            side,
+        )
+    }
+
     pub fn like(scale: f32, width: f32, height: f32) -> Self {
         let letters = |share: f32| Letters::like((width * share).round(), (height * share).round());
 
@@ -280,6 +296,35 @@ pub mod tests {
 
     fn measure() -> Measure {
         Measure::like(1.0, 10.0, 20.0)
+    }
+
+    #[test]
+    fn a_sign_has_its_middle_where_the_capitals_beside_it_have_theirs() {
+        for (scale, height) in [
+            (1.0, 16.0),
+            (1.0, 17.0),
+            (1.25, 21.0),
+            (1.5, 25.0),
+            (2.0, 34.0),
+        ] {
+            let measure = Measure::like(scale, 8.0, height);
+            let letters = &measure.plain;
+
+            for within in [
+                Rect::new(3.0, 6.0, 40.0, 32.0),
+                Rect::new(3.0, 5.0, 41.0, 37.0),
+            ] {
+                let top = letters.top_within(within.y, within.height);
+                let middle = top + letters.baseline - letters.capital / 2.0;
+
+                for side in [5.0, 11.0, 14.0, 16.0, 18.0] {
+                    let sign = measure.beside_the_letters(within, side);
+
+                    assert_eq!(sign.y + sign.height / 2.0, middle, "{scale} {side}");
+                    assert_eq!(sign.y.fract(), 0.0, "{scale} {side}");
+                }
+            }
+        }
     }
 
     #[test]

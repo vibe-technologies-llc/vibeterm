@@ -6,11 +6,13 @@ use vibeterm_core::Rgb;
 
 use crate::{
     Coming, Entrance, Host, Icon, Ink, Measure, Moving, Rect, Size, Sketch, State, Tab, TabId,
-    Tabs, Tint, Wear, mixed,
+    Tabs, Tint, Wear, mixed, mover::FAINT_RING,
 };
 
 const ICON: f32 = 14.0;
 const STATE: f32 = 16.0;
+const RING: f32 = 16.0;
+const CROSS: f32 = 11.0;
 const CHIP: f32 = 18.0;
 const CHIP_ASIDE: f32 = 6.0;
 const WIDEST_CHIP: f32 = 120.0;
@@ -187,42 +189,49 @@ impl Chrome {
         &self,
         seen: &Seen<'_>,
         on: &mut Sketch<'_>,
-        lens: impl Fn(Rect, bool, &mut Sketch<'_>),
+        ground: impl Fn(&Tab, &Placed, &mut Sketch<'_>),
+        lens: impl Fn(Option<&Placed>, Rect, bool, &mut Sketch<'_>),
         draw: impl Fn(usize, &Tab, &Placed, &mut Sketch<'_>),
     ) {
         let focused = self
             .placed(seen.tabs)
             .find(|(tab, _)| seen.is_focused(tab))
-            .map(|(_, placed)| (placed.rect, self.is_held(placed)))
-            .or(self.settings.map(|settings| (settings.rect, false)));
+            .map(|(_, placed)| (Some(placed), placed.rect, self.is_held(placed)))
+            .or(self.settings.map(|settings| (None, settings.rect, false)));
         let draw_all = |is_held: bool, on: &mut Sketch<'_>| {
             for (place, (tab, placed)) in self.placed(seen.tabs).enumerate() {
                 if self.is_held(placed) == is_held {
-                    self.carry(placed, on);
+                    self.carry(Entrance::Tab(tab.id), placed, on);
                     draw(place, tab, placed, on);
                     on.entered();
                 }
             }
         };
 
+        for (tab, placed) in self.placed(seen.tabs) {
+            self.carry(Entrance::GroundOfATab(tab.id), placed, on);
+            ground(tab, placed, on);
+            on.entered();
+        }
+
         if self.held.is_some() {
             draw_all(false, on);
         }
 
-        if let Some((rect, is_held)) = focused {
-            lens(rect, is_held, on);
+        if let Some((placed, rect, is_held)) = focused {
+            lens(placed, rect, is_held, on);
         }
 
         draw_all(self.held.is_some(), on);
     }
 
-    fn carry(&self, placed: &Placed, on: &mut Sketch<'_>) {
+    fn carry(&self, who: Entrance, placed: &Placed, on: &mut Sketch<'_>) {
         let is_held = self.is_held(placed);
         let at = (placed.rect.x, placed.rect.y);
 
         on.come(Coming {
             is_held,
-            ..Coming::from(Entrance::Tab(placed.id), (0.0, 0.0))
+            ..Coming::from(who, (0.0, 0.0))
                 .at(at)
                 .unfolding(placed.rect.width)
         });
@@ -340,28 +349,48 @@ fn draw_button(
 
 pub(crate) fn draw_state(state: State, at: Rect, behind: Rgb, on: &mut Sketch<'_>) {
     let wear = *on.wear;
-    let rect = at.centered(on.of(STATE), on.of(STATE));
+    let beside = |side: f32, on: &Sketch<'_>| on.measure.beside_the_letters(at, side);
 
     match state {
-        State::Working | State::Running(_) => {
-            let side = on.of(14.0);
+        State::Working => {
+            let rect = beside(RING, on);
 
             on.moving(Moving::Orbit {
-                rect: rect.centered(side, side),
+                rect,
                 tint: Tint::solid(wear.accent_ink),
+                behind,
             });
         }
 
+        State::Running(percent) => {
+            let rect = beside(RING, on);
+            let faint = mixed(behind, wear.accent_ink, FAINT_RING);
+
+            on.icon(rect, Icon::RING, faint, behind);
+            on.icon(
+                rect,
+                Icon::share_of_a_ring(percent),
+                wear.accent_ink,
+                behind,
+            );
+        }
+
         State::Waiting => {
+            let rect = beside(STATE, on);
+
             on.fill(rect, wear.warning, on.of(4.0));
             on.middle(rect, "?", Ink::of(wear.ground, wear.warning).small().bold());
         }
 
-        State::Done => on.icon_within(rect, 14.0, Icon::Check, wear.success, behind),
-        State::Failed => on.icon_within(rect, 14.0, Icon::Close, wear.danger, behind),
-        State::Called => on.dot(rect, 7.0, wear.accent),
-        State::Idle => on.dot(rect, 5.0, mixed(behind, wear.faint, 0.6)),
+        State::Done => on.icon(beside(ICON, on), Icon::Check, wear.success, behind),
+        State::Failed => on.icon(beside(ICON, on), Icon::Close, wear.danger, behind),
+        State::Called => draw_dot(beside(7.0, on), wear.accent, on),
+        State::Idle => draw_dot(beside(5.0, on), mixed(behind, wear.faint, 0.6), on),
     }
+}
+
+fn draw_dot(dot: Rect, colour: Rgb, on: &mut Sketch<'_>) {
+    on.fill(dot, colour, dot.width / 2.0);
 }
 
 pub(crate) fn width_of_a_host(host: &Host, measure: &Measure) -> f32 {
@@ -396,7 +425,12 @@ fn draw_closing(part: Part, closing: Rect, behind: Rgb, seen: &Seen<'_>, on: &mu
     let behind = if is_pointed { on.wear.off } else { behind };
 
     on.glow(part, closing, behind, on.of(5.0), is_pointed);
-    on.icon_within(closing, 11.0, Icon::Close, on.wear.text, behind);
+    on.icon(
+        on.measure.beside_the_letters(closing, CROSS),
+        Icon::Close,
+        on.wear.text,
+        behind,
+    );
 }
 
 fn colour_of(state: State, wear: &Wear) -> Rgb {
@@ -887,6 +921,41 @@ mod tests {
         }
 
         assert_ne!(wear.raised, wear.bar);
+    }
+
+    #[test]
+    fn what_marks_the_focused_tab_goes_over_the_grounds_and_under_the_names() {
+        let catalog = Catalog::shipped();
+        let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
+        let measure = measure();
+        let tabs = many(4);
+        let look = ChromeLook {
+            has_the_settings: true,
+            ..LOOK
+        };
+
+        let chrome = chrome(&tabs, WINDOW, look);
+        let mut sketch = Sketch::new(&wear, &measure);
+
+        chrome.draw(&tabs, None, look, &mut sketch);
+
+        let places = |is_wanted: fn(&Shape) -> bool| -> Vec<usize> {
+            sketch
+                .shapes
+                .iter()
+                .enumerate()
+                .filter(|(_, shape)| is_wanted(shape))
+                .map(|(place, _)| place)
+                .collect()
+        };
+        let marks = places(|shape| matches!(shape, Shape::Moving(Moving::Joined { .. })));
+        let grounds =
+            places(|shape| matches!(shape, Shape::Moving(Moving::Glow { is_on: true, .. })));
+        let names = places(|shape| matches!(shape, Shape::Text { .. }));
+
+        assert_eq!((marks.len(), grounds.len()), (1, 4));
+        assert!(grounds.iter().all(|ground| *ground < marks[0]));
+        assert!(names.iter().all(|name| *name > marks[0]));
     }
 
     #[test]

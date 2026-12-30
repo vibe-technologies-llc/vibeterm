@@ -1,3 +1,5 @@
+use std::f32::consts::TAU;
+
 use vibeterm_ui::Icon;
 
 const SAMPLES: u32 = 4;
@@ -6,6 +8,10 @@ const STROKE: f32 = 0.085;
 type Line = &'static [(f32, f32)];
 
 pub fn drawn(icon: Icon, side: u32) -> Vec<u8> {
+    let arc = match icon {
+        Icon::Arc { from, length } => Some((from, length)),
+        _ => None,
+    };
     let half = (STROKE / 2.0).max(0.5 / side as f32);
     let lines = lines_of(icon);
     let dots = dots_of(icon);
@@ -20,7 +26,9 @@ pub fn drawn(icon: Icon, side: u32) -> Vec<u8> {
                     let x = (column as f32 + across / SAMPLES as f32) / side as f32;
                     let y = (row as f32 + down / SAMPLES as f32) / side as f32;
 
-                    is_on(x, y, lines, half) || is_in(x, y, dots)
+                    is_on(x, y, lines, half)
+                        || is_in(x, y, dots)
+                        || arc.is_some_and(|(from, length)| is_on_an_arc(x, y, from, length))
                 })
                 .count() as u32;
 
@@ -36,6 +44,31 @@ fn is_on(x: f32, y: f32, lines: &[Line], half: f32) -> bool {
         line.windows(2)
             .any(|ends| distance((x, y), ends[0], ends[1]) <= half)
     })
+}
+
+fn is_on_an_arc(x: f32, y: f32, from: u8, length: u8) -> bool {
+    const RADIUS: f32 = 0.345;
+    const HALF: f32 = 0.07;
+
+    if length == 0 {
+        return false;
+    }
+
+    let turn_of = |parts: u8| f32::from(parts) / f32::from(Icon::PARTS_OF_A_RING) * TAU;
+    let at = |turn: f32| (0.5 + RADIUS * turn.sin(), 0.5 - RADIUS * turn.cos());
+    let is_at_an_end = |turn: f32| {
+        let (end_x, end_y) = at(turn);
+
+        (x - end_x).hypot(y - end_y) <= HALF
+    };
+
+    let begins = turn_of(from);
+    let along = ((x - 0.5).atan2(0.5 - y) - begins).rem_euclid(TAU);
+    let is_beside = ((x - 0.5).hypot(y - 0.5) - RADIUS).abs() <= HALF;
+
+    is_beside && along <= turn_of(length)
+        || is_at_an_end(begins)
+        || is_at_an_end(begins + turn_of(length))
 }
 
 fn is_in(x: f32, y: f32, dots: &[(f32, f32, f32)]) -> bool {
@@ -338,6 +371,7 @@ const fn lines_of(icon: Icon) -> &'static [Line] {
             &[(0.3, 0.68), (0.5, 0.87), (0.7, 0.68)],
             &[(0.5, 0.13), (0.5, 0.87)],
         ],
+        Icon::Arc { .. } => &[],
         Icon::Fetch => &[
             &[(0.5, 0.13), (0.5, 0.63)],
             &[(0.29, 0.43), (0.5, 0.64), (0.71, 0.43)],
@@ -453,6 +487,8 @@ mod tests {
             Icon::Scroll,
             Icon::Restart,
             Icon::Fetch,
+            Icon::RING,
+            Icon::share_of_a_ring(25),
         ] {
             for side in [12, 14, 56] {
                 let pixels = drawn(icon, side);

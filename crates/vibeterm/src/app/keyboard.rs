@@ -297,10 +297,6 @@ impl App {
 
         if is_typing {
             self.pointer.is_hidden = true;
-
-            if let Some(message) = &mut self.message {
-                self.is_stale |= message.drains_from.take().is_some();
-            }
         }
 
         self.stage.struck();

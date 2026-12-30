@@ -1,6 +1,5 @@
 use std::time::{Duration, Instant};
 
-use vibeterm_config::Action;
 use vibeterm_ui::{PaneId, Split, TabId};
 
 use super::{App, Moved};
@@ -67,7 +66,6 @@ impl App {
     fn keep_a_while(&mut self, moved: Moved, from: From) {
         let now = Instant::now();
         let until = now + KEPT_FOR;
-        let title = moved.tab.name().whole.clone();
 
         self.shut.push(Shut {
             moved,
@@ -75,17 +73,6 @@ impl App {
             news: Vec::new(),
             until,
         });
-
-        let chord = self.dress.config.keys.of(Action::UndoClose);
-
-        if let Some(chord) = chord.first() {
-            self.say(&format!("Closed {title}. {chord} brings it back."));
-
-            if let Some(message) = &mut self.message {
-                message.until = until;
-                message.drains_from = Some(now);
-            }
-        }
     }
 
     pub(super) fn bring_back(&mut self) {
@@ -96,8 +83,6 @@ impl App {
             self.say_briefly("Nothing was closed just now");
             return;
         };
-
-        self.message = None;
 
         for (_, open) in &moved.open {
             open.shell.wear(self.dress.colours());
