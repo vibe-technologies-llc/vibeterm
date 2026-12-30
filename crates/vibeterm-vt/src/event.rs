@@ -70,4 +70,5 @@ pub struct Notification {
     pub urgency: Urgency,
     pub occasion: Occasion,
     pub is_reported_when_pressed: bool,
+    pub is_reported_when_closed: bool,
 }

@@ -292,11 +292,13 @@ impl Terminal {
                 .map(|(_, value)| value)
         };
 
-        let id = said("i").map(|id| {
-            id.chars()
-                .filter(|letter| letter.is_ascii_alphanumeric() || "-_+.".contains(*letter))
-                .collect::<String>()
-        });
+        let id = said("i")
+            .map(|id| {
+                id.chars()
+                    .filter(|letter| letter.is_ascii_alphanumeric() || "-_+.".contains(*letter))
+                    .collect::<String>()
+            })
+            .filter(|id| !id.is_empty());
 
         let what = said("p").unwrap_or("title");
 
@@ -346,6 +348,10 @@ impl Terminal {
             notification.is_reported_when_pressed = actions
                 .split(',')
                 .any(|action| action.trim_start_matches('+') == "report");
+        }
+
+        if let Some(closed) = said("c") {
+            notification.is_reported_when_closed = closed == "1";
         }
 
         let decoded = if said("e") == Some("1") {

@@ -62,6 +62,43 @@ fn a_program_that_asks_what_notifications_can_do_is_told() {
 }
 
 #[test]
+fn close_reporting_is_parsed_with_its_cleaned_id_and_kept_over_chunks() {
+    let reported = events("\x1b]99;i=a!b_1:c=1:d=0;Ti\x07\x1b]99;i=a!b_1:p=body;Body\x07");
+    let turned_off = events("\x1b]99;i=job:c=1:d=0;One\x07\x1b]99;i=job:c=0:p=body;Two\x07");
+    let dirty_id = events("\x1b]99;i=!!!:c=1;Hello\x07");
+
+    assert_eq!(
+        reported,
+        [Event::Notified(Notification {
+            id: Some("ab_1".to_owned()),
+            title: "Ti".to_owned(),
+            body: "Body".to_owned(),
+            is_reported_when_closed: true,
+            ..Notification::default()
+        })]
+    );
+    assert_eq!(
+        turned_off,
+        [Event::Notified(Notification {
+            id: Some("job".to_owned()),
+            title: "One".to_owned(),
+            body: "Two".to_owned(),
+            is_reported_when_closed: false,
+            ..Notification::default()
+        })]
+    );
+    assert_eq!(
+        dirty_id,
+        [Event::Notified(Notification {
+            id: None,
+            title: "Hello".to_owned(),
+            is_reported_when_closed: true,
+            ..Notification::default()
+        })]
+    );
+}
+
+#[test]
 fn progress_is_not_taken_for_a_notification() {
     assert_eq!(
         events("\x1b]9;4;1;40\x07\x1b]9;4;1;40\x07\x1b]9;4;3\x07\x1b]9;4;0\x07\x1b]9;9;/tmp\x07"),
