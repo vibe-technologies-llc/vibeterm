@@ -27,6 +27,7 @@ pub fn draws(letter: char) -> bool {
         '\u{2500}'..='\u{259f}'
             | '\u{2800}'..='\u{28ff}'
             | '\u{e0b0}'..='\u{e0bf}'
+            | '\u{ee00}'..='\u{ee05}'
             | '\u{1fb00}'..='\u{1fb3b}'
     )
 }
@@ -44,6 +45,7 @@ pub fn drawn(letter: char, metrics: Metrics) -> Option<Glyph> {
         '\u{2580}'..='\u{259f}' => blocks(&mut canvas, code),
         '\u{2800}'..='\u{28ff}' => braille(&mut canvas, code),
         '\u{e0b0}'..='\u{e0bf}' => separators(&mut canvas, code, line),
+        '\u{ee00}'..='\u{ee05}' => progress(&mut canvas, code, metrics, line),
         '\u{1fb00}'..='\u{1fb3b}' => sextants(&mut canvas, code),
         _ => return None,
     }
@@ -435,6 +437,42 @@ fn separators(canvas: &mut Canvas, code: u32, line: u32) {
     }
 }
 
+fn progress(canvas: &mut Canvas, code: u32, metrics: Metrics, line: u32) {
+    let line = line as i32;
+    let width = canvas.width as i32;
+    let baseline = metrics.baseline as i32;
+
+    let above = (baseline - metrics.capital as i32 - 2 * line).max(0);
+    let below = (baseline + 2 * line).min(canvas.height as i32);
+    let begins = matches!(code, 0xee00 | 0xee03);
+    let ends = matches!(code, 0xee02 | 0xee05);
+    let is_full = code >= 0xee03;
+
+    let left = if begins { line } else { 0 };
+    let right = if ends { width - line } else { width };
+
+    canvas.fill(left, above, right, above + line, FULL);
+    canvas.fill(left, below - line, right, below, FULL);
+
+    if begins {
+        canvas.fill(left, above, left + line, below, FULL);
+    }
+
+    if ends {
+        canvas.fill(right - line, above, right, below, FULL);
+    }
+
+    if is_full {
+        canvas.fill(
+            if begins { left + 2 * line } else { 0 },
+            above + 2 * line,
+            if ends { right - 2 * line } else { width },
+            below - 2 * line,
+            FULL,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU32;
@@ -539,9 +577,44 @@ mod tests {
     }
 
     #[test]
+    fn a_bar_of_progress_is_one_from_end_to_end() {
+        let bar = |letters: &str| -> Vec<String> {
+            let parts: Vec<Vec<String>> = letters
+                .chars()
+                .map(|letter| picture(letter, 6, 16))
+                .collect();
+
+            (0..16)
+                .map(|row| parts.iter().map(|part| part[row].as_str()).collect())
+                .filter(|row: &String| row.contains('#'))
+                .collect()
+        };
+
+        assert_eq!(
+            bar("\u{ee03}\u{ee04}\u{ee05}"),
+            [
+                ".################.",
+                ".#..............#.",
+                ".#.############.#.",
+                ".#.############.#.",
+                ".#.############.#.",
+                ".#.############.#.",
+                ".#.############.#.",
+                ".#.############.#.",
+                ".#.############.#.",
+                ".#.############.#.",
+                ".#..............#.",
+                ".################.",
+            ]
+        );
+        assert_eq!(bar("\u{ee03}\u{ee01}\u{ee02}")[5], ".#.###..........#.");
+    }
+
+    #[test]
     fn every_letter_that_is_drawn_draws_something_at_any_size() {
         let letters = ('\u{2500}'..='\u{28ff}')
             .chain('\u{e0b0}'..='\u{e0bf}')
+            .chain('\u{ee00}'..='\u{ee05}')
             .chain('\u{1fb00}'..='\u{1fb3b}')
             .filter(|letter| draws(*letter) && *letter != '\u{2800}');
 

@@ -65,7 +65,7 @@ paths:
   first frame. An accent goes there with its letter, and is left out where no font has both. A symbol
   is fitted by its ink, kept at its height, and may spill over a blank cell after it (`Room`): the
   bullets and spinners of harnesses are a cell wide and drawn for two.
-- **Box drawing, blocks, braille, sextants and Powerline separators are drawn by us**, never from the font,
+- **Box drawing, blocks, braille, sextants, Powerline separators and the pieces of a progress bar are drawn by us**, never from the font,
   so they meet at any size.
 - **A screen between two lines** has a row more, drawn shifted and clipped to the cells.
 - **A pane on its way is moved as a whole** by its batches (`Look::moved`) and cut to its `Tile`, so its rows are not set
