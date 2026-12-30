@@ -6,6 +6,7 @@ const LONGEST_COMMAND: usize = 32 << 20;
 const LONGEST_PICTURE: usize = 1 << 23;
 const KEPT_BETWEEN_STRINGS: usize = 1 << 16;
 const LONGEST_LETTER: usize = 4;
+const HIGHEST_VALUE: u32 = u16::MAX as u32;
 const CANCEL: u8 = 0x18;
 const SUBSTITUTE: u8 = 0x1a;
 pub(crate) const ESCAPE: u8 = 0x1b;
@@ -42,10 +43,11 @@ pub struct Skimmed {
     pub looked_at: usize,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Parameters {
-    values: [Option<u16>; MOST_PARAMETERS],
-    joined_to_the_last: u32,
+    values: [u32; MOST_PARAMETERS],
+    are_said: u32,
+    are_joined_to_the_last: u32,
     count: usize,
 }
 
@@ -59,7 +61,10 @@ impl Parameters {
     }
 
     pub fn said(&self, place: usize) -> Option<u16> {
-        self.values.get(place).copied().flatten()
+        self.values
+            .get(place)
+            .filter(|_| self.are_said >> place & 1 != 0)
+            .map(|value| *value as u16)
     }
 
     pub fn or(&self, place: usize, unless_said: u16) -> u16 {
@@ -70,20 +75,41 @@ impl Parameters {
         self.or(place, 1).max(1)
     }
 
-    pub fn groups(&self) -> impl Iterator<Item = &[Option<u16>]> {
-        let mut start = 0;
+    pub fn or_nothing(&self, place: usize) -> u16 {
+        self.values
+            .get(place)
+            .filter(|_| place < self.count)
+            .map_or(0, |value| *value as u16)
+    }
+
+    pub fn joined_to(&self, place: usize) -> &[u32] {
+        let first = place + 1;
+        let joined = u64::from(self.are_joined_to_the_last) >> first;
+
+        let end = (first + joined.trailing_ones() as usize).min(self.count);
+
+        &self.values[first.min(end)..end]
+    }
+
+    pub fn group_after(&self, place: usize) -> usize {
+        place + 1 + self.joined_to(place).len()
+    }
+
+    pub fn first_of_each_group(&self) -> impl Iterator<Item = u16> {
+        let mut place = 0;
 
         std::iter::from_fn(move || {
-            if start >= self.count {
-                return None;
+            while place < self.count {
+                let first = self.said(place);
+
+                place = self.group_after(place);
+
+                if first.is_some() {
+                    return first;
+                }
             }
 
-            let joined = u64::from(self.joined_to_the_last) >> (start + 1);
-            let end = (start + 1 + joined.trailing_ones() as usize).min(self.count);
-            let group = &self.values[start..end];
-
-            start = end;
-            Some(group)
+            None
         })
     }
 
@@ -97,47 +123,46 @@ impl Parameters {
     }
 
     fn read(&mut self, bytes: &[u8]) -> usize {
-        let mut value = None;
+        let mut read = 0;
 
-        for (place, byte) in bytes.iter().enumerate() {
-            if byte.is_ascii_digit() {
-                value = Some(longer_by(value, *byte));
-                continue;
+        loop {
+            let begun = read;
+            let mut value = 0;
+
+            while let Some(digit @ 0..=9) = bytes.get(read).map(|byte| byte.wrapping_sub(b'0')) {
+                value = (value * 10 + u32::from(digit)).min(HIGHEST_VALUE);
+                read += 1;
             }
 
-            self.say(value.take());
-
-            if !matches!(byte, b';' | b':') {
-                return place;
+            if read > begun {
+                self.say(value);
             }
 
-            self.separate(*byte == b':');
+            let Some(separator @ (b';' | b':')) = bytes.get(read) else {
+                return read;
+            };
+
+            self.separate(*separator == b':');
+            read += 1;
         }
-
-        self.say(value);
-        bytes.len()
     }
 
-    fn say(&mut self, value: Option<u16>) {
-        if value.is_some() {
-            self.count = self.count.max(1);
+    fn say(&mut self, value: u32) {
+        self.count = self.count.max(1);
 
-            if let Some(place) = self.values.get_mut(self.count - 1) {
-                *place = value;
-            }
+        if let Some(place) = self.values.get_mut(self.count - 1) {
+            *place = value;
+            self.are_said |= 1 << (self.count - 1);
         }
     }
 
     fn digit(&mut self, digit: u8) {
-        if self.count == 0 {
-            self.count = 1;
-        }
+        self.count = self.count.max(1);
 
-        let Some(value) = self.values.get_mut(self.count - 1) else {
-            return;
-        };
+        let so_far = u32::from(self.or_nothing(self.count - 1));
+        let longer = so_far * 10 + u32::from(digit - b'0');
 
-        *value = Some(longer_by(*value, digit));
+        self.say(longer.min(HIGHEST_VALUE));
     }
 
     fn separate(&mut self, joined: bool) {
@@ -149,9 +174,10 @@ impl Parameters {
         }
 
         if joined {
-            self.joined_to_the_last |= 1 << self.count;
+            self.are_joined_to_the_last |= 1 << self.count;
         }
 
+        self.values[self.count] = 0;
         self.count += 1;
     }
 
@@ -160,13 +186,14 @@ impl Parameters {
     }
 
     fn clear(&mut self) {
-        self.values[..self.count.min(MOST_PARAMETERS)].fill(None);
-        self.joined_to_the_last = 0;
+        self.values[0] = 0;
+        self.are_said = 0;
+        self.are_joined_to_the_last = 0;
         self.count = 0;
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Sequence {
     pub private: Option<u8>,
     pub parameters: Parameters,
@@ -578,12 +605,6 @@ impl Parser {
     }
 }
 
-fn longer_by(value: Option<u16>, digit: u8) -> u16 {
-    let longer = u32::from(value.unwrap_or(0)) * 10 + u32::from(digit - b'0');
-
-    longer.min(u32::from(u16::MAX)) as u16
-}
-
 fn is_control(byte: u8) -> bool {
     byte < b' ' || byte == DELETE
 }
@@ -640,7 +661,7 @@ mod tests {
     use std::str;
 
     use super::{
-        Actor, LONGEST_COMMAND, MOST_PARAMETERS, Parser, Sequence, is_control,
+        Actor, LONGEST_COMMAND, MOST_PARAMETERS, Parameters, Parser, Sequence, is_control,
         length_before_a_control,
     };
 
@@ -682,7 +703,7 @@ mod tests {
         fn control_sequence(&mut self, sequence: &Sequence) {
             self.0.push(Did::Sequence(
                 sequence.private,
-                sequence.parameters.groups().map(<[_]>::to_vec).collect(),
+                groups_of(&sequence.parameters),
                 sequence.intermediates().to_vec(),
                 sequence.last,
             ));
@@ -714,6 +735,20 @@ mod tests {
 
     fn done(bytes: &[u8]) -> Vec<Did> {
         done_by([bytes])
+    }
+
+    fn groups_of(parameters: &Parameters) -> Vec<Vec<Option<u16>>> {
+        let mut groups = Vec::new();
+        let mut place = 0;
+
+        while place < parameters.len() {
+            let next = parameters.group_after(place);
+
+            groups.push((place..next).map(|place| parameters.said(place)).collect());
+            place = next;
+        }
+
+        groups
     }
 
     fn sequence(groups: &[&[Option<u16>]], last: u8) -> Did {

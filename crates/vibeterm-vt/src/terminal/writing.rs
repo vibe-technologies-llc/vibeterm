@@ -198,6 +198,10 @@ impl Terminal {
         let row = screen.grid.whole_row(at.row);
         let cell = row.cells()[usize::from(at.column)];
 
+        if !cell.has_more && is_apart(letter) && is_apart(cell.letter) {
+            return false;
+        }
+
         if width == 0 && !by_grapheme {
             screen
                 .grid
@@ -331,7 +335,7 @@ impl Terminal {
     }
 
     pub(super) fn blank(&self) -> Cell {
-        Cell::blank_on(self.screen().cursor.pen.background)
+        Cell::blank_on(self.screen().cursor.pen.style.background())
     }
 
     pub(super) fn go_down_or_scroll(&mut self) {

@@ -53,6 +53,10 @@ paths:
   at one. The alternate screen has none. A resize wraps lines again, and a `Mark` carries the cursor and the
   pictures to where their text went. `Copying` reads it or the last command's output in bounded pieces, joining
   wrapped rows and cutting trailing blanks.
+- **What a cell wears is one word** (`Style`: two colours and the attributes in 64 bits), in the pen, the cells and the
+  history alike, so it is set, compared and kept in one go. **On the parser's path a value is read as wide as it was
+  written**: numbers written narrow and read wide wait for the store to land, which cost a third of a coloured line and is
+  why `Parameters` keeps whole `u32`s. `Letters` is never cleared between lines, only written over.
 - **Lines that would scroll by unseen are never written to the grid** (`Terminal::skim`): where whole lines follow one
   another at the bottom margin, all but about the last screenful are packed at once (`Gathered`) and go to the history, or
   nowhere where none is kept; the parser then writes the rest as ever. It reads letters of any script that join nothing,

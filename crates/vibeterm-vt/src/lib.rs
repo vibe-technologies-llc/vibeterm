@@ -22,7 +22,7 @@ mod width;
 pub use vibeterm_image::{Done, Job, PLACEHOLDER};
 
 pub use crate::{
-    cell::{Attributes, Cell, Colour, ColourKind, Link, More, Pen, Span, Underline},
+    cell::{Attributes, Cell, Colour, ColourKind, Link, More, Pen, Span, Style, Underline},
     colours::Colours,
     event::{Clipboard, Event, Folder, Notification, Occasion, Progress, Urgency},
     grid::Grid,

@@ -2,8 +2,8 @@ use std::mem;
 
 use super::Terminal;
 use crate::{
-    Colour, Pen,
-    history::{Gathered, Style},
+    Pen, Style,
+    history::Gathered,
     parser::{
         ESCAPE, Parameters, Skimmed, as_letters, length_before_a_control, length_of_plain_text,
     },
@@ -44,7 +44,6 @@ struct Reading<'a> {
     gathered: &'a mut Gathered,
     parameters: &'a mut Parameters,
     pen: Pen,
-    style: Style,
     last_letter: &'a mut Option<char>,
 }
 
@@ -109,7 +108,6 @@ impl Terminal {
             },
             gathered,
             parameters,
-            style: Style::of_pen(&pen),
             pen,
             last_letter: &mut last_letter,
         };
@@ -124,7 +122,7 @@ impl Terminal {
                 lines.push(Line {
                     begins: read,
                     rows_before,
-                    style: reading.style,
+                    style: reading.pen.style,
                     last_letter: *reading.last_letter,
                 });
             }
@@ -164,7 +162,7 @@ impl Terminal {
         let cursor = &mut self.screen_mut().cursor;
 
         cursor.at.row = top;
-        line.style.wear(&mut cursor.pen);
+        cursor.pen.style = line.style;
         self.last_letter = line.last_letter;
         line.begins
     }
@@ -172,7 +170,7 @@ impl Terminal {
 
 impl Reading<'_> {
     fn lines_of_plain_text(&mut self, bytes: &[u8]) -> Option<usize> {
-        if self.style != Style::default() {
+        if self.pen.style != Style::DEFAULT {
             return None;
         }
 
@@ -210,7 +208,7 @@ impl Reading<'_> {
                         .take_while(|byte| **byte == b'\r')
                         .count();
 
-                    if rest.get(end + ends) != Some(&b'\n') || self.style.has_a_background() {
+                    if rest.get(end + ends) != Some(&b'\n') || self.pen.style.has_a_background() {
                         return (read, false);
                     }
 
@@ -243,7 +241,7 @@ impl Reading<'_> {
             let room = usize::from(self.ground.columns - self.gathered.cells());
             let (now, later) = letters.split_at(room.min(letters.len()));
 
-            self.gathered.plain(now, self.style);
+            self.gathered.plain(now, self.pen.style);
             letters = later;
         }
 
@@ -282,7 +280,7 @@ impl Reading<'_> {
 
             taken += self
                 .gathered
-                .letters(&letters[taken..], columns, self.style, width_of);
+                .letters(&letters[taken..], columns, self.pen.style, width_of);
         }
 
         *self.last_letter = letters.chars().next_back();
@@ -296,7 +294,7 @@ impl Reading<'_> {
             return true;
         }
 
-        if !self.ground.wraps || cells > columns || self.style.has_a_background() {
+        if !self.ground.wraps || cells > columns || self.pen.style.has_a_background() {
             return false;
         }
 
@@ -339,7 +337,6 @@ impl Reading<'_> {
         match last {
             b'm' => {
                 self.pen.change(self.parameters);
-                self.style = Style::of_pen(&self.pen);
 
                 if self.pen.writes_more() {
                     return None;
@@ -347,7 +344,7 @@ impl Reading<'_> {
             }
 
             b'K' if self.parameters.or(0, 0) == 0 && column < columns => {
-                self.gathered.fill_the_rest(self.pen.background);
+                self.gathered.fill_the_rest(self.pen.style.background());
             }
 
             b'G' if column < columns && count > column => {
@@ -366,5 +363,5 @@ impl Reading<'_> {
 }
 
 fn is_simple(pen: &Pen) -> bool {
-    pen.background == Colour::DEFAULT && !pen.writes_more()
+    !pen.style.has_a_background() && !pen.writes_more()
 }

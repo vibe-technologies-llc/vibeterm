@@ -1,42 +1,42 @@
 use vibeterm_core::Rgb;
 
-use crate::{Attributes, Colour, Pen, Underline, parser::Parameters};
+use crate::{Attributes, Colour, Pen, Style, Underline, parser::Parameters};
 
 impl Pen {
     pub(crate) fn change(&mut self, said: &Parameters) {
         if said.is_empty() {
-            *self = Self {
-                link: self.link.take(),
-                ..Self::default()
-            };
-
+            self.style = Style::DEFAULT;
+            self.underline = Colour::DEFAULT;
             return;
         }
 
-        let mut groups = said.groups();
+        let mut style = self.style;
+        let mut next = 0;
 
-        while let Some(group) = groups.next() {
-            let code = group[0].unwrap_or(0);
+        while next < said.len() {
+            let place = next;
+            let code = said.or_nothing(place);
+
+            next = said.group_after(place);
 
             match code {
                 0 => {
-                    *self = Self {
-                        attributes: if self.attributes.has(Attributes::PROTECTED) {
-                            Attributes::PROTECTED
-                        } else {
-                            Attributes::default()
-                        },
-                        link: self.link.take(),
-                        ..Self::default()
-                    };
+                    let has_protection = style.attributes().has(Attributes::PROTECTED);
+
+                    style = Style::DEFAULT;
+                    self.underline = Colour::DEFAULT;
+
+                    if has_protection {
+                        style.add(Attributes::PROTECTED);
+                    }
                 }
 
-                1 => self.attributes |= Attributes::BOLD,
-                2 => self.attributes |= Attributes::DIM,
-                3 => self.attributes |= Attributes::ITALIC,
+                1 => style.add(Attributes::BOLD),
+                2 => style.add(Attributes::DIM),
+                3 => style.add(Attributes::ITALIC),
 
                 4 => {
-                    let underline = match group.get(1).copied().flatten().unwrap_or(1) {
+                    let underline = match said_of_the_underline(said, place) {
                         0 => Underline::None,
                         2 => Underline::Double,
                         3 => Underline::Curly,
@@ -45,40 +45,39 @@ impl Pen {
                         _ => Underline::Single,
                     };
 
-                    self.attributes = self.attributes.underlined(underline);
+                    style.underline(underline);
                 }
 
-                5 | 6 => self.attributes |= Attributes::BLINKING,
-                7 => self.attributes |= Attributes::INVERSE,
-                8 => self.attributes |= Attributes::HIDDEN,
-                9 => self.attributes |= Attributes::STRUCK,
-                21 => self.attributes = self.attributes.underlined(Underline::Double),
+                5 | 6 => style.add(Attributes::BLINKING),
+                7 => style.add(Attributes::INVERSE),
+                8 => style.add(Attributes::HIDDEN),
+                9 => style.add(Attributes::STRUCK),
+                21 => style.underline(Underline::Double),
 
-                22 => {
-                    self.attributes = self.attributes.without(Attributes::BOLD | Attributes::DIM);
-                }
+                22 => style.remove(Attributes::BOLD | Attributes::DIM),
 
-                23 => self.attributes = self.attributes.without(Attributes::ITALIC),
-                24 => self.attributes = self.attributes.underlined(Underline::None),
-                25 => self.attributes = self.attributes.without(Attributes::BLINKING),
-                27 => self.attributes = self.attributes.without(Attributes::INVERSE),
-                28 => self.attributes = self.attributes.without(Attributes::HIDDEN),
-                29 => self.attributes = self.attributes.without(Attributes::STRUCK),
-                30..=37 => self.foreground = Colour::indexed(code as u8 - 30),
-                39 => self.foreground = Colour::DEFAULT,
-                40..=47 => self.background = Colour::indexed(code as u8 - 40),
-                49 => self.background = Colour::DEFAULT,
-                53 => self.attributes |= Attributes::OVERLINED,
-                55 => self.attributes = self.attributes.without(Attributes::OVERLINED),
+                23 => style.remove(Attributes::ITALIC),
+                24 => style.underline(Underline::None),
+                25 => style.remove(Attributes::BLINKING),
+                27 => style.remove(Attributes::INVERSE),
+                28 => style.remove(Attributes::HIDDEN),
+                29 => style.remove(Attributes::STRUCK),
+                30..=37 => style.set_foreground(Colour::indexed(code as u8 - 30)),
+                39 => style.set_foreground(Colour::DEFAULT),
+                40..=47 => style.set_background(Colour::indexed(code as u8 - 40)),
+                49 => style.set_background(Colour::DEFAULT),
+                53 => style.add(Attributes::OVERLINED),
+                55 => style.remove(Attributes::OVERLINED),
                 59 => self.underline = Colour::DEFAULT,
-                90..=97 => self.foreground = Colour::indexed(code as u8 - 90 + 8),
-                100..=107 => self.background = Colour::indexed(code as u8 - 100 + 8),
+                90..=97 => style.set_foreground(Colour::indexed(code as u8 - 90 + 8)),
+                100..=107 => style.set_background(Colour::indexed(code as u8 - 100 + 8)),
 
                 38 | 48 | 58 => {
-                    let colour = if group.len() > 1 {
-                        colour_within(&group[1..])
+                    let joined = said.joined_to(place);
+                    let colour = if joined.is_empty() {
+                        colour_after(said, &mut next)
                     } else {
-                        colour_after(&mut groups)
+                        colour_within(joined)
                     };
 
                     let Some(colour) = colour else {
@@ -86,8 +85,8 @@ impl Pen {
                     };
 
                     match code {
-                        38 => self.foreground = colour,
-                        48 => self.background = colour,
+                        38 => style.set_foreground(colour),
+                        48 => style.set_background(colour),
                         _ => self.underline = colour,
                     }
                 }
@@ -95,39 +94,50 @@ impl Pen {
                 _ => {}
             }
         }
+
+        self.style = style;
     }
 }
 
-fn colour_within(said: &[Option<u16>]) -> Option<Colour> {
-    let part = |value: &Option<u16>| u8::try_from(value.unwrap_or(0)).ok();
+fn said_of_the_underline(said: &Parameters, place: usize) -> u16 {
+    const SINGLE: u16 = 1;
 
-    match said {
-        [Some(5), index, ..] => part(index).map(Colour::indexed),
+    if said.joined_to(place).is_empty() {
+        SINGLE
+    } else {
+        said.or(place + 1, SINGLE)
+    }
+}
 
-        [Some(2), red, green, blue] | [Some(2), _, red, green, blue, ..] => Some(Colour::direct(
-            Rgb::new(part(red)?, part(green)?, part(blue)?),
-        )),
-
+fn colour_within(said: &[u32]) -> Option<Colour> {
+    match *said {
+        [5, index, ..] => u8::try_from(index).ok().map(Colour::indexed),
+        [2, red, green, blue] | [2, _, red, green, blue, ..] => direct(red, green, blue),
         _ => None,
     }
 }
 
-fn colour_after<'a>(groups: &mut impl Iterator<Item = &'a [Option<u16>]>) -> Option<Colour> {
-    let mut next = || groups.next().map(|group| group[0].unwrap_or(0));
+fn colour_after(said: &Parameters, next: &mut usize) -> Option<Colour> {
+    let mut take = || {
+        let place = *next;
 
-    match next()? {
-        5 => u8::try_from(next()?).ok().map(Colour::indexed),
+        (place < said.len()).then(|| {
+            *next = said.group_after(place);
+            u32::from(said.or_nothing(place))
+        })
+    };
 
-        2 => {
-            let (red, green, blue) = (next()?, next()?, next()?);
-
-            Some(Colour::direct(Rgb::new(
-                u8::try_from(red).ok()?,
-                u8::try_from(green).ok()?,
-                u8::try_from(blue).ok()?,
-            )))
-        }
-
+    match take()? {
+        5 => u8::try_from(take()?).ok().map(Colour::indexed),
+        2 => direct(take()?, take()?, take()?),
         _ => None,
     }
+}
+
+fn direct(red: u32, green: u32, blue: u32) -> Option<Colour> {
+    Some(Colour::direct(Rgb::new(
+        u8::try_from(red).ok()?,
+        u8::try_from(green).ok()?,
+        u8::try_from(blue).ok()?,
+    )))
 }

@@ -381,20 +381,22 @@ impl Row {
                 break;
             }
 
-            self.cells[place] = Cell {
-                letter,
-                span: if width == 2 { Span::Two } else { Span::One },
-                ..blank
-            };
-
-            if width == 2 {
+            if width == 1 {
+                self.cells[place] = Cell { letter, ..blank };
+                place += 1;
+            } else {
+                self.cells[place] = Cell {
+                    letter,
+                    span: Span::Two,
+                    ..blank
+                };
                 self.cells[place + 1] = Cell {
                     span: Span::SecondHalf,
                     ..blank
                 };
+                place += 2;
             }
 
-            place += width;
             taken += letter.len_utf8();
         }
 

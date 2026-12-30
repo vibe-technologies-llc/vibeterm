@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::{
-    Attributes, Colour, More, Pen, Row,
+    Colour, More, Row, Style,
     cell::{BLANK, Cell, Span},
     parser::length_of_plain_text,
     row::Marks,
@@ -17,17 +17,10 @@ const WIDE: char = '\u{1}';
 const SECOND_HALF: char = '\u{2}';
 const LEFT_FOR_THE_NEXT_ROW: char = '\u{3}';
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Style {
-    foreground: Colour,
-    background: Colour,
-    attributes: Attributes,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Stretch {
-    cells: u16,
     style: Style,
+    cells: u16,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -56,8 +49,15 @@ struct Page {
 }
 
 #[derive(Debug, Default)]
+struct Letters {
+    room: Vec<u8>,
+    length: usize,
+}
+
+#[derive(Debug, Default)]
 pub struct Gathered {
-    page: Page,
+    letters: Letters,
+    stretches: Vec<Stretch>,
     rows: Vec<Place>,
     letters_begin: usize,
     stretches_begin: usize,
@@ -88,41 +88,11 @@ pub struct History {
     failed: VecDeque<u64>,
 }
 
-impl Style {
-    fn of(cell: &Cell) -> Self {
+impl Stretch {
+    fn of(cells: usize, style: Style) -> Self {
         Self {
-            foreground: cell.foreground,
-            background: cell.background,
-            attributes: cell.attributes,
-        }
-    }
-
-    pub fn of_pen(pen: &Pen) -> Self {
-        Self {
-            foreground: pen.foreground,
-            background: pen.background,
-            attributes: pen.attributes,
-        }
-    }
-
-    pub fn has_a_background(self) -> bool {
-        self.background != Colour::DEFAULT
-    }
-
-    pub fn wear(self, pen: &mut Pen) {
-        pen.foreground = self.foreground;
-        pen.background = self.background;
-        pen.attributes = self.attributes;
-    }
-
-    fn cell(self, letter: char, span: Span) -> Cell {
-        Cell {
-            letter,
-            foreground: self.foreground,
-            background: self.background,
-            attributes: self.attributes,
-            span,
-            has_more: false,
+            style,
+            cells: cells as u16,
         }
     }
 }
@@ -148,31 +118,13 @@ impl Page {
     }
 
     fn take_styles(&mut self, cells: &[Cell]) {
-        let Some(first) = cells.first() else {
-            return;
-        };
+        for stretch in cells.chunk_by(Cell::wears_the_same_as) {
+            let style = stretch[0].style();
+            let is_the_whole_row = stretch.len() == cells.len();
 
-        let mut style = Style::of(first);
-        let mut begun = 0;
-
-        for (place, cell) in cells.iter().enumerate() {
-            let next = Style::of(cell);
-
-            if next != style {
-                self.stretches.push(Stretch {
-                    cells: (place - begun) as u16,
-                    style,
-                });
-                style = next;
-                begun = place;
+            if !is_the_whole_row || style != Style::DEFAULT {
+                self.stretches.push(Stretch::of(stretch.len(), style));
             }
-        }
-
-        if begun > 0 || style != Style::default() {
-            self.stretches.push(Stretch {
-                cells: (cells.len() - begun) as u16,
-                style,
-            });
         }
     }
 
@@ -203,14 +155,15 @@ impl Page {
                 break;
             };
 
+            if cell.span == Span::One {
+                let (bytes, length) = in_bytes(cell.letter);
+
+                room[..4].copy_from_slice(&bytes);
+                end += length;
+                continue;
+            }
+
             end += match cell.span {
-                Span::One => {
-                    let (bytes, length) = in_bytes(cell.letter);
-
-                    room[..4].copy_from_slice(&bytes);
-                    length
-                }
-
                 Span::Two => {
                     let (bytes, length) = in_bytes(cell.letter);
 
@@ -219,7 +172,7 @@ impl Page {
                     1 + length
                 }
 
-                Span::SecondHalf => {
+                Span::One | Span::SecondHalf => {
                     room[0] = SECOND_HALF as u8;
                     1
                 }
@@ -246,9 +199,42 @@ impl Place {
     }
 }
 
+impl Letters {
+    fn written(&self) -> &[u8] {
+        &self.room[..self.length]
+    }
+
+    fn with_room_for(&mut self, more: usize) -> &mut [u8] {
+        let needed = self.length + more;
+
+        if self.room.len() < needed {
+            self.room.resize(needed.next_power_of_two(), 0);
+        }
+
+        &mut self.room
+    }
+
+    fn extend(&mut self, letters: &[u8]) {
+        let begins = self.length;
+        let ends = begins + letters.len();
+
+        self.with_room_for(letters.len())[begins..ends].copy_from_slice(letters);
+        self.length = ends;
+    }
+
+    fn extend_with_blanks(&mut self, count: usize) {
+        let begins = self.length;
+        let ends = begins + count;
+
+        self.with_room_for(count)[begins..ends].fill(BLANK as u8);
+        self.length = ends;
+    }
+}
+
 impl Gathered {
     pub fn begin_again(&mut self) {
-        self.page.begin_again();
+        self.letters.length = 0;
+        self.stretches.clear();
         self.rows.clear();
         self.begin_a_row();
     }
@@ -264,8 +250,8 @@ impl Gathered {
     pub fn lines_of_plain_text(&mut self, bytes: &[u8], columns: u16, most: usize) -> usize {
         const ENDS: &[u8] = b"\r\n";
 
-        let begun = self.page.letters.len();
-        let stretches = self.page.stretches.len() as u32;
+        let begun = self.letters.length;
+        let stretches = self.stretches.len() as u32;
         let mut read = 0;
 
         for _ in 0..most {
@@ -295,14 +281,14 @@ impl Gathered {
             read += length + ENDS.len();
         }
 
-        self.page.letters.extend_from_slice(&bytes[..read]);
-        self.letters_begin = self.page.letters.len();
+        self.letters.extend(&bytes[..read]);
+        self.letters_begin = self.letters.length;
         read
     }
 
     pub fn plain(&mut self, letters: &[u8], style: Style) {
         self.go_on_in(style);
-        self.page.letters.extend_from_slice(letters);
+        self.letters.extend(letters);
         self.cells += letters.len() as u16;
     }
 
@@ -317,18 +303,17 @@ impl Gathered {
         self.has_other_letters = true;
 
         let mut taken = 0;
-        let mut end = self.page.letters.len();
+        let mut end = self.letters.length;
 
-        self.page
+        let room = self
             .letters
-            .resize(end + letters.len() + usize::from(columns) + LONGEST_CELL, 0);
+            .with_room_for(letters.len() + usize::from(columns) + LONGEST_CELL);
 
         for letter in letters.chars() {
             let Some(width) = width_of(letter).filter(|width| self.cells + width <= columns) else {
                 break;
             };
-            let Some(room) = self.page.letters[end..].first_chunk_mut::<{ LONGEST_CELL + 1 }>()
-            else {
+            let Some(room) = room[end..].first_chunk_mut::<{ LONGEST_CELL + 1 }>() else {
                 break;
             };
             let (bytes, length) = in_bytes(letter);
@@ -347,62 +332,57 @@ impl Gathered {
             taken += length;
         }
 
-        self.page.letters.truncate(end);
+        self.letters.length = end;
         taken
     }
 
     pub fn leave_the_last_cell(&mut self) {
-        self.go_on_in(Style::default());
+        self.go_on_in(Style::DEFAULT);
         self.has_other_letters = true;
-        self.page.letters.push(LEFT_FOR_THE_NEXT_ROW as u8);
+        self.letters.extend(&[LEFT_FOR_THE_NEXT_ROW as u8]);
         self.cells += 1;
     }
 
     pub fn blanks(&mut self, count: u16) {
-        let end = self.page.letters.len() + usize::from(count);
-
         self.go_on_in(self.fill);
-        self.page.letters.resize(end, BLANK as u8);
+        self.letters.extend_with_blanks(usize::from(count));
         self.cells += count;
     }
 
     pub fn fill_the_rest(&mut self, background: Colour) {
-        self.fill = Style {
-            background,
-            ..Style::default()
-        };
+        self.fill = Style::on(background);
     }
 
     pub fn end_the_row(&mut self, goes_on: bool, columns: u16) {
-        if self.fill != Style::default() {
+        if self.fill != Style::DEFAULT {
             self.blanks(columns - self.cells);
         }
 
-        if self.style == Style::default() {
+        if self.style == Style::DEFAULT {
             let written = usize::from(self.cells - self.stretch_begins);
             let blanks = self
-                .page
                 .letters
+                .written()
                 .iter()
                 .rev()
                 .take(written)
                 .take_while(|letter| **letter == BLANK as u8)
                 .count();
 
-            self.page.letters.truncate(self.page.letters.len() - blanks);
+            self.letters.length -= blanks;
             self.cells -= blanks as u16;
         }
 
-        if self.style != Style::default() || self.page.stretches.len() > self.stretches_begin {
+        if self.style != Style::DEFAULT || self.stretches.len() > self.stretches_begin {
             self.end_the_stretch();
         }
 
         self.rows.push(Place {
             page: 0,
             letters: self.letters_begin as u32,
-            length: (self.page.letters.len() - self.letters_begin) as u32,
+            length: (self.letters.length - self.letters_begin) as u32,
             stretches: self.stretches_begin as u32,
-            stretch_count: (self.page.stretches.len() - self.stretches_begin) as u16,
+            stretch_count: (self.stretches.len() - self.stretches_begin) as u16,
             used: self.cells,
             is_plain: !self.has_other_letters,
             goes_on,
@@ -412,12 +392,12 @@ impl Gathered {
     }
 
     fn begin_a_row(&mut self) {
-        self.letters_begin = self.page.letters.len();
-        self.stretches_begin = self.page.stretches.len();
+        self.letters_begin = self.letters.length;
+        self.stretches_begin = self.stretches.len();
         self.stretch_begins = 0;
         self.cells = 0;
-        self.style = Style::default();
-        self.fill = Style::default();
+        self.style = Style::DEFAULT;
+        self.fill = Style::DEFAULT;
         self.has_other_letters = false;
     }
 
@@ -430,10 +410,9 @@ impl Gathered {
 
     fn end_the_stretch(&mut self) {
         if self.cells > self.stretch_begins {
-            self.page.stretches.push(Stretch {
-                cells: self.cells - self.stretch_begins,
-                style: self.style,
-            });
+            let cells = usize::from(self.cells - self.stretch_begins);
+
+            self.stretches.push(Stretch::of(cells, self.style));
             self.stretch_begins = self.cells;
         }
     }
@@ -445,10 +424,7 @@ impl Packed<'_> {
         row.goes_on = self.place.goes_on;
         row.marks = self.marks();
 
-        let whole = [Stretch {
-            cells: self.place.used,
-            style: Style::default(),
-        }];
+        let whole = [Stretch::of(self.used(), Style::DEFAULT)];
         let stretches = if self.stretches.is_empty() {
             &whole
         } else {
@@ -458,11 +434,12 @@ impl Packed<'_> {
         if self.place.is_plain {
             let mut letters = self.letters;
 
-            for Stretch { cells, style } in stretches {
-                let (stretch, rest) = letters.split_at(usize::from(*cells));
+            for stretch in stretches {
+                let style = stretch.style;
+                let (written, rest) = letters.split_at(usize::from(stretch.cells));
 
                 row.extend(
-                    stretch
+                    written
                         .iter()
                         .map(|letter| style.cell(char::from(*letter), Span::One)),
                 );
@@ -471,8 +448,10 @@ impl Packed<'_> {
         } else {
             let mut letters = str::from_utf8(self.letters).unwrap_or_default().chars();
 
-            for Stretch { cells, style } in stretches {
-                row.extend((0..*cells).map(|_| next_cell(&mut letters, *style)));
+            for stretch in stretches {
+                let style = stretch.style;
+
+                row.extend((0..stretch.cells).map(|_| next_cell(&mut letters, style)));
             }
         }
 
@@ -633,10 +612,10 @@ impl History {
             let last = taken[fitting - 1];
 
             page.letters.extend_from_slice(
-                &gathered.page.letters[first.letters as usize..last.letters_end()],
+                &gathered.letters.written()[first.letters as usize..last.letters_end()],
             );
             page.stretches.extend_from_slice(
-                &gathered.page.stretches[first.stretches as usize..last.stretches_end()],
+                &gathered.stretches[first.stretches as usize..last.stretches_end()],
             );
 
             self.rows.extend(taken.iter().map(|row| Place {
@@ -793,15 +772,14 @@ fn next_cell(letters: &mut str::Chars<'_>, style: Style) -> Cell {
 #[cfg(test)]
 mod tests {
     use super::{History, PAGE};
-    use crate::{Attributes, Colour, Pen, Row};
+    use crate::{Attributes, Colour, Pen, Row, Style};
 
     const COLUMNS: usize = 20;
 
     fn colourful() -> Row {
         let mut row = Row::blank(COLUMNS);
         let red = Pen {
-            foreground: Colour::indexed(1),
-            attributes: Attributes::BOLD,
+            style: Style::of(Colour::indexed(1), Colour::DEFAULT, Attributes::BOLD),
             underline: Colour::indexed(2),
             ..Pen::default()
         };

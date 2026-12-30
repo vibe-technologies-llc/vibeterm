@@ -664,7 +664,7 @@ impl Terminal {
     fn set_modes(&mut self, sequence: &Sequence) {
         let on = sequence.last == b'h';
 
-        for mode in sequence.parameters.groups().filter_map(|group| group[0]) {
+        for mode in sequence.parameters.first_of_each_group() {
             match mode {
                 4 => self.modes.inserts = on,
                 20 => self.modes.line_feed_returns = on,
@@ -676,7 +676,7 @@ impl Terminal {
     fn set_private_modes(&mut self, sequence: &Sequence) {
         let on = sequence.last == b'h';
 
-        for mode in sequence.parameters.groups().filter_map(|group| group[0]) {
+        for mode in sequence.parameters.first_of_each_group() {
             self.set_private_mode(mode, on);
         }
     }
@@ -743,7 +743,7 @@ impl Terminal {
     }
 
     fn save_modes(&mut self, sequence: &Sequence) {
-        for mode in sequence.parameters.groups().filter_map(|group| group[0]) {
+        for mode in sequence.parameters.first_of_each_group() {
             if let Some(on) = self.private_mode(mode) {
                 self.saved_modes.insert(mode, on);
             }
@@ -751,7 +751,7 @@ impl Terminal {
     }
 
     fn restore_modes(&mut self, sequence: &Sequence) {
-        for mode in sequence.parameters.groups().filter_map(|group| group[0]) {
+        for mode in sequence.parameters.first_of_each_group() {
             if let Some(on) = self.saved_modes.get(&mode).copied() {
                 self.set_private_mode(mode, on);
             }
@@ -889,12 +889,12 @@ impl Terminal {
     }
 
     fn protect(&mut self, on: bool) {
-        let pen = &mut self.screen_mut().cursor.pen;
-
-        pen.attributes = pen.attributes.without(Attributes::PROTECTED);
+        let style = &mut self.screen_mut().cursor.pen.style;
 
         if on {
-            pen.attributes |= Attributes::PROTECTED;
+            style.add(Attributes::PROTECTED);
+        } else {
+            style.remove(Attributes::PROTECTED);
         }
     }
 
@@ -964,7 +964,10 @@ impl Terminal {
             b"\"q" => {
                 let pen = &self.screen().cursor.pen;
 
-                format!("{}\"q", u8::from(pen.attributes.has(Attributes::PROTECTED)))
+                format!(
+                    "{}\"q",
+                    u8::from(pen.style.attributes().has(Attributes::PROTECTED))
+                )
             }
 
             b" q" => {
@@ -1000,20 +1003,20 @@ impl Terminal {
             (Attributes::STRUCK, ";9"),
             (Attributes::OVERLINED, ";53"),
         ] {
-            if pen.attributes.has(attribute) {
+            if pen.style.attributes().has(attribute) {
                 told.push_str(code);
             }
         }
 
-        match pen.attributes.underline() {
+        match pen.style.attributes().underline() {
             Underline::None => {}
             Underline::Single => told.push_str(";4"),
             underline => told.push_str(&format!(";4:{}", underline as u8)),
         }
 
         for (colour, code) in [
-            (pen.foreground, 38),
-            (pen.background, 48),
+            (pen.style.foreground(), 38),
+            (pen.style.background(), 48),
             (pen.underline, 58),
         ] {
             match colour.kind() {

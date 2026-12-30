@@ -1,5 +1,5 @@
 use super::Terminal;
-use crate::{Attributes, Colour, Pen, Row, View, width::width_of};
+use crate::{Attributes, Colour, Pen, Row, Style, View, width::width_of};
 
 const ROOM_FOR_A_SIGN: usize = 3;
 const FEWEST_LETTERS_SHOWN: usize = 4;
@@ -69,9 +69,7 @@ fn said_back_on(row: &Row) -> usize {
 fn written(columns: usize, hidden: &Hidden<'_>, letters: usize) -> (Row, usize) {
     const BETWEEN: usize = 2;
     const WARNS: Pen = Pen {
-        foreground: Colour::indexed(3),
-        background: Colour::DEFAULT,
-        attributes: Attributes::BOLD,
+        style: Style::of(Colour::indexed(3), Colour::DEFAULT, Attributes::BOLD),
         underline: Colour::DEFAULT,
         link: None,
     };
