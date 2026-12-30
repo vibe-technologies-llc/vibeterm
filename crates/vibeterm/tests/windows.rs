@@ -71,6 +71,90 @@ fn a_program_that_asks_is_told_of_the_pointer() {
 }
 
 #[test]
+fn two_mouse_buttons_held_together_are_both_released_in_either_order() {
+    let program = format!("printf '\\033[?1002h\\033[?1006h'; {KEEP_ALL_READ}");
+    let Some(mut hosted) = Hosted::running(&program) else {
+        return;
+    };
+
+    hosted.wait_for("ready", |text| text == "ready");
+
+    let frame = hosted.wait_for_windows(1)[0];
+
+    hosted
+        .hands
+        .point_at(frame.x + frame.width / 2, frame.y + frame.height / 2);
+
+    hosted.hands.press();
+    hosted.hands.press_right();
+    hosted.hands.release();
+    hosted.hands.release_right();
+
+    hosted.hands.press();
+    hosted.hands.press_right();
+    hosted.hands.release_right();
+    hosted.hands.release();
+
+    let read = hosted.wait_for("read", |text| text.matches('m').count() >= 4);
+    let events: Vec<(u32, char)> = read
+        .split("\x1b[<")
+        .skip(1)
+        .filter_map(|part| {
+            let (code, rest) = part.split_once(';')?;
+            let end = rest.chars().find(|&c| c == 'M' || c == 'm')?;
+
+            Some((code.parse().ok()?, end))
+        })
+        .collect();
+
+    assert_eq!(
+        events,
+        vec![
+            (0, 'M'),
+            (2, 'M'),
+            (0, 'm'),
+            (2, 'm'),
+            (0, 'M'),
+            (2, 'M'),
+            (2, 'm'),
+            (0, 'm'),
+        ]
+    );
+}
+
+#[test]
+fn changing_tab_while_a_mouse_button_is_held_releases_it() {
+    let program = format!("printf '\\033[?1002h\\033[?1006h'; {KEEP_ALL_READ}");
+    let Some(mut hosted) = Hosted::running(&program) else {
+        return;
+    };
+
+    hosted.wait_for("ready", |text| text == "ready");
+
+    let frame = hosted.wait_for_windows(1)[0];
+
+    hosted
+        .hands
+        .point_at(frame.x + frame.width / 2, frame.y + frame.height / 2);
+    hosted.hands.press();
+    hosted.wait_for("read", |text| {
+        text.contains("\x1b[<0;") && text.contains('M')
+    });
+
+    hosted.hands.strike("ctrl+shift+t");
+
+    let read = hosted.wait_for("read", |text| text.contains('m'));
+
+    hosted.hands.release();
+    thread::sleep(Duration::from_millis(150));
+
+    let after = hosted.wait_for("read", |_| true);
+
+    assert_eq!(read.matches('m').count(), 1);
+    assert_eq!(after, read);
+}
+
+#[test]
 fn a_window_that_fills_the_screen_and_shrinks_again_tells_its_program() {
     let Some(mut hosted) = Hosted::running(TELL_THE_SIZE) else {
         return;

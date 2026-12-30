@@ -303,6 +303,7 @@ impl App {
 
     fn take_leave_of(&mut self, panes: &[PaneId]) {
         self.leave_the_search();
+        self.release_held_buttons_in(panes);
 
         let told = self.told_the_focus.filter(|pane| panes.contains(pane));
 

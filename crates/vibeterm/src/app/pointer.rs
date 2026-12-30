@@ -43,16 +43,74 @@ pub(super) struct Pull {
     pub is_pulled: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HeldButtons {
+    buttons: [Option<Button>; 5],
+}
+
+impl HeldButtons {
+    const fn of(button: Button) -> Self {
+        Self {
+            buttons: [Some(button), None, None, None, None],
+        }
+    }
+
+    fn press(&mut self, button: Button) -> bool {
+        if self.buttons.contains(&Some(button)) {
+            return false;
+        }
+
+        if let Some(slot) = self.buttons.iter_mut().find(|slot| slot.is_none()) {
+            *slot = Some(button);
+            return true;
+        }
+
+        false
+    }
+
+    fn release(&mut self, button: Button) -> bool {
+        let Some(place) = self.buttons.iter().position(|held| *held == Some(button)) else {
+            return false;
+        };
+
+        for index in place..self.buttons.len() - 1 {
+            self.buttons[index] = self.buttons[index + 1];
+        }
+
+        self.buttons[self.buttons.len() - 1] = None;
+        true
+    }
+
+    const fn first(&self) -> Option<Button> {
+        self.buttons[0]
+    }
+
+    const fn is_empty(&self) -> bool {
+        self.buttons[0].is_none()
+    }
+
+    fn iter(&self) -> impl Iterator<Item = Button> {
+        self.buttons.into_iter().flatten()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Holding {
     Selecting,
-    Told(Button),
+    Told {
+        pane: PaneId,
+        buttons: HeldButtons,
+        last_at: (Position, u32, u32),
+    },
     Tab(Grip),
     Pane(Pull),
     Divider(usize),
     Slider,
     Scrollbar,
-    Chrome { x: f32, y: f32 },
+    Chrome {
+        x: f32,
+        y: f32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -147,7 +205,10 @@ impl App {
 
             Pointed::Lifted => self.let_go_of_the_scroll(),
 
-            Pointed::Left => self.clear_hover(),
+            Pointed::Left => {
+                self.release_held_buttons();
+                self.clear_hover();
+            }
         }
     }
 
@@ -391,7 +452,7 @@ impl App {
                 self.scroll_later();
             }
 
-            Some(Holding::Told(_)) => self.tell_of_a_move(),
+            Some(Holding::Told { .. }) => self.tell_of_a_move(),
 
             Some(Holding::Tab(grip)) => self.pull(grip),
             Some(Holding::Pane(pull)) => self.pull_the_pane(pull),
@@ -562,7 +623,8 @@ impl App {
 
     pub(super) fn aimed(&self) -> PaneId {
         match self.pointer.holding {
-            Some(Holding::Selecting | Holding::Told(_) | Holding::Scrollbar) => self.focused_pane(),
+            Some(Holding::Told { pane, .. }) => pane,
+            Some(Holding::Selecting | Holding::Scrollbar) => self.focused_pane(),
             _ => self
                 .layout
                 .pane_at(self.pointer.x, self.pointer.y)
@@ -570,11 +632,15 @@ impl App {
         }
     }
 
-    fn place_aimed_at(&self) -> Place {
+    fn place_of_pane(&self, pane: PaneId) -> Place {
         self.layout
-            .place_of(self.aimed())
+            .place_of(pane)
             .copied()
             .unwrap_or(self.layout.places[0])
+    }
+
+    fn place_aimed_at(&self) -> Place {
+        self.place_of_pane(self.aimed())
     }
 
     fn shell_aimed_at(&self) -> Option<Arc<Shell>> {
@@ -1053,9 +1119,28 @@ impl App {
 
         if self.is_told_to_programs(&shell) {
             let button = told(button);
+            let at = self.cell_under_at(shell.pane);
 
-            self.pointer.holding = Some(Holding::Told(button));
-            self.tell(MouseAction::Press(button));
+            match &mut self.pointer.holding {
+                Some(Holding::Told {
+                    pane,
+                    buttons,
+                    last_at,
+                }) if *pane == shell.pane => {
+                    buttons.press(button);
+                    *last_at = at;
+                }
+
+                _ => {
+                    self.pointer.holding = Some(Holding::Told {
+                        pane: shell.pane,
+                        buttons: HeldButtons::of(button),
+                        last_at: at,
+                    });
+                }
+            }
+
+            self.tell_at(shell.pane, MouseAction::Press(button), at);
             return;
         }
 
@@ -1109,12 +1194,24 @@ impl App {
         }
 
         match self.pointer.holding {
-            Some(Holding::Told(held)) if held == told(button) => {
-                self.pointer.holding = None;
-                self.tell(MouseAction::Release(held));
+            Some(Holding::Told {
+                pane, mut buttons, ..
+            }) => {
+                let button = told(button);
+
+                if buttons.release(button) {
+                    let at = self.cell_under_at(pane);
+
+                    self.pointer.holding = (!buttons.is_empty()).then_some(Holding::Told {
+                        pane,
+                        buttons,
+                        last_at: at,
+                    });
+                    self.tell_at(pane, MouseAction::Release(button), at);
+                }
             }
 
-            Some(Holding::Told(_)) | None => {}
+            None => {}
 
             Some(holding) if button == PointerButton::Left => {
                 self.pointer.holding = None;
@@ -1146,8 +1243,8 @@ impl App {
         }
     }
 
-    fn cell_under(&self) -> (Position, f32, f32) {
-        let cells = self.place_aimed_at().cells;
+    fn cell_under_in(&self, pane: PaneId) -> (Position, f32, f32) {
+        let cells = self.place_of_pane(pane).cells;
         let width = self.layout.cell.width.get() as f32;
         let height = self.layout.cell.height.get() as f32;
         let x = (self.pointer.x - cells.x).clamp(0.0, (cells.width - 1.0).max(0.0));
@@ -1161,6 +1258,16 @@ impl App {
             x,
             y,
         )
+    }
+
+    fn cell_under_at(&self, pane: PaneId) -> (Position, u32, u32) {
+        let (at, x, y) = self.cell_under_in(pane);
+
+        (at, x as u32, y as u32)
+    }
+
+    fn cell_under(&self) -> (Position, f32, f32) {
+        self.cell_under_in(self.aimed())
     }
 
     pub(super) fn point_under(&self) -> Point {
@@ -1244,35 +1351,70 @@ impl App {
         self.pointer.scrolls_at = Some(now + SCROLLS_EVERY);
     }
 
+    pub(super) fn release_held_buttons(&mut self) {
+        if let Some(Holding::Told {
+            pane,
+            buttons,
+            last_at,
+        }) = self.pointer.holding
+        {
+            self.pointer.holding = None;
+            self.pointer.told_at = None;
+
+            for button in buttons.iter() {
+                self.tell_at(pane, MouseAction::Release(button), last_at);
+            }
+        }
+    }
+
+    pub(super) fn release_held_buttons_in(&mut self, panes: &[PaneId]) {
+        if let Some(Holding::Told { pane, .. }) = self.pointer.holding
+            && panes.contains(&pane)
+        {
+            self.release_held_buttons();
+        }
+    }
+
     fn tell(&self, action: MouseAction) {
-        let Some(shell) = self.shell_aimed_at() else {
+        let pane = self.aimed();
+        let at = self.cell_under_at(pane);
+
+        self.tell_at(pane, action, at);
+    }
+
+    fn tell_at(&self, pane: PaneId, action: MouseAction, (at, x, y): (Position, u32, u32)) {
+        let Some(open) = self.open.get(&pane) else {
             return;
         };
-        let (at, x, y) = self.cell_under();
 
         let event = MouseEvent {
             action,
             at,
-            x: x as u32,
-            y: y as u32,
+            x,
+            y,
             modifiers: self.held,
         };
-        let bytes = reported(&event, shell.terminal().modes());
+        let bytes = reported(&event, open.shell.terminal().modes());
 
         if let Some(bytes) = bytes {
             self.stage.struck();
-            shell.write(&bytes);
+            open.shell.write(&bytes);
         }
     }
 
     fn tell_of_a_move(&mut self) {
-        let Some(shell) = self.shell_aimed_at() else {
+        let pane = match self.pointer.holding {
+            Some(Holding::Told { pane, .. }) => pane,
+            _ => self.aimed(),
+        };
+        let Some(open) = self.open.get(&pane) else {
             return;
         };
+        let shell = Arc::clone(&open.shell);
 
         if !self.is_told_to_programs(&shell)
             || !self
-                .place_aimed_at()
+                .place_of_pane(pane)
                 .body
                 .holds(self.pointer.x, self.pointer.y)
                 && self.pointer.holding.is_none()
@@ -1281,23 +1423,28 @@ impl App {
         }
 
         let is_by_pixels = shell.terminal().modes().mouse_encoding == MouseEncoding::SgrPixels;
-        let (at, x, y) = self.cell_under();
+        let place @ (at, x, y) = self.cell_under_at(pane);
 
-        let here = if is_by_pixels {
-            (at, x as u32, y as u32)
-        } else {
-            (at, 0, 0)
-        };
+        let here = if is_by_pixels { (at, x, y) } else { (at, 0, 0) };
 
         if self.pointer.told_at == Some(here) {
             return;
         }
 
         self.pointer.told_at = Some(here);
-        self.tell(MouseAction::Move(match self.pointer.holding {
-            Some(Holding::Told(button)) => Some(button),
+
+        let button = match &mut self.pointer.holding {
+            Some(Holding::Told {
+                buttons, last_at, ..
+            }) => {
+                *last_at = place;
+                buttons.first()
+            }
+
             _ => None,
-        }));
+        };
+
+        self.tell_at(pane, MouseAction::Move(button), place);
     }
 
     fn wheel(&mut self, across: f64, down: f64, is_smooth: bool) {
@@ -1595,7 +1742,9 @@ fn told(button: PointerButton) -> Button {
 
 #[cfg(test)]
 mod tests {
-    use super::whole;
+    use vibeterm_vt::Button;
+
+    use super::{HeldButtons, whole};
 
     #[test]
     fn small_moves_add_up_to_whole_lines_and_a_turn_starts_afresh() {
@@ -1606,5 +1755,37 @@ mod tests {
         assert_eq!(whole(&mut left, -0.9, 1.0), 0);
         assert_eq!(whole(&mut left, -0.2, 1.0), -1);
         assert_eq!(whole(&mut left, -3.0, 1.0), -3);
+    }
+
+    #[test]
+    fn two_buttons_held_release_in_either_order_and_keep_the_first_for_drags() {
+        let mut held = HeldButtons::of(Button::Left);
+
+        assert!(held.press(Button::Right));
+        assert!(!held.press(Button::Right));
+        assert_eq!(held.first(), Some(Button::Left));
+        assert_eq!(
+            held.iter().collect::<Vec<Button>>(),
+            vec![Button::Left, Button::Right]
+        );
+
+        assert!(held.release(Button::Left));
+        assert!(!held.release(Button::Left));
+        assert_eq!(held.first(), Some(Button::Right));
+        assert!(!held.is_empty());
+
+        assert!(held.release(Button::Right));
+        assert_eq!(held.first(), None);
+        assert!(held.is_empty());
+
+        let mut held = HeldButtons::of(Button::Left);
+
+        assert!(held.press(Button::Right));
+        assert!(held.release(Button::Right));
+        assert_eq!(held.first(), Some(Button::Left));
+        assert!(!held.is_empty());
+
+        assert!(held.release(Button::Left));
+        assert!(held.is_empty());
     }
 }

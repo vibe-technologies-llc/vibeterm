@@ -811,6 +811,7 @@ impl App {
         if !is_focused {
             self.swallowed.clear();
             self.pressed_in.clear();
+            self.release_held_buttons();
             self.leave_the_menu();
         }
 

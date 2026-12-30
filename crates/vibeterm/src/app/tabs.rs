@@ -410,6 +410,7 @@ impl App {
         self.leave_the_search();
         self.composing.clear();
         self.labels = None;
+        self.release_held_buttons();
         self.pointer.forget();
         self.resized_at = None;
         self.is_stale = true;

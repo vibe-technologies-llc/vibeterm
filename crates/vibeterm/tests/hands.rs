@@ -288,11 +288,19 @@ impl Hands {
         self.release();
     }
 
-    pub fn click_right(&mut self) {
+    pub fn press_right(&mut self) {
         self.input.button(RIGHT_BUTTON, 1);
         self.settle();
+    }
+
+    pub fn release_right(&mut self) {
         self.input.button(RIGHT_BUTTON, 0);
         self.settle();
+    }
+
+    pub fn click_right(&mut self) {
+        self.press_right();
+        self.release_right();
     }
 
     pub fn wheel(&mut self, by: f64) {
