@@ -1121,3 +1121,76 @@ fn the_card_chosen_begins_anew_when_the_kind_of_themes_changes() {
 
     assert_eq!((panel.kind, panel.card), (1, 0));
 }
+
+#[test]
+fn the_field_that_searches_the_fonts_is_reached_by_the_arrows() {
+    let stand = Stand::new();
+    let mut panel = stand.panel_at(Section::Text);
+    let family = stand.place(&panel, "font.family");
+
+    panel.focused = Some(family - 1);
+    stand.press(&mut panel, Key::Down);
+    stand.write(&mut panel, "two");
+
+    assert_eq!(
+        stand.press(&mut panel, Key::Enter),
+        [super::changed(
+            "font.family",
+            Said::Text("Mono Two".to_owned())
+        )]
+    );
+
+    stand.press(&mut panel, Key::Up);
+
+    assert_eq!(panel.focused, Some(family - 1));
+    assert_eq!(panel.doing, None);
+}
+
+#[test]
+fn up_from_the_first_font_goes_back_to_the_field_that_searches_them() {
+    let stand = Stand::new();
+    let mut panel = stand.panel_at(Section::Text);
+
+    panel.focused = Some(stand.place(&panel, "font.family"));
+    panel.is_among_the_cards = true;
+    stand.press(&mut panel, Key::Up);
+    stand.write(&mut panel, "mono");
+
+    assert_eq!(panel.fonts.text, "mono");
+    assert!(panel.seek.text.is_empty());
+}
+
+#[test]
+fn a_list_keeps_its_place_as_the_arrows_go_through_it() {
+    let mut stand = Stand::new();
+
+    stand.families = (0..60).map(|nth| format!("Mono {nth}")).collect();
+
+    let mut panel = stand.panel_on("font.bold");
+    let scrolled = |panel: &Panel| {
+        let around = stand.around();
+        let fields = panel.fields(&around);
+        let page = panel.page(&fields, &around);
+
+        panel.listed(&fields, &page, &around).unwrap().rows.scrolled
+    };
+
+    stand.press(&mut panel, Key::Enter);
+
+    for _ in 0..20 {
+        stand.press(&mut panel, Key::Down);
+    }
+
+    let at_the_foot = scrolled(&panel);
+
+    for _ in 0..3 {
+        stand.press(&mut panel, Key::Up);
+    }
+
+    assert!(at_the_foot > 0.0);
+    assert_eq!(scrolled(&panel), at_the_foot);
+
+    stand.write(&mut panel, "mono");
+
+    assert_eq!(scrolled(&panel), 0.0);
+}

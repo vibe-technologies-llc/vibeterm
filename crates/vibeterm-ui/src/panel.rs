@@ -670,6 +670,13 @@ impl Panel {
             return true;
         }
 
+        let is_searched = |place: usize| page.search.is_some() && fields[place].key == FAMILY;
+
+        if !is_down && is_searched(place) && self.card == 0 {
+            self.doing = Some(Doing::Fonts);
+            return false;
+        }
+
         if cards.count > 0 && (!has_a_head || self.is_among_the_cards) {
             if is_down && self.card + cards.across < cards.count {
                 self.card += cards.across;
@@ -690,6 +697,11 @@ impl Panel {
             }
 
             self.enter(place + 1, true, fields, page);
+
+            if is_searched(place + 1) {
+                self.doing = Some(Doing::Fonts);
+                return false;
+            }
         } else if place > 0 {
             self.enter(place - 1, false, fields, page);
         } else {
@@ -851,6 +863,7 @@ impl Panel {
             }),
         };
 
+        self.show_the_listed(around);
         Vec::new()
     }
 
@@ -914,7 +927,7 @@ impl Panel {
                 key,
                 mut typed,
                 mut at,
-                ..
+                mut scrolled,
             } => {
                 let options = matching(around.told.families_for(&key), &typed.text);
                 let last = options.len().saturating_sub(1);
@@ -938,6 +951,7 @@ impl Panel {
                     _ => {
                         if typed.is_changed_by(event) {
                             at = 0;
+                            scrolled = None;
                         }
                     }
                 }
@@ -946,7 +960,7 @@ impl Panel {
                     key,
                     typed,
                     at,
-                    scrolled: Some(0.0),
+                    scrolled,
                 });
                 self.show_the_listed(around);
                 Vec::new()
@@ -1510,6 +1524,11 @@ impl Panel {
                 }
             }
 
+            Key::Up | Key::PageUp if self.focused != place || self.card == 0 => {
+                self.leave_the_fonts_upward(place, &fields, around);
+                return asked;
+            }
+
             Key::Down | Key::Up | Key::PageDown | Key::PageUp => {
                 let by = if matches!(event.key, Key::PageDown | Key::PageUp) {
                     A_PAGE
@@ -1538,6 +1557,26 @@ impl Panel {
 
         self.doing = Some(Doing::Fonts);
         asked
+    }
+
+    fn leave_the_fonts_upward(
+        &mut self,
+        place: Option<usize>,
+        fields: &[Field],
+        around: &Around<'_>,
+    ) {
+        let page = self.page(fields, around);
+
+        match place.and_then(|place| place.checked_sub(1)) {
+            Some(before) => self.enter(before, false, fields, &page),
+            None => {
+                self.focused = None;
+                self.is_among_the_cards = false;
+            }
+        }
+
+        self.is_led_by_keys = true;
+        self.show_the_focused(around);
     }
 
     fn show_the_first_font(&mut self) {

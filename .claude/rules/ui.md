@@ -100,7 +100,8 @@ paths:
   pointer flashes. One can be copied to edit.
 - **A font is seen before it is chosen.** Every family is written in itself (`Shape::Named`), and a specimen shows the one
   pointed at or stepped to, and the size, the weights and the features while they are changed (`Panel::lettered`), saying
-  what is not chosen yet. The fonts read for it are let go of with the page. The families are searched in a field above them.
+  what is not chosen yet. The fonts read for it are let go of with the page. The families are searched in a field above them,
+  which the arrows pass through on their way into the list and out of its top.
 - **An open list has a field to search it and scrolls by itself** (`list.rs`): while it is open the wheel never moves the page
   behind it.
 - **A number is stepped by a press, runs while the button is held, and is written by pressing on it.** It is seen at once and
