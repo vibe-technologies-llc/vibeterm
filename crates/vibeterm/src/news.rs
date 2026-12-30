@@ -308,6 +308,8 @@ fn is_same_singleton(waiting: &News, incoming: &News) -> bool {
             },
         )
         | (News::HidesInput(a), News::HidesInput(b))
+        | (News::Asks { pane: a, .. }, News::Asks { pane: b, .. })
+        | (News::IsOn { pane: a, .. }, News::IsOn { pane: b, .. })
         | (News::FolderChanged { pane: a }, News::FolderChanged { pane: b })
         | (News::FolderFound { pane: a }, News::FolderFound { pane: b })
         | (News::Found { pane: a, .. }, News::Found { pane: b, .. }) => a == b,
@@ -700,6 +702,32 @@ mod tests {
                 event: Event::NotificationClosed { id }
             } if *got_pane == pane && id == "job"
         ));
+    }
+
+    #[test]
+    fn prompts_and_hosts_gather_to_the_last_per_pane() {
+        let (herald, heard) = Herald::silent();
+        let pane = PaneId::another();
+
+        for line in 0..100 {
+            herald.tell(News::Asks {
+                pane,
+                asked: Some(Asked {
+                    by: "sudo".to_owned(),
+                    said: "password:".to_owned(),
+                    line,
+                }),
+            });
+            herald.tell(News::IsOn { pane, host: None });
+        }
+
+        herald.tell(News::Asks { pane, asked: None });
+
+        let got = heard.take_all();
+
+        assert_eq!(got.len(), 2);
+        assert!(matches!(&got[0], News::Asks { asked: None, .. }));
+        assert!(matches!(&got[1], News::IsOn { host: None, .. }));
     }
 
     #[test]

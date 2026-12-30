@@ -4,6 +4,7 @@ use vibeterm_core::GridSize;
 use vibeterm_pty::{Program, environment_of_the_host, is_sandboxed};
 use vibeterm_ui::{Closed, Host, Name, Pane, PaneId, Question, Rename, Renamed, Tab, TabId};
 use vibeterm_vt::{CursorShape, Settings};
+use vibeterm_wayland::Event;
 
 use super::{App, Asking, AwaitedOpen, Closing, HeldInput, NAME, Open, OpenKind};
 use crate::{
@@ -342,8 +343,8 @@ impl App {
 
         for input in awaited.held {
             match input {
-                HeldInput::Key(event) => self.take_key(&event),
-                HeldInput::Text(text) => self.take_text(&text),
+                HeldInput::Key(event) => self.take(Event::Key(event)),
+                HeldInput::Text(text) => self.take(Event::Committed { text }),
             }
         }
     }
