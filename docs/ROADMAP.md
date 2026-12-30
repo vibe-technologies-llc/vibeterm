@@ -43,11 +43,6 @@ What is left behind:
 What programs are told and shown:
 
 - [S] OSC 99 says it can tell of a notification closed (`c=1`) and never does. It is told, or not promised.
-- [S] A sign that grows wide by what joins it (`widen`) keeps its own colours and link, not those of the pen.
-- [S] Small ones of the parser: turning wrapping on again after a full row (`?7l`, `?7h`) does not wrap the next letter;
-  `CSI Z` stops at the left margin; `CSI m` keeps the protection `CSI 0 m` keeps.
-- [S] A search as plain text finds letters with their accents apart, as one by regular expression does.
-- [S] bash before 5.1 with a `PROMPT_COMMAND` that ends in `;` gets no syntax error from `marks.bash`.
 
 What is drawn:
 
