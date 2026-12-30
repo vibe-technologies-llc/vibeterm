@@ -18,6 +18,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use rustix::{net::sockopt::socket_peercred, process::getuid};
 use vibeterm_core::GridSize;
 use vibeterm_pty::Program;
 
@@ -26,6 +27,7 @@ use crate::{
     error::{Error, Result},
     house::{House, Opening},
     places::Places,
+    scrollback::{DirRefusal, open_closed_dir},
 };
 
 const ITSELF: &str = "/proc/self/exe";
@@ -220,10 +222,75 @@ pub fn door(places: &Places) -> Option<PathBuf> {
         .then(|| folder.join(format!("{DOOR}{:016x}{OF_A_DOOR}", hasher.finish())))
 }
 
+fn is_door_folder_trusted(door: &Path) -> bool {
+    let Some(folder) = door.parent() else {
+        return false;
+    };
+
+    match open_closed_dir(folder) {
+        Ok(_) => true,
+
+        Err(DirRefusal::NotOwned) => {
+            tracing::warn!(
+                "refusing socket in {}: folder is not owned by this user",
+                folder.display()
+            );
+            false
+        }
+
+        Err(DirRefusal::OpenToOthers { mode }) => {
+            tracing::warn!(
+                "refusing socket in {}: folder mode {:o} is open to others",
+                folder.display(),
+                mode
+            );
+            false
+        }
+
+        Err(DirRefusal::Io(error)) => {
+            tracing::warn!(
+                error = &error as &dyn std::error::Error,
+                "refusing socket in {}",
+                folder.display()
+            );
+            false
+        }
+    }
+}
+
+fn is_peer_ours(stream: &UnixStream) -> bool {
+    match socket_peercred(stream) {
+        Ok(cred) if cred.uid == getuid() => true,
+
+        Ok(cred) => {
+            tracing::warn!("refusing socket peer owned by uid {}", cred.uid.as_raw());
+            false
+        }
+
+        Err(error) => {
+            let error = io::Error::from(error);
+
+            tracing::warn!(
+                error = &error as &dyn std::error::Error,
+                "could not check socket peer credentials"
+            );
+            false
+        }
+    }
+}
+
 pub fn joined(door: &PathBuf, launch: &Launch) -> Result<bool> {
+    if !is_door_folder_trusted(door) {
+        return Ok(false);
+    }
+
     let Ok(mut stream) = UnixStream::connect(door) else {
         return Ok(false);
     };
+
+    if !is_peer_ours(&stream) {
+        return Ok(false);
+    }
 
     if let Err(error) = asked(&mut stream, launch) {
         tracing::info!(
@@ -325,6 +392,10 @@ fn clear_doors_no_one_answers_at(folder: &Path) {
 }
 
 pub fn answer_at(path: PathBuf, house: Arc<House>) -> Option<Door> {
+    if !is_door_folder_trusted(&path) {
+        return None;
+    }
+
     if let Some(folder) = path.parent() {
         clear_doors_no_one_answers_at(folder);
     }
@@ -372,6 +443,10 @@ fn opening_for(launch: Launch, stream: &UnixStream) -> io::Result<Opening> {
 }
 
 fn let_in(mut stream: UnixStream, house: &Arc<House>) -> io::Result<()> {
+    if !is_peer_ours(&stream) {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    }
+
     let mut bytes = Vec::new();
 
     stream.set_read_timeout(Some(LONGEST_SILENCE))?;
@@ -394,14 +469,19 @@ mod tests {
     use std::{
         ffi::OsStr,
         fs, io,
-        os::unix::net::{UnixListener, UnixStream},
-        path::PathBuf,
+        os::unix::{
+            fs::{PermissionsExt, symlink},
+            net::{UnixListener, UnixStream},
+        },
+        path::{Path, PathBuf},
         process,
     };
 
+    use rustix::process::getuid;
+
     use super::{
-        Door, Launch, Waiter, clear_doors_no_one_answers_at, opening_for, tell_why_it_ended,
-        until_it_ends,
+        Door, Launch, Waiter, clear_doors_no_one_answers_at, is_door_folder_trusted, is_peer_ours,
+        joined, opening_for, tell_why_it_ended, until_it_ends,
     };
     use crate::error::Error;
 
@@ -564,5 +644,48 @@ mod tests {
 
         assert!(plain.waited_for_by.is_none());
         assert!(with_execute.waited_for_by.is_some());
+    }
+
+    #[test]
+    fn a_socket_folder_must_be_a_real_private_directory_owned_by_us() {
+        let base = std::env::temp_dir().join(format!("vibeterm-door-trust-{}", process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let private = base.join("private");
+        let group_open = base.join("group-open");
+        let world_open = base.join("world-open");
+        let linked = base.join("linked");
+
+        fs::create_dir_all(&private).unwrap();
+        fs::create_dir_all(&group_open).unwrap();
+        fs::create_dir_all(&world_open).unwrap();
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&group_open, fs::Permissions::from_mode(0o750)).unwrap();
+        fs::set_permissions(&world_open, fs::Permissions::from_mode(0o705)).unwrap();
+        symlink(&private, &linked).unwrap();
+
+        assert!(is_door_folder_trusted(&private.join("vibeterm-0.sock")));
+        assert!(!is_door_folder_trusted(&group_open.join("vibeterm-0.sock")));
+        assert!(!is_door_folder_trusted(&world_open.join("vibeterm-0.sock")));
+        assert!(!is_door_folder_trusted(&linked.join("vibeterm-0.sock")));
+
+        if getuid().as_raw() != 0 {
+            assert!(!is_door_folder_trusted(Path::new("/vibeterm-0.sock")));
+        }
+
+        let untrusted_door = group_open.join("vibeterm-0.sock");
+        let listener = UnixListener::bind(&untrusted_door).unwrap();
+
+        assert!(!joined(&untrusted_door, &Launch::default()).unwrap());
+
+        drop(listener);
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_connected_socket_pair_of_ours_passes_the_peer_check() {
+        let (here, there) = UnixStream::pair().unwrap();
+
+        assert!(is_peer_ours(&here));
+        assert!(is_peer_ours(&there));
     }
 }

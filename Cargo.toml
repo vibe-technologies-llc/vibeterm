@@ -60,6 +60,7 @@ rustix = {
     features = [
         "event",
         "fs",
+        "net",
         "pipe",
         "process",
         "std",

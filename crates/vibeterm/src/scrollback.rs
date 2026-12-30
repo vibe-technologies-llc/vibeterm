@@ -224,6 +224,39 @@ fn folder_from(
     }
 }
 
+#[derive(Debug)]
+pub(crate) enum DirRefusal {
+    NotOwned,
+    OpenToOthers { mode: u32 },
+    Io(io::Error),
+}
+
+pub(crate) fn open_owned_dir(folder: &Path) -> Result<(OwnedFd, u32), DirRefusal> {
+    let dir = open(
+        folder,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|error| DirRefusal::Io(error.into()))?;
+    let stat = fstat(&dir).map_err(|error| DirRefusal::Io(error.into()))?;
+
+    if Uid::from_raw(stat.st_uid) != getuid() {
+        return Err(DirRefusal::NotOwned);
+    }
+
+    Ok((dir, stat.st_mode & 0o777))
+}
+
+pub(crate) fn open_closed_dir(folder: &Path) -> Result<OwnedFd, DirRefusal> {
+    let (dir, mode) = open_owned_dir(folder)?;
+
+    if mode & 0o077 != 0 {
+        return Err(DirRefusal::OpenToOthers { mode });
+    }
+
+    Ok(dir)
+}
+
 fn open_private_dir(folder: &Path) -> Result<OwnedFd, ScrollbackError> {
     let prepare = |source| ScrollbackError::PrepareDir {
         path: folder.to_path_buf(),
@@ -236,21 +269,20 @@ fn open_private_dir(folder: &Path) -> Result<OwnedFd, ScrollbackError> {
         return Err(prepare(error));
     }
 
-    let dir = open(
-        folder,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|error| prepare(error.into()))?;
-    let stat = fstat(&dir).map_err(|error| prepare(error.into()))?;
+    let (dir, mode) = match open_owned_dir(folder) {
+        Ok(opened) => opened,
 
-    if Uid::from_raw(stat.st_uid) != getuid() {
-        return Err(ScrollbackError::NotOwned {
-            path: folder.to_path_buf(),
-        });
-    }
+        Err(DirRefusal::NotOwned) => {
+            return Err(ScrollbackError::NotOwned {
+                path: folder.to_path_buf(),
+            });
+        }
 
-    if stat.st_mode & 0o777 != 0o700 {
+        Err(DirRefusal::OpenToOthers { .. }) => unreachable!(),
+        Err(DirRefusal::Io(source)) => return Err(prepare(source)),
+    };
+
+    if mode != 0o700 {
         fchmod(&dir, Mode::from_raw_mode(0o700)).map_err(|error| prepare(error.into()))?;
     }
 
@@ -299,20 +331,9 @@ fn random_name(pid: u32) -> Result<String, ScrollbackError> {
 }
 
 fn remove_leftovers_in(folder: &Path, is_running: impl Fn(u32) -> bool) {
-    let Ok(dir) = open(
-        folder,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) else {
+    let Ok((dir, _)) = open_owned_dir(folder) else {
         return;
     };
-    let Ok(stat) = fstat(&dir) else {
-        return;
-    };
-
-    if Uid::from_raw(stat.st_uid) != getuid() {
-        return;
-    }
 
     let Ok(entries) = fs::read_dir(folder) else {
         return;
