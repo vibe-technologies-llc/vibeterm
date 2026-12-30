@@ -549,7 +549,8 @@ impl App {
         Shell::move_together(&shells, &address, || {
             let (its, rest) = self
                 .news
-                .try_iter()
+                .take_all()
+                .into_iter()
                 .partition(|news| news.pane().is_some_and(|pane| panes.contains(&pane)));
 
             others = rest;

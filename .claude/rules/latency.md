@@ -67,7 +67,14 @@ A pseudo-terminal alone carries some 590 MB a second, so nothing can come much f
 - *A writer for the process* (`Recorder`) writes the saved windows (`Record`) to a private `0600` file under
   `XDG_STATE_HOME` on a thread of its own, gathered for a second after a change and at the end, so a slow disk never
   holds up a key.
-- What the others tell the window thread is `News`, sent through a `Herald`, which wakes it.
+- What the others tell the window thread is `News`, sent through a `Herald` into a bounded `Queue` (`Heard`), which
+  wakes it without ever waiting on it: titles, bells, progress, statuses, pointer shapes and clipboard copies gather to
+  the last for each pane; notices replace a waiting one with the same pane and id and drop the oldest beyond a small
+  number per pane; `Ended`, prompts and hosts are never dropped, and the order of what is kept stays as it came.
+- *The desktop thread* (`Desktop`, `Outbox`) speaks D-Bus for all windows with the same per-pane bounds and round-robin
+  fairness across panes: progress gathers to the last, closes go ahead of notices and mark an in-flight notice so it is
+  closed as soon as its number returns, at most one notice per pane is in flight at a time, and calls time out so a
+  flooding pane or a silent desktop holds up nothing and holds no unbounded memory.
 - **Every window is in one process** (`House`), so that a tab can go from one to another, and has its own window
   and render threads: a busy or stuck window never slows a key in another. The settings are watched and the
   desktop is heard once, for all.

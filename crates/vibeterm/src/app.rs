@@ -24,7 +24,7 @@ use std::{
     os::unix::net::UnixStream,
     path::PathBuf,
     process,
-    sync::{Arc, mpsc::Receiver},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -67,7 +67,7 @@ use crate::{
     layouts,
     loaded::{Loaded, in_a_line},
     motion::Motions,
-    news::{Asked, Herald, News, NoticeClosed, Pressed},
+    news::{Asked, Heard, Herald, News, NoticeClosed, Pressed},
     record::SavedWindow,
     remote::Connection,
     scrollback::TempFile,
@@ -163,7 +163,7 @@ struct App {
     window: Window,
     stage: Arc<Stage>,
     herald: Herald,
-    news: Receiver<News>,
+    news: Heard,
     host: String,
     families: Vec<String>,
     interface_families: Vec<String>,
@@ -447,7 +447,7 @@ impl App {
         worn: Worn,
         window: Window,
         herald: Herald,
-        news: Receiver<News>,
+        news: Heard,
     ) -> Self {
         let Worn { mut dress, faults } = worn;
         let Opening {
@@ -625,7 +625,7 @@ impl App {
                 self.take(event);
             }
 
-            while let Ok(news) = self.news.try_recv() {
+            while let Some(news) = self.news.try_recv() {
                 self.hear(news);
             }
 
@@ -655,7 +655,7 @@ impl App {
     }
 
     fn leave_what_came_late(&self) {
-        for news in self.news.try_iter() {
+        for news in self.news.take_all() {
             match news {
                 News::CameIn(moved) => {
                     self.open_beside(moved, None);

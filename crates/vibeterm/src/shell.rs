@@ -247,14 +247,12 @@ impl Shell {
             return;
         }
 
-        let home = self.home.lock();
+        let pane = self.pane;
 
-        for event in events {
-            home.herald.tell(News::Said {
-                pane: self.pane,
-                event,
-            });
-        }
+        self.home
+            .lock()
+            .herald
+            .tell_many(events.into_iter().map(|event| News::Said { pane, event }));
     }
 
     pub fn wear(&self, colours: Colours) {
@@ -680,7 +678,7 @@ mod tests {
         num::NonZeroU32,
         path::{Path, PathBuf},
         process,
-        sync::{Arc, mpsc::Receiver},
+        sync::Arc,
         thread,
         time::{Duration, Instant},
     };
@@ -694,13 +692,13 @@ mod tests {
     use super::Shell;
     use crate::{
         house::Address,
-        news::{Herald, News},
+        news::{Heard, Herald, News},
         stage::Stage,
     };
 
     const DEADLINE: Duration = Duration::from_secs(5);
 
-    fn started(script: &str) -> (Arc<Shell>, Receiver<News>) {
+    fn started(script: &str) -> (Arc<Shell>, Heard) {
         let (herald, heard) = Herald::silent();
         let address = Address {
             herald,
@@ -769,16 +767,16 @@ mod tests {
         pid.unwrap()
     }
 
-    fn wait_for_end(heard: &Receiver<News>, within: Duration) -> Option<Option<i32>> {
+    fn wait_for_end(heard: &Heard, within: Duration) -> Option<Option<i32>> {
         let begun = Instant::now();
 
         loop {
             let left = within.checked_sub(begun.elapsed())?;
 
             match heard.recv_timeout(left) {
-                Ok(News::Ended { code, .. }) => return Some(code),
-                Ok(_) => {}
-                Err(_) => return None,
+                Some(News::Ended { code, .. }) => return Some(code),
+                Some(_) => {}
+                None => return None,
             }
         }
     }

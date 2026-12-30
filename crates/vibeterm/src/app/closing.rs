@@ -3,10 +3,9 @@ use std::time::{Duration, Instant};
 use vibeterm_ui::{PaneId, Split, TabId};
 
 use super::{App, Moved};
-use crate::news::News;
+use crate::news::{News, Queue};
 
 const KEPT_FOR: Duration = Duration::from_secs(10);
-const MOST_NEWS: usize = 512;
 
 enum From {
     ATab(usize),
@@ -16,7 +15,7 @@ enum From {
 pub(super) struct Shut {
     moved: Moved,
     from: From,
-    news: Vec<News>,
+    news: Queue,
     until: Instant,
 }
 
@@ -70,14 +69,17 @@ impl App {
         self.shut.push(Shut {
             moved,
             from,
-            news: Vec::new(),
+            news: Queue::default(),
             until,
         });
     }
 
     pub(super) fn bring_back(&mut self) {
         let Some(Shut {
-            moved, from, news, ..
+            moved,
+            from,
+            mut news,
+            ..
         }) = self.shut.pop()
         else {
             self.say_briefly("Nothing was closed just now");
@@ -101,7 +103,7 @@ impl App {
             }
         }
 
-        for news in news {
+        for news in news.take_all() {
             self.hear(news);
         }
 
@@ -125,12 +127,7 @@ impl App {
         };
 
         if !matches!(news, News::Ended { .. }) {
-            let kept = &mut self.shut[place].news;
-
-            if kept.len() < MOST_NEWS {
-                kept.push(news);
-            }
-
+            self.shut[place].news.push(news);
             return;
         }
 
