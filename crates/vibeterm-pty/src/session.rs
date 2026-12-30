@@ -1,6 +1,6 @@
 use std::{
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs, io,
     io::{Read, Write},
     os::fd::{AsFd, BorrowedFd, OwnedFd},
@@ -38,6 +38,9 @@ const SPOKEN: [(&str, &str); 4] = [
     ("TERM_PROGRAM", "vibeterm"),
     ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION")),
 ];
+
+const TOLD_AT_THE_START: [&str; 2] = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"];
+pub const NO_DEVICE_SELECT: (&str, &str) = ("NODEVICE_SELECT", "vibeterm");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
@@ -81,6 +84,14 @@ pub struct Session {
     is_hung_up: AtomicBool,
 }
 
+pub fn told_to_us_alone(device_select: Option<&OsStr>) -> impl Iterator<Item = &'static str> {
+    let (name, ours) = NO_DEVICE_SELECT;
+
+    TOLD_AT_THE_START
+        .into_iter()
+        .chain((device_select == Some(OsStr::new(ours))).then_some(name))
+}
+
 impl Session {
     pub fn start(
         program: &Program,
@@ -117,16 +128,16 @@ impl Session {
                 .envs(environment.iter().map(|(name, value)| (name, value)));
         }
 
-        command = command
-            .envs(SPOKEN)
-            .envs(
-                program
-                    .environment
-                    .iter()
-                    .map(|(name, value)| (name, value)),
-            )
-            .env_remove("XDG_ACTIVATION_TOKEN")
-            .env_remove("DESKTOP_STARTUP_ID");
+        command = command.envs(SPOKEN).envs(
+            program
+                .environment
+                .iter()
+                .map(|(name, value)| (name, value)),
+        );
+
+        for name in told_to_us_alone(env::var_os(NO_DEVICE_SELECT.0).as_deref()) {
+            command = command.env_remove(name);
+        }
 
         if let Some(folder) = folder {
             command = command.current_dir(folder);
@@ -368,6 +379,7 @@ fn told(grid: GridSize, cell: CellSize) -> Size {
 #[cfg(test)]
 mod tests {
     use std::{
+        ffi::OsStr,
         num::NonZeroU32,
         path::PathBuf,
         thread,
@@ -376,7 +388,7 @@ mod tests {
 
     use vibeterm_core::{CellSize, GridSize};
 
-    use super::{Program, Session};
+    use super::{NO_DEVICE_SELECT, Program, Session, told_to_us_alone};
     use crate::Error;
 
     const CELL: CellSize = CellSize {
@@ -406,6 +418,17 @@ mod tests {
                 length => written.extend_from_slice(&buffer[..length]),
             }
         }
+    }
+
+    #[test]
+    fn a_child_is_not_told_what_we_told_ourselves_but_what_the_person_did() {
+        let name = NO_DEVICE_SELECT.0;
+        let withheld =
+            |value: Option<&str>| told_to_us_alone(value.map(OsStr::new)).any(|told| told == name);
+
+        assert!(withheld(Some(NO_DEVICE_SELECT.1)));
+        assert!(!withheld(Some("1")));
+        assert!(!withheld(None));
     }
 
     #[test]

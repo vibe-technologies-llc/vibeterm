@@ -180,6 +180,7 @@ fn live(
 ) -> Result<()> {
     const NEEDED_BEFORE_THE_DRIVER_IS_LOADED: usize = 7;
 
+    vibeterm_vk::leave_out_a_layer_by(vibeterm_pty::NO_DEVICE_SELECT);
     crew::gather(NEEDED_BEFORE_THE_DRIVER_IS_LOADED);
 
     let making = Making::begun();

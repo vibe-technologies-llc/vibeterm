@@ -22,7 +22,9 @@ paths:
 - **Shaders are Slang**, compiled to SPIR-V by `slangc` in a build script. `SLANGC` names one that is not on
   the path.
 - **The device is the compositor's**, which it says through linux-dmabuf, then discrete last: a terminal
-  should not wake a laptop's large GPU. `gpu` in the settings overrules it.
+  should not wake a laptop's large GPU. `gpu` in the settings overrules it. Mesa's layer that chooses one too, by a
+  connection of its own to the compositor, is left out (`leave_out_a_layer_by`), which saves over a millisecond of a start.
+  That is said in the environment before there is a second thread, and no child is told it (`told_to_us_alone`).
 - **A lost device or swapchain is built again**, and no session is lost with it. Want of GPU memory before
   an image is taken costs only the frame (`costs_a_frame`): unseen pictures are let go of and the frame is
   tried again after a wait that grows to a second, without end. Want of memory after an image is taken, or before

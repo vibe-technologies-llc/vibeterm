@@ -9,7 +9,7 @@ use std::{
     thread,
 };
 
-use vibeterm_pty::Program;
+use vibeterm_pty::{NO_DEVICE_SELECT, Program, told_to_us_alone};
 
 const DESKTOP_OPENS: &str = "xdg-open";
 const PATH: &str = "{path}";
@@ -183,6 +183,10 @@ pub fn started_beside(program: &Program, folder: Option<&Path>) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+
+    for name in told_to_us_alone(env::var_os(NO_DEVICE_SELECT.0).as_deref()) {
+        command.env_remove(name);
+    }
 
     if let Some(folder) = folder {
         command.current_dir(folder);

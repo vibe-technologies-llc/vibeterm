@@ -9,5 +9,5 @@ pub use crate::{
     error::{Error, Result},
     front::InFront,
     sandbox::{environment_of_the_host, is_sandboxed},
-    session::{Program, Session},
+    session::{NO_DEVICE_SELECT, Program, Session, told_to_us_alone},
 };
