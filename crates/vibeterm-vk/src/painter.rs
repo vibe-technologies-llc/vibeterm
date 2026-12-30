@@ -110,6 +110,8 @@ pub struct Painter {
     is_in_flight: bool,
     commands: vk::CommandBuffer,
     pool: vk::CommandPool,
+    nothing: vk::CommandBuffer,
+    pool_of_nothing: vk::CommandPool,
     drawn: vk::Fence,
     taken: vk::Semaphore,
     #[cfg(feature = "faults")]
@@ -196,6 +198,8 @@ impl Painter {
             is_in_flight: false,
             commands: vk::CommandBuffer::null(),
             pool: vk::CommandPool::null(),
+            nothing: vk::CommandBuffer::null(),
+            pool_of_nothing: vk::CommandPool::null(),
             drawn: vk::Fence::null(),
             taken: vk::Semaphore::null(),
             #[cfg(feature = "faults")]
@@ -226,7 +230,42 @@ impl Painter {
         self.commands = unsafe { raw.allocate_command_buffers(&asked) }?[0];
         self.drawn = unsafe { raw.create_fence(&vk::FenceCreateInfo::default(), None) }?;
         self.taken = unsafe { raw.create_semaphore(&vk::SemaphoreCreateInfo::default(), None) }?;
-        Ok(())
+        self.record_nothing()
+    }
+
+    fn record_nothing(&mut self) -> ash::prelude::VkResult<()> {
+        let raw = &self.device.raw;
+        let asked = vk::CommandPoolCreateInfo::default().queue_family_index(self.device.family);
+
+        self.pool_of_nothing = unsafe { raw.create_command_pool(&asked, None) }?;
+
+        let asked = vk::CommandBufferAllocateInfo::default()
+            .command_pool(self.pool_of_nothing)
+            .level(vk::CommandBufferLevel::PRIMARY)
+            .command_buffer_count(1);
+
+        self.nothing = unsafe { raw.allocate_command_buffers(&asked) }?[0];
+
+        unsafe {
+            raw.begin_command_buffer(
+                self.nothing,
+                &vk::CommandBufferBeginInfo::default()
+                    .flags(vk::CommandBufferUsageFlags::SIMULTANEOUS_USE),
+            )
+        }?;
+        unsafe { raw.end_command_buffer(self.nothing) }
+    }
+
+    pub fn rouse(&mut self) -> Result<()> {
+        let commands = [vk::CommandBufferSubmitInfo::default().command_buffer(self.nothing)];
+        let submitted = [vk::SubmitInfo2::default().command_buffer_infos(&commands)];
+
+        unsafe {
+            self.device
+                .raw
+                .queue_submit2(self.device.queue, &submitted, vk::Fence::null())
+        }
+        .map_err(Op::Submitting.failed())
     }
 
     pub fn adapter(&self) -> Adapter {
@@ -975,6 +1014,7 @@ impl Drop for Painter {
         self.device.wait_until_idle();
         unsafe {
             raw.destroy_command_pool(self.pool, None);
+            raw.destroy_command_pool(self.pool_of_nothing, None);
             raw.destroy_fence(self.drawn, None);
             raw.destroy_semaphore(self.taken, None);
         }
@@ -1332,6 +1372,27 @@ mod tests {
             [1, 2, 3].map(|x| at(&pixels, x, 3)),
             [[0; 4], WHITE, [0; 4]]
         );
+    }
+
+    #[test]
+    fn a_device_roused_again_and_again_draws_as_ever() {
+        let Some(mut painter) = painter() else {
+            return;
+        };
+        let quad = Quad {
+            size: [SIDE as f32; 2],
+            colour: WHITE,
+            ..Quad::default()
+        };
+
+        for _ in 0..3 {
+            painter.rouse().unwrap();
+            painter.rouse().unwrap();
+
+            let pixels = painted(&mut painter, &[quad], &[all(1)]);
+
+            assert_eq!(at(&pixels, 8, 8), WHITE);
+        }
     }
 
     #[test]

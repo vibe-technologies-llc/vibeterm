@@ -19,6 +19,9 @@ the next refresh.
 7600): from a key to its presentation 1.0 ms at least, 8.9 ms in the median and 16.9 ms at most over 200
 keys, so every key made the next refresh. On a real display at 144 and 180 Hz: 2.0, 6.0 and 9.1 ms.
 
+There on 2026-12-30, from a key to the frame handed over, in the median of three runs: 0.45 ms, where it was 0.57, and as
+much for the first key after a rest, where it was 1.23.
+
 Beside others there on 2026-12-30, each with the same font, 120 by 36 cells and 10 000 lines kept, but Ghostty, which counts
 bytes. A key is timed to the first frame handed over after its answer, since some draw for the key alone:
 
@@ -103,7 +106,13 @@ started. Loading the driver is more than half of what is left, and nothing here 
   nothing and wakes for nothing. A blinking cursor rests, shown, ten seconds after the last key.
 - **Once a refresh** by the compositor's frame callback, which a hidden window never gets.
 - **At once after a key**: `Stage::struck` owes the next change a frame that waits for no callback. So does
-  a change of size.
+  a change of size. It is called before the key's bytes are written, since an answer may be there before the writer is back.
+- **The first key after a rest spends no frame on the cursor.** A cursor that was hidden by its blinking is shown with the
+  answer, and by itself only where none came within `AN_ANSWER_COMES_WITHIN`. Drawn at once, it was in the answer's way.
+- **A key rouses the device** (`Painter::rouse`): a submission of nothing, made while the program still thinks. The bus and
+  the GPU sleep between keys, and the first write to its memory waits some 0.25 ms for them. Quads kept in the host's
+  memory only move that wait to where the GPU reads them.
+- **The last frame is waited for before the terminal is looked at**, so what comes meanwhile is in the frame.
 - **A pane beside never slows the one that has the keys.** What it says waits for the refresh and never spends the
   frame a key is owed (`has_changed_beside`), and an update it is in the middle of is passed over, not waited for.
 - **Motion comes after keys.** What glides in the interface (`Mover`), a gliding scroll, a cursor on its way
@@ -130,9 +139,10 @@ letter shown costs its font's 16 MB.
 
 - Only a frame drawn after the answer arrived is timed (`is_an_answer`), or a leftover frame of motion would pass
   for it.
-- `vibeterm latency`, a hidden command: a window that types into `cat` and times each key to the
-  presentation the compositor reports. A change to the path of a key says what it did to them.
-  KWin settles into one of two rhythms a run, with a median of 9 or 12 ms at 60 Hz, so two builds are told apart by
+- `vibeterm latency`, a hidden command: a window that types into `cat` and times each key to the frame handed over
+  and to the presentation the compositor reports, for keys in a row and for keys after a rest (`A_REST`). A change to the
+  path of a key says what it did to them. The first of the two is ours alone and hardly differs between runs.
+  KWin settles into one of two rhythms a run, with a median of 9 or 12 ms at 60 Hz, so two builds are told apart by their presentation only in
   several runs of each, side by side.
 - `cargo bench -p vibeterm-vt`: the parser and the screen over a recorded session, source code and
   coloured text, in bytes a second, or over the files it is given.

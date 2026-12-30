@@ -26,7 +26,7 @@ use crate::{
     mending::{Fault, Mending, Step},
     motion::CursorGlide,
     news::{Herald, News},
-    stage::{Frame, OnScreen, Stage, Turn, Wake, blink},
+    stage::{Call, Frame, OnScreen, Stage, Turn, Wake, blink},
 };
 
 const BETWEEN_TRIES: Duration = Duration::from_millis(4);
@@ -93,10 +93,18 @@ impl Artist {
         let mut mending = Mending::default();
         let mut retry_at: Option<Instant> = None;
 
-        while let Some(turn) = self.stage.next(match retry_at.take() {
+        while let Some(call) = self.stage.next(match retry_at.take() {
             Some(at) => Wake::RetryAt(at),
             None => Wake::WhenReady(drawing.as_ref().and_then(|drawing| drawing.wakes_at)),
         }) {
+            let Call::Draw(turn) = call else {
+                if let Some(drawing) = &mut drawing {
+                    drawing.rouse();
+                }
+
+                continue;
+            };
+
             let drawn = match &mut drawing {
                 Some(drawing) => drawing.draw(&turn, self).map_err(Error::from),
 
@@ -188,6 +196,8 @@ impl Seat {
 
 impl Drawing {
     fn draw(&mut self, turn: &Turn, artist: &mut Artist) -> vibeterm_render::Result<()> {
+        self.renderer.painter().wait()?;
+
         let now = Instant::now();
 
         self.wakes_at = None;
@@ -281,6 +291,10 @@ impl Drawing {
 
         let painted = painted?;
 
+        if artist.wants_the_time && turn.is_an_answer {
+            artist.herald.tell(News::HandedOver { at: Instant::now() });
+        }
+
         self.before = Some(Arc::clone(&turn.frame));
 
         if painted != Painted::Shown {
@@ -293,6 +307,15 @@ impl Drawing {
         }
 
         Ok(())
+    }
+
+    fn rouse(&mut self) {
+        if let Err(error) = self.renderer.painter().rouse() {
+            tracing::debug!(
+                error = &error as &dyn std::error::Error,
+                "the device was not roused"
+            );
+        }
     }
 
     fn pass_over(&mut self) {

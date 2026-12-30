@@ -862,6 +862,7 @@ impl App {
             News::IsHeard(is_heard) => self.hear_who_listens(is_heard),
             News::HasChanged => self.speak_before_long(),
             News::AskedFor(id) => self.do_what_was_asked_aloud(id),
+            News::HandedOver { at } => self.take_handed_over(at),
 
             News::HasGone(tab) => {
                 if self.is_a_guest(tab) {

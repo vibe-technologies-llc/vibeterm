@@ -1,4 +1,7 @@
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::{
+    sync::mpsc::{Receiver, Sender, channel},
+    time::Instant,
+};
 
 use vibeterm_ui::{Host, PaneId, TabId};
 use vibeterm_vt::Event;
@@ -55,6 +58,9 @@ pub enum News {
     IsHeard(bool),
     HasChanged,
     AskedFor(u64),
+    HandedOver {
+        at: Instant,
+    },
 }
 
 impl News {

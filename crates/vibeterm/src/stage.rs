@@ -1,4 +1,5 @@
 use std::{
+    mem,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -20,6 +21,7 @@ use crate::{
 
 const BLINK: Duration = Duration::from_millis(530);
 const BLINKS_FOR: Duration = Duration::from_secs(10);
+const AN_ANSWER_COMES_WITHIN: Duration = Duration::from_millis(12);
 
 #[derive(Clone, Debug)]
 pub struct Writing {
@@ -79,9 +81,16 @@ pub enum Wake {
     RetryAt(Instant),
 }
 
+#[derive(Clone)]
+pub enum Call {
+    Draw(Turn),
+    Rouse,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ready {
     Now,
+    ToRouse,
     At(Instant),
     WhenTold,
 }
@@ -102,6 +111,8 @@ struct Staged {
     is_seen: bool,
     is_over: bool,
     struck: Instant,
+    shows_the_cursor_at: Option<Instant>,
+    is_to_rouse: bool,
     listener: Option<Herald>,
 }
 
@@ -121,6 +132,8 @@ impl Staged {
             is_seen: true,
             is_over: false,
             struck: Instant::now(),
+            shows_the_cursor_at: None,
+            is_to_rouse: false,
             listener: None,
         }
     }
@@ -144,6 +157,8 @@ impl Staged {
         self.has_changed_beside = false;
         self.is_owed &= !has_changed;
         self.is_seen = false;
+        self.shows_the_cursor_at = None;
+        self.is_to_rouse = false;
         true
     }
 
@@ -152,15 +167,38 @@ impl Staged {
         self.has_changed_beside = false;
         self.is_owed = false;
         self.is_seen = false;
+        self.shows_the_cursor_at = None;
+        self.is_to_rouse = false;
+    }
+
+    fn strike(&mut self, now: Instant) {
+        let was_still = now.saturating_duration_since(self.struck) > BLINK;
+
+        self.struck = now;
+        self.is_owed = true;
+        self.is_answered = false;
+        self.is_to_rouse = true;
+
+        if was_still {
+            self.shows_the_cursor_at = Some(now + AN_ANSWER_COMES_WITHIN);
+        }
     }
 
     fn ready_for(&mut self, wake: Wake, now: Instant, has_frame: bool) -> Ready {
         match wake {
             Wake::WhenReady(wakes_at) => {
+                let wakes_at = [wakes_at, self.shows_the_cursor_at]
+                    .into_iter()
+                    .flatten()
+                    .min();
                 let is_due = wakes_at.is_some_and(|due| due <= now);
 
                 if has_frame && self.takes_its_turn(is_due) {
                     return Ready::Now;
+                }
+
+                if mem::take(&mut self.is_to_rouse) {
+                    return Ready::ToRouse;
                 }
 
                 match wakes_at.filter(|_| self.is_seen) {
@@ -235,18 +273,8 @@ impl Stage {
     }
 
     pub fn struck(&self) {
-        let mut staged = self.staged.lock();
-
-        let was_still = staged.struck.elapsed() > BLINK;
-
-        staged.struck = Instant::now();
-        staged.is_owed = true;
-        staged.is_answered = false;
-
-        if was_still {
-            staged.has_changed_beside = true;
-            self.called.notify_one();
-        }
+        self.staged.lock().strike(Instant::now());
+        self.called.notify_one();
     }
 
     pub fn answer_was_timed(&self) {
@@ -271,7 +299,7 @@ impl Stage {
         self.called.notify_one();
     }
 
-    pub fn next(&self, wake: Wake) -> Option<Turn> {
+    pub fn next(&self, wake: Wake) -> Option<Call> {
         let mut staged = self.staged.lock();
 
         loop {
@@ -284,13 +312,15 @@ impl Stage {
             match staged.ready_for(wake, Instant::now(), has_frame) {
                 Ready::Now => {
                     if let Some(frame) = staged.frame.clone() {
-                        return Some(Turn {
+                        return Some(Call::Draw(Turn {
                             frame,
                             struck: staged.struck,
                             is_an_answer: staged.is_answered,
-                        });
+                        }));
                     }
                 }
+
+                Ready::ToRouse => return Some(Call::Rouse),
 
                 Ready::At(due) => {
                     self.called.wait_until(&mut staged, due);
@@ -322,7 +352,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use super::{BLINK, BLINKS_FOR, Ready, Stage, Staged, Wake, blink};
+    use super::{AN_ANSWER_COMES_WITHIN, BLINK, BLINKS_FOR, Ready, Stage, Staged, Wake, blink};
 
     #[test]
     fn a_frame_of_a_motion_never_takes_the_one_a_key_is_owed() {
@@ -359,6 +389,87 @@ mod tests {
 
         assert!(staged.takes_its_turn(false));
         assert!(!staged.is_owed);
+    }
+
+    #[test]
+    fn a_key_after_a_rest_shows_the_cursor_only_where_no_answer_comes_first() {
+        let start = Instant::now();
+        let struck = start + 2 * BLINK;
+        let shown_at = struck + AN_ANSWER_COMES_WITHIN;
+
+        let mut staged = Staged::new();
+
+        staged.struck = start;
+
+        staged.strike(struck);
+
+        assert_eq!(
+            staged.ready_for(Wake::WhenReady(None), struck, true),
+            Ready::ToRouse
+        );
+        assert_eq!(
+            staged.ready_for(Wake::WhenReady(None), struck, true),
+            Ready::At(shown_at)
+        );
+
+        staged.has_changed = true;
+
+        assert_eq!(
+            staged.ready_for(Wake::WhenReady(None), struck, true),
+            Ready::Now
+        );
+
+        staged.is_seen = true;
+
+        assert_eq!(
+            staged.ready_for(Wake::WhenReady(None), shown_at, true),
+            Ready::WhenTold
+        );
+
+        staged.strike(shown_at);
+
+        assert_eq!(staged.shows_the_cursor_at, None);
+
+        let later = shown_at + 2 * BLINK;
+
+        staged.strike(later);
+
+        assert_eq!(
+            staged.ready_for(Wake::WhenReady(None), later + AN_ANSWER_COMES_WITHIN, true),
+            Ready::Now
+        );
+        assert!(staged.is_owed);
+    }
+
+    #[test]
+    fn a_device_is_roused_once_a_key_and_not_when_a_frame_wakes_it() {
+        let now = Instant::now();
+
+        let mut staged = Staged::new();
+
+        staged.strike(now);
+
+        assert_eq!(
+            staged.ready_for(Wake::RetryAt(now + BLINK), now, true),
+            Ready::At(now + BLINK)
+        );
+        assert_eq!(
+            staged.ready_for(Wake::WhenReady(None), now, true),
+            Ready::ToRouse
+        );
+        assert_eq!(
+            staged.ready_for(Wake::WhenReady(None), now, true),
+            Ready::WhenTold
+        );
+
+        staged.strike(now);
+        staged.has_changed = true;
+
+        assert_eq!(
+            staged.ready_for(Wake::WhenReady(None), now, true),
+            Ready::Now
+        );
+        assert!(!staged.is_to_rouse);
     }
 
     #[test]

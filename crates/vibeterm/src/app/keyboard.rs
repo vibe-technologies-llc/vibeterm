@@ -288,6 +288,7 @@ impl App {
 
         let is_typing = event.stroke != Stroke::Release && !matches!(event.key, Key::Held(_));
         let ctrl_deletes_words = self.dress.config.terminal.ctrl_deletes_words;
+        let stage = Arc::clone(&self.stage);
         let mut sent = false;
 
         let send_to = |shell: &Shell| -> bool {
@@ -306,6 +307,7 @@ impl App {
             }
 
             drop(terminal);
+            stage.struck();
             shell.write(&bytes);
             true
         };
@@ -368,7 +370,6 @@ impl App {
             self.pointer.is_hidden = true;
         }
 
-        self.stage.struck();
         self.count_the_secret(event);
         self.point();
         self.place_composing();
@@ -444,16 +445,17 @@ impl App {
             return;
         }
 
+        let stage = Arc::clone(&self.stage);
         let mut sent = false;
 
         self.for_each_that_hears(|_, shell| {
             shell.terminal().show_the_end();
+            stage.struck();
             shell.write(text.as_bytes());
             sent = true;
         });
 
         if sent {
-            self.stage.struck();
             self.add_to_the_secret(text);
         }
     }
@@ -586,8 +588,8 @@ impl App {
         {
             let shell = Arc::clone(&open.shell);
 
-            paste_into_shell(&shell, text);
             self.stage.struck();
+            paste_into_shell(&shell, text);
             self.add_to_the_secret(text);
         }
     }
@@ -599,6 +601,8 @@ impl App {
         let panes = self.panes_that_hear_in(tab);
         let mut sent = false;
 
+        self.stage.struck();
+
         for pane in panes {
             if let Some(open) = self.open.get(&pane) {
                 paste_into_shell(&open.shell, text);
@@ -607,7 +611,6 @@ impl App {
         }
 
         if sent {
-            self.stage.struck();
             self.add_to_the_secret(text);
         }
     }

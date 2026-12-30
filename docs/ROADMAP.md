@@ -116,8 +116,8 @@ The recipes and the checks:
 
 What only use on real desktops shows. Done when nothing here is a guess any more.
 
-- [S] `vibeterm latency` measured again on a quiet machine: the loop that draws has changed since (faults of the GPU
-  mended, saved windows, typing into several panes).
+- [S] `vibeterm latency` measured again on a real display at 144 and 180 Hz: the loop that draws has changed since, and
+  only KWin's virtual output was measured after.
 - [S] Other compositors: Mutter, Hyprland, niri, and Sway beyond its input methods. Only KWin was tried, and so were tabs
   dragged between windows, which go another way where `xdg_toplevel_drag_manager_v1` is missing.
 - [S] An idle window that wakes for nothing: a thread of the D-Bus library looks around twice a second while the desktop is

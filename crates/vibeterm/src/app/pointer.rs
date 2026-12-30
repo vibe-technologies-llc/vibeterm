@@ -1467,6 +1467,7 @@ impl App {
             );
 
             drop(terminal);
+            self.stage.struck();
             shell.write(&bytes.unwrap_or_default().repeat(lines));
             return;
         }
