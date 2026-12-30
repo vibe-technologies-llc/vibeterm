@@ -19,12 +19,6 @@ The milestones are in order, and so are the items within each.
 Found by reading the whole code on 2026-12-30, the worst first in each part. Done when each has a test that fails without
 its mending.
 
-What is drawn:
-
-- [S] U+FE0E asks for a letter without colour when another font is looked for too (`Fonts::covering`).
-- [S] A font that is damaged or cannot be read is passed over for the next (`monospace_in`, `covering`), and what it claims is
-  bounded: the size of a cell, of a picture in it, and of a face taken out of a collection.
-
 The interface, the settings and the desktop:
 
 - [S] An action nobody knows under `[keys]` takes no chord from the others, and a chord written exactly wins over one met by its
@@ -126,3 +120,6 @@ What people coming from kitty, Ghostty, WezTerm, foot or Konsole will look for a
 - [S] The screen kept awake where asked for (`zwp_idle_inhibit_manager_v1`).
 - [S] An entry of `[send]` and `[hosts]` is added and changed in the panel. It lists and removes them now, and opens the file
   for the rest.
+- [S] What more a damaged font may do, seen by reading alone and to be tried first: a `CBDT` picture whose bytes do not match
+  its size, or an index of format 4, may end or hold up `swash`; a `cmap` claiming too much is not bounded in
+  `read_coverage`; and a PNG may unpack to more than its header says.
