@@ -71,7 +71,7 @@ impl App {
 
             Sought::Way { way, name } => match way {
                 Way::InATab(program) => {
-                    self.open_tab_with(&program, None);
+                    self.open_tab_with(&program, None, None);
                 }
 
                 Way::BesideIt(program) => started_beside(&program, None),

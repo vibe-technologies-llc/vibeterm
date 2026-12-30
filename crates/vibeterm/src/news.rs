@@ -1,6 +1,6 @@
 #[cfg(test)]
 use std::time::Duration;
-use std::{collections::VecDeque, sync::Arc, time::Instant};
+use std::{collections::VecDeque, path::PathBuf, sync::Arc, time::Instant};
 
 use parking_lot::{Condvar, Mutex};
 use vibeterm_ui::{Host, PaneId, TabId};
@@ -33,6 +33,13 @@ pub enum News {
     HidesInput(PaneId),
     FolderChanged {
         pane: PaneId,
+    },
+    FolderFound {
+        pane: PaneId,
+    },
+    FolderForOpen {
+        serial: u64,
+        folder: Option<PathBuf>,
     },
     IsOn {
         pane: PaneId,
@@ -77,6 +84,7 @@ impl News {
             | Self::HidesInput(pane)
             | Self::IsOn { pane, .. }
             | Self::FolderChanged { pane }
+            | Self::FolderFound { pane }
             | Self::NoticeClosed(NoticeClosed { pane, .. }) => Some(*pane),
 
             _ => None,
@@ -301,6 +309,7 @@ fn is_same_singleton(waiting: &News, incoming: &News) -> bool {
         )
         | (News::HidesInput(a), News::HidesInput(b))
         | (News::FolderChanged { pane: a }, News::FolderChanged { pane: b })
+        | (News::FolderFound { pane: a }, News::FolderFound { pane: b })
         | (News::Found { pane: a, .. }, News::Found { pane: b, .. }) => a == b,
 
         (

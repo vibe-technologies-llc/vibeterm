@@ -21,6 +21,7 @@ use crate::{
     elsewhere::host_in,
     error::Result,
     flood::{Flood, Rush},
+    folders::KnownFolder,
     house::{Address, Environment},
     news::{Asked, News},
 };
@@ -64,6 +65,7 @@ pub struct Shell {
     home: Mutex<Address>,
     asked: Mutex<Option<Asked>>,
     folder_seen: Mutex<Option<PathBuf>>,
+    known_folder: Mutex<KnownFolder>,
     front: Mutex<Front>,
     deletes_words_as: Option<Program>,
     has_ended: AtomicBool,
@@ -111,6 +113,7 @@ impl Shell {
             home: Mutex::new(home),
             asked: Mutex::default(),
             folder_seen: Mutex::default(),
+            known_folder: Mutex::default(),
             front: Mutex::default(),
             deletes_words_as: Some(program)
                 .filter(|program| program.knows_how_to_delete_words())
@@ -280,44 +283,45 @@ impl Shell {
         self.session.connection()
     }
 
-    pub fn folder_to_keep(&self, host: &str) -> Option<PathBuf> {
-        let told = self.terminal.lock().folder().cloned();
-
-        if self.session.may_lead_elsewhere() {
-            return None;
-        }
-
-        match told {
-            Some(folder) => is_here(&folder.host, host).then_some(folder.path),
-            None => self.session.folder(),
-        }
+    pub fn known_folder(&self) -> Option<PathBuf> {
+        self.known_folder.lock().folder.clone()
     }
 
-    pub fn folder_here(&self, host: &str) -> Option<PathBuf> {
-        let is_told_of_elsewhere = self
-            .terminal
-            .lock()
-            .folder()
+    pub fn folder_to_keep(&self) -> Option<PathBuf> {
+        self.known_folder.lock().here.clone()
+    }
+
+    pub fn set_known_folder(&self, known: KnownFolder) -> bool {
+        let mut current = self.known_folder.lock();
+
+        let has_changed = *current != known;
+
+        *current = known;
+        has_changed
+    }
+
+    pub fn clear_known_folder(&self) {
+        *self.known_folder.lock() = KnownFolder::default();
+    }
+
+    pub fn find_folder(&self, host: &str) -> KnownFolder {
+        let told = self.terminal.lock().folder().cloned();
+        let leads_elsewhere = self.session.leads_elsewhere();
+        let may_lead_elsewhere = leads_elsewhere || vibeterm_pty::is_sandboxed();
+        let is_told_of_elsewhere = told
+            .as_ref()
             .is_some_and(|folder| !is_here(&folder.host, host));
 
-        if is_told_of_elsewhere || self.session.may_lead_elsewhere() {
-            return None;
-        }
-
-        self.folder(host)
-    }
-
-    pub fn folder(&self, host: &str) -> Option<PathBuf> {
-        let told = self
-            .terminal
-            .lock()
-            .folder()
-            .cloned()
-            .filter(|_| !self.session.leads_elsewhere());
-
-        told.filter(|folder| is_here(&folder.host, host) && folder.path.is_dir())
+        let folder = told
+            .filter(|_| !leads_elsewhere)
+            .filter(|folder| is_here(&folder.host, host) && folder.path.is_dir())
             .map(|folder| folder.path)
-            .or_else(|| self.session.folder())
+            .or_else(|| self.session.folder());
+        let here = (!is_told_of_elsewhere && !may_lead_elsewhere)
+            .then(|| folder.clone())
+            .flatten();
+
+        KnownFolder { folder, here }
     }
 
     pub fn hang_up(&self) {
@@ -344,6 +348,7 @@ impl Shell {
         let mut bytes = vec![0; PIECE];
         let mut rush = Rush::default();
         let mut has_help = false;
+        let mut check_after_line: u8 = 0;
         let flood = Flood::default();
 
         thread::scope(|scope| {
@@ -357,7 +362,7 @@ impl Shell {
 
                     if length < LONGEST_PROMPT || self.asked.lock().is_some() {
                         self.look_for_a_prompt();
-                        self.look_for_a_folder();
+                        self.look_for_a_folder(piece, &mut check_after_line);
                     }
 
                     self.look_if_input_is_hidden();
@@ -399,7 +404,8 @@ impl Shell {
         let now = Instant::now();
         let mut front = self.front.lock();
 
-        let is_known = front.group == group
+        let group_changed = front.group != group;
+        let is_known = !group_changed
             && (only_if_another
                 || front
                     .looked_at
@@ -439,6 +445,13 @@ impl Shell {
                 pane: self.pane,
                 host,
             });
+        }
+
+        if group_changed && self.terminal.lock().folder().is_none() {
+            self.home
+                .lock()
+                .herald
+                .tell(News::FolderChanged { pane: self.pane });
         }
     }
 
@@ -532,8 +545,8 @@ impl Shell {
         }
     }
 
-    fn look_for_a_folder(&self) {
-        let is_another = {
+    fn look_for_a_folder(&self, piece: &[u8], check_after_line: &mut u8) {
+        let (has_osc7, is_another) = {
             let terminal = self.terminal.lock();
             let mut seen = self.folder_seen.lock();
             let now = terminal.folder().map(|folder| &folder.path);
@@ -544,10 +557,27 @@ impl Shell {
                 *seen = now.cloned();
             }
 
-            is_another
+            (now.is_some(), is_another)
         };
 
-        if is_another {
+        let should_check = if is_another {
+            true
+        } else if !has_osc7 {
+            if piece.iter().any(|byte| matches!(byte, b'\n' | b'\r')) {
+                *check_after_line = 2;
+            }
+
+            if *check_after_line > 0 {
+                *check_after_line -= 1;
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
+        if should_check {
             self.home
                 .lock()
                 .herald

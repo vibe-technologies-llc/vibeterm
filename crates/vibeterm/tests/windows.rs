@@ -1084,3 +1084,31 @@ fn a_window_opened_with_a_size_gives_its_program_that_size() {
     assert_eq!(last_size(&first), Some((22, 88)));
     assert_eq!(first.lines().next(), Some("22 88"));
 }
+
+#[test]
+fn a_new_tab_and_split_open_in_the_folder_of_the_pane_before() {
+    let Some(mut hosted) = Hosted::with_a_shell() else {
+        return;
+    };
+
+    let there = hosted.path("there");
+
+    std::fs::create_dir(&there).unwrap();
+
+    hosted.hands.say("cd $OUT/there && echo up > $OUT/ready\n");
+    hosted.wait_for("ready", |text| text == "up\n");
+
+    hosted.hands.strike("ctrl+shift+t");
+    hosted.hands.say("pwd > $OUT/tab-folder\n");
+
+    let tab_folder = hosted.wait_for("tab-folder", |text| text.ends_with('\n'));
+
+    assert_eq!(tab_folder, format!("{}\n", there.display()));
+
+    hosted.hands.strike("ctrl+shift+d");
+    hosted.hands.say("pwd > $OUT/split-folder\n");
+
+    let split_folder = hosted.wait_for("split-folder", |text| text.ends_with('\n'));
+
+    assert_eq!(split_folder, format!("{}\n", there.display()));
+}

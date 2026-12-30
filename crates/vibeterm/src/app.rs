@@ -37,15 +37,15 @@ use palette::{Choice, Purpose};
 use pointer::Pointer;
 use touch::Touches;
 use vibeterm_config::{Action, Chord, Config, PasteWarning};
-use vibeterm_core::{CellSize, GridSize, Key, Modifiers};
+use vibeterm_core::{CellSize, GridSize, Key, KeyEvent, Modifiers};
 use vibeterm_font::{Fonts, Hinting, Lettering, Prose, Styles, Typeface, Weights, pixels_of};
 use vibeterm_pty::Program;
 use vibeterm_render::{Hand, Marks, interface_measure, metrics_at};
 use vibeterm_theme::Theme;
 use vibeterm_ui::{
     CARD_RADIUS, ChromeLook, Landing, Mark, Measure, Menu, Message, Palette, PaneId, Panel,
-    Question, Reading, Rect, Rename, Room, Scrollbar, Search, Secret, Seen, Sketch, TabId, Tabs,
-    Tiled, Tiles, Track, Wear, Working, draw_what_is_pulled,
+    Question, Reading, Rect, Rename, Room, Scrollbar, Search, Secret, Seen, Side, Sketch, TabId,
+    Tabs, Tiled, Tiles, Track, Wear, Working, draw_what_is_pulled,
 };
 use vibeterm_vk::Wanted;
 use vibeterm_vt::{Colours, Event as Said, SearchOptions};
@@ -62,6 +62,7 @@ use crate::{
     desktop::Notice,
     drawing::{Artist, draw},
     error::Result,
+    folders::Folders,
     house::{Address, Dragging, Environment, House, Opening, WindowId},
     layout::{Arranged, Extent, Layout, Place},
     layouts,
@@ -135,6 +136,33 @@ struct Searching {
     pane: PaneId,
     serial: u64,
     steps: isize,
+}
+
+enum OpenKind {
+    Tab {
+        program: Program,
+        connection: Option<Connection>,
+        temp_file: Option<TempFile>,
+    },
+    Split {
+        program: Program,
+        connection: Option<Connection>,
+        side: Side,
+    },
+    Window,
+}
+
+enum HeldInput {
+    Key(KeyEvent),
+    Text(String),
+}
+
+struct AwaitedOpen {
+    serial: u64,
+    from: PaneId,
+    until: Instant,
+    kind: OpenKind,
+    held: Vec<HeldInput>,
 }
 
 struct Dress {
@@ -226,6 +254,9 @@ struct App {
     searcher: Searcher,
     wide: Option<Wide>,
     seeker: Seeker,
+    folders: Folders,
+    awaited_opens: Vec<AwaitedOpen>,
+    next_open_serial: u64,
     hosts: Vec<String>,
     layouts: Vec<layouts::Layout>,
     message: Option<Message>,
@@ -510,6 +541,7 @@ impl App {
 
         let searcher = Searcher::telling(herald.clone());
         let seeker = Seeker::telling(herald.clone());
+        let folders = Folders::telling(herald.clone());
 
         seeker.ask(Sees::Hosts);
         seeker.ask(Sees::Layouts(house.places.layouts.clone()));
@@ -546,6 +578,9 @@ impl App {
             wide: None,
             layouts: Vec::new(),
             seeker,
+            folders,
+            awaited_opens: Vec::new(),
+            next_open_serial: 0,
             hosts: Vec::new(),
             message: (!faults.is_empty()).then(|| Message::new(&faults.join("\n"), Instant::now())),
             program,
@@ -686,6 +721,7 @@ impl App {
             self.pointer.scrolls_at,
             self.pointer.steps_at,
             self.menu_awaited.as_ref().map(|awaited| awaited.until),
+            self.awaited_opens.iter().map(|awaited| awaited.until).min(),
             self.touches.next_deadline(),
             self.first_to_go(),
             self.measuring.as_ref().map(Measuring::next_at),
@@ -720,6 +756,7 @@ impl App {
         self.scroll_while_selecting(now);
         self.step_while_held(now);
         self.open_the_menu_when_due(now);
+        self.open_when_due(now);
         self.hold_touch(now);
         self.type_to_measure(now);
         self.speak(now);
@@ -739,12 +776,38 @@ impl App {
 
             Event::Presented { nanoseconds } => self.take_presented(nanoseconds),
             Event::Focused(is_focused) => self.take_focus(is_focused),
-            Event::Key(event) => self.take_key(&event),
+
+            Event::Key(event) => {
+                if let Some(awaited) = self
+                    .awaited_opens
+                    .iter_mut()
+                    .rev()
+                    .find(|awaited| !matches!(awaited.kind, OpenKind::Window))
+                {
+                    awaited.held.push(HeldInput::Key(event));
+                } else {
+                    self.take_key(&event);
+                }
+            }
+
             Event::Held(held) => self.take_held(held),
             Event::Pointer(pointed) => self.take_pointer(pointed),
             Event::Touch(touched) => self.take_touch(touched),
             Event::Composing { text } => self.take_composing(text),
-            Event::Committed { text } => self.take_text(&text),
+
+            Event::Committed { text } => {
+                if let Some(awaited) = self
+                    .awaited_opens
+                    .iter_mut()
+                    .rev()
+                    .find(|awaited| !matches!(awaited.kind, OpenKind::Window))
+                {
+                    awaited.held.push(HeldInput::Text(text));
+                } else {
+                    self.take_text(&text);
+                }
+            }
+
             Event::Arrived(arrived) => self.take_arrived(arrived),
             Event::Carried(carried) => self.take_carried(carried),
             Event::Dragged(dragged) => self.take_dragged(dragged),
@@ -886,10 +949,14 @@ impl App {
                 }
             }
 
-            News::FolderChanged { pane } => {
+            News::FolderChanged { pane } => self.ask_for_a_folder(pane),
+
+            News::FolderFound { pane } => {
                 self.name_again(pane);
                 self.record_dirty = true;
             }
+
+            News::FolderForOpen { serial, folder } => self.take_folder_for_open(serial, folder),
 
             News::IsOn { pane, host } => self.take_a_host(pane, host),
 

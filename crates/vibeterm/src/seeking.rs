@@ -144,7 +144,7 @@ fn sought(wanted: Wanted) -> Sought {
     match wanted {
         Wanted::Under { shell, host, found } => Sought::Under {
             pane: shell.pane,
-            thing: thing_in(found, shell.folder_here(&host).as_deref(), &host),
+            thing: thing_in(found, shell.folder_to_keep().as_deref(), &host),
         },
 
         Wanted::Everything {
@@ -153,7 +153,7 @@ fn sought(wanted: Wanted) -> Sought {
             found,
             copies,
         } => {
-            let folder = shell.folder_here(&host);
+            let folder = shell.folder_to_keep();
             let mut things: Vec<Thing> = Vec::new();
 
             for found in found.into_iter().rev() {
@@ -186,7 +186,7 @@ fn sought(wanted: Wanted) -> Sought {
             found,
             asked,
         } => {
-            let folder = shell.folder_here(&host);
+            let folder = shell.folder_to_keep();
 
             Sought::Menu {
                 asked,

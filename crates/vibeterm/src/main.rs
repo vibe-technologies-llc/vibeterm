@@ -9,6 +9,7 @@ mod drawing;
 mod elsewhere;
 mod error;
 mod flood;
+mod folders;
 mod house;
 mod joining;
 mod layout;

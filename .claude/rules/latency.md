@@ -58,6 +58,12 @@ A pseudo-terminal alone carries some 590 MB a second, so nothing can come much f
   builds and presents.
 - *One seeker a window* (`Seeker`) looks at the file system for it: whether a path is there, what opens it, the hosts of ssh. A
   folder on a slow disk holds up an underline, never a key.
+- *Workers for folders* (`Folders`) find each pane's local folder (`Shell::find_folder`) off the window thread and off
+  `Seeker`, keeping what was found on the shell (`KnownFolder`) for names, saved windows (`Shell::folder_to_keep`) and
+  `Seeker`. Repeated asks for the same pane gather into one follow-up; a pane stuck on a hanging mount keeps its own
+  worker while another serves the rest. Opening a tab, split or window waits off the window thread for at most
+  `FOLDER_WAIT` for a fresh answer and opens without one if it is late or already stuck, so `Session::start` is never
+  handed a hanging path.
 - *One more that searches every tab* (`Wide`), begun when that is first asked for, by the same pieces, which leaves what each terminal has found alone.
 - *One searcher a window* (`Searcher`) looks through the scrollback for it in pieces (`Searching`), letting go of the
   terminal's lock with `unlock_fair` between them, so a long scrollback or a wrapped line never slows a key or the reader.

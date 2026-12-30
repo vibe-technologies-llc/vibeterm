@@ -546,6 +546,10 @@ impl App {
         let mut others = Vec::new();
         let mut refused = None;
 
+        for pane in &panes {
+            self.folders.forget(*pane);
+        }
+
         Shell::move_together(&shells, &address, || {
             let (its, rest) = self
                 .news
@@ -575,11 +579,17 @@ impl App {
         self.guest = None;
         self.guest_at = None;
 
+        let moved_panes: Vec<PaneId> = open.iter().map(|(pane, _)| *pane).collect();
+
         for (_, open) in &open {
             open.shell.wear(self.dress.colours());
         }
 
         self.open.extend(open);
+
+        for pane in moved_panes {
+            self.ask_for_a_folder(pane);
+        }
 
         let tab = match self.landed.take() {
             Some(landing) => self.land(tab, landing).err(),

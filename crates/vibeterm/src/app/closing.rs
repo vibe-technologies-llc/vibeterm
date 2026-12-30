@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use vibeterm_ui::{PaneId, Split, TabId};
 
-use super::{App, Moved};
+use super::{App, Moved, OpenKind};
 use crate::news::{News, Queue};
 
 const KEPT_FOR: Duration = Duration::from_secs(10);
@@ -58,6 +58,7 @@ impl App {
     fn hang_up(&self, moved: &Moved) {
         for (pane, open) in &moved.open {
             open.hang_up();
+            self.folders.forget(*pane);
             self.house.has_gone(*pane);
         }
     }
@@ -173,6 +174,16 @@ impl App {
 
         for temp in &self.temp_files {
             temp.remove();
+        }
+
+        for awaited in &self.awaited_opens {
+            if let OpenKind::Tab {
+                temp_file: Some(temp),
+                ..
+            } = &awaited.kind
+            {
+                temp.remove();
+            }
         }
     }
 }

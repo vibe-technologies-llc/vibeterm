@@ -978,11 +978,7 @@ impl App {
 
                 match way {
                     Some(OpenWay::InATab(program)) => {
-                        if let Some(pane) = self.open_tab_with(&program, None)
-                            && let Some(open) = self.open.get_mut(&pane)
-                        {
-                            open.temp_file = Some(file);
-                        }
+                        self.open_tab_with(&program, None, Some(file));
                     }
 
                     Some(OpenWay::BesideIt(program)) => {

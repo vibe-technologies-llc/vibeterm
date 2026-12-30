@@ -108,7 +108,7 @@ impl App {
             (Ok(program), Some(side)) => self.split_with(&program, Some(connection), side),
 
             (Ok(program), None) => {
-                self.open_tab_with(&program, Some(connection));
+                self.open_tab_with(&program, Some(connection), None);
             }
 
             (Err(refusal), _) => self.say_what_failed(&refusal),
@@ -233,7 +233,7 @@ impl App {
 
         match started {
             Ok(program) => {
-                self.open_tab_with(&program, None);
+                self.open_tab_with(&program, None, None);
             }
 
             Err(refusal) => self.say_what_failed(&refusal),

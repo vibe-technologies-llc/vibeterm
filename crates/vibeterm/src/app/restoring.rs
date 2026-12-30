@@ -146,7 +146,7 @@ impl App {
 
         for index in pane_order {
             let (pane, folder) = &leaves[index];
-            let folder = folder.as_deref().filter(|path| path.is_dir());
+            let folder = folder.as_deref();
             let size = grids.get(pane).copied().unwrap_or(GridSize::CLASSIC);
             let settings = Settings {
                 size,
@@ -290,7 +290,7 @@ impl App {
         }
 
         open.shell
-            .folder_to_keep(&self.host)
+            .folder_to_keep()
             .and_then(|path| path.into_os_string().into_string().ok())
     }
 

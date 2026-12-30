@@ -1,15 +1,17 @@
-use std::{env, os::unix::net::UnixStream, path::PathBuf, sync::Arc};
+use std::{env, os::unix::net::UnixStream, path::PathBuf, sync::Arc, time::Instant};
 
 use vibeterm_core::GridSize;
-use vibeterm_pty::{Program, environment_of_the_host};
+use vibeterm_pty::{Program, environment_of_the_host, is_sandboxed};
 use vibeterm_ui::{Closed, Host, Name, Pane, PaneId, Question, Rename, Renamed, Tab, TabId};
 use vibeterm_vt::{CursorShape, Settings};
 
-use super::{App, Asking, Closing, NAME, Open};
+use super::{App, Asking, AwaitedOpen, Closing, HeldInput, NAME, Open, OpenKind};
 use crate::{
     error::{Error, Result},
+    folders::{FOLDER_WAIT, KnownFolder},
     house::Opening,
     remote::Connection,
+    scrollback::TempFile,
     shell::Shell,
 };
 
@@ -150,7 +152,14 @@ impl App {
             },
         );
         self.name(pane, String::new());
+        self.ask_for_a_folder(pane);
         self.is_stale = true;
+    }
+
+    pub(super) fn ask_for_a_folder(&self, pane: PaneId) {
+        if let Some(open) = self.open.get(&pane) {
+            self.folders.ask(Arc::clone(&open.shell), self.host.clone());
+        }
     }
 
     pub(super) fn title_of(&self, pane: PaneId) -> String {
@@ -176,7 +185,7 @@ impl App {
 
         let is_here = open.connection.is_none()
             && self.tabs.pane(pane).is_none_or(|pane| pane.host.is_none());
-        let folder = shell.folder(&self.host).filter(|_| is_here);
+        let folder = shell.known_folder().filter(|_| is_here);
         let folder = folder.as_deref().and_then(|folder| {
             if env::home_dir().is_some_and(|home| home == folder) {
                 Some("~")
@@ -215,6 +224,7 @@ impl App {
         }
 
         self.name_again(pane);
+        self.ask_for_a_folder(pane);
         self.is_stale = true;
     }
 
@@ -239,15 +249,143 @@ impl App {
     pub(super) fn open_tab(&mut self) {
         let program = self.usual_program();
 
-        self.open_tab_with(&program, None);
+        self.open_tab_with(&program, None, None);
     }
 
     pub(super) fn open_tab_with(
         &mut self,
         program: &Program,
         connection: Option<Connection>,
+        temp_file: Option<TempFile>,
+    ) {
+        self.request_open(OpenKind::Tab {
+            program: program.clone(),
+            connection,
+            temp_file,
+        });
+    }
+
+    pub(super) fn open_window(&mut self) {
+        self.request_open(OpenKind::Window);
+    }
+
+    pub(super) fn request_open(&mut self, kind: OpenKind) {
+        let Some(shell) = self.shell() else {
+            self.finish_open(kind, None);
+            return;
+        };
+
+        let serial = self.next_open_serial;
+
+        self.next_open_serial += 1;
+
+        if !self
+            .folders
+            .ask_for_open(Arc::clone(&shell), self.host.clone(), serial)
+        {
+            self.finish_open(kind, None);
+            return;
+        }
+
+        self.awaited_opens.push(AwaitedOpen {
+            serial,
+            from: shell.pane,
+            until: Instant::now() + FOLDER_WAIT,
+            kind,
+            held: Vec::new(),
+        });
+    }
+
+    pub(super) fn take_folder_for_open(&mut self, serial: u64, folder: Option<PathBuf>) {
+        let Some(place) = self
+            .awaited_opens
+            .iter()
+            .position(|awaited| awaited.serial == serial)
+        else {
+            return;
+        };
+        let awaited = self.awaited_opens.remove(place);
+
+        if self.is_over {
+            drop_awaited_open(awaited);
+            return;
+        }
+
+        self.complete_awaited_open(awaited, folder);
+    }
+
+    pub(super) fn open_when_due(&mut self, now: Instant) {
+        while let Some(place) = self
+            .awaited_opens
+            .iter()
+            .position(|awaited| awaited.until <= now)
+        {
+            let awaited = self.awaited_opens.remove(place);
+
+            self.folders.timed_out(awaited.from, awaited.serial);
+
+            if let Some(open) = self.open.get(&awaited.from) {
+                open.shell.clear_known_folder();
+            }
+
+            if self.is_over {
+                drop_awaited_open(awaited);
+                continue;
+            }
+
+            self.complete_awaited_open(awaited, None);
+        }
+    }
+
+    fn complete_awaited_open(&mut self, awaited: AwaitedOpen, folder: Option<PathBuf>) {
+        self.finish_open(awaited.kind, folder);
+
+        for input in awaited.held {
+            match input {
+                HeldInput::Key(event) => self.take_key(&event),
+                HeldInput::Text(text) => self.take_text(&text),
+            }
+        }
+    }
+
+    fn finish_open(&mut self, kind: OpenKind, folder: Option<PathBuf>) {
+        match kind {
+            OpenKind::Tab {
+                program,
+                connection,
+                temp_file,
+            } => {
+                if let Some(pane) = self.open_tab_now(&program, connection, folder)
+                    && let Some(open) = self.open.get_mut(&pane)
+                {
+                    open.temp_file = temp_file;
+                } else if let Some(temp_file) = temp_file {
+                    temp_file.remove();
+                }
+            }
+
+            OpenKind::Split {
+                program,
+                connection,
+                side,
+            } => self.split_now(&program, connection, side, folder),
+
+            OpenKind::Window => {
+                self.house.open(Opening {
+                    folder,
+                    environment: self.environment.clone(),
+                    ..Opening::default()
+                });
+            }
+        }
+    }
+
+    fn open_tab_now(
+        &mut self,
+        program: &Program,
+        connection: Option<Connection>,
+        folder: Option<PathBuf>,
     ) -> Option<PaneId> {
-        let folder = self.shell().and_then(|shell| shell.folder(&self.host));
         let before = self.tabs.focused().id;
         let opened = Tab::of(Pane::new(NAME.to_owned()));
         let pane = opened.focused();
@@ -257,6 +395,16 @@ impl App {
 
         match self.started(pane, program, folder.clone()) {
             Ok(shell) => {
+                if connection.is_none()
+                    && let Some(path) = folder.as_ref()
+                    && !is_sandboxed()
+                {
+                    shell.set_known_folder(KnownFolder {
+                        folder: Some(path.clone()),
+                        here: Some(path.clone()),
+                    });
+                }
+
                 self.keep_connected(pane, shell, connection, folder);
                 self.after_a_change_of_tab();
                 Some(pane)
@@ -269,16 +417,6 @@ impl App {
                 None
             }
         }
-    }
-
-    pub(super) fn open_window(&mut self) {
-        let folder = self.shell().and_then(|shell| shell.folder(&self.host));
-
-        self.house.open(Opening {
-            folder,
-            environment: self.environment.clone(),
-            ..Opening::default()
-        });
     }
 
     pub(super) fn focus(&mut self, tab: TabId) {
@@ -539,6 +677,7 @@ impl App {
         if let Some(moved) = moved {
             for (pane, open) in &moved.open {
                 open.hang_up();
+                self.folders.forget(*pane);
                 self.house.has_gone(*pane);
             }
         }
@@ -592,5 +731,15 @@ impl App {
                 }
             }
         }
+    }
+}
+
+fn drop_awaited_open(awaited: AwaitedOpen) {
+    if let OpenKind::Tab {
+        temp_file: Some(temp),
+        ..
+    } = awaited.kind
+    {
+        temp.remove();
     }
 }

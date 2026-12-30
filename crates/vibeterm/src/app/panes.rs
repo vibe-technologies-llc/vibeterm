@@ -1,11 +1,13 @@
-use vibeterm_pty::Program;
+use std::path::PathBuf;
+
+use vibeterm_pty::{Program, is_sandboxed};
 use vibeterm_ui::{
     Hearing, Landing, Pane, PaneId, PanePart, Panes, Parted, Rect, Side, Split, Tab, TabId,
     in_cards, who_hears,
 };
 
-use super::{App, Moved, NAME, carrying::Grip, pointer::Pull};
-use crate::remote::Connection;
+use super::{App, Moved, NAME, OpenKind, carrying::Grip, pointer::Pull};
+use crate::{folders::KnownFolder, remote::Connection};
 
 const LEAST_COLUMNS: u16 = 8;
 const LEAST_ROWS: u16 = 2;
@@ -42,7 +44,27 @@ impl App {
             return;
         }
 
-        let folder = self.shell().and_then(|shell| shell.folder(&self.host));
+        self.request_open(OpenKind::Split {
+            program: program.clone(),
+            connection,
+            side,
+        });
+    }
+
+    pub(super) fn split_now(
+        &mut self,
+        program: &Program,
+        connection: Option<Connection>,
+        side: Side,
+        folder: Option<PathBuf>,
+    ) {
+        let beside = self.focused_pane();
+
+        if !self.has_room_beside(beside, side) {
+            self.say_briefly("There is no room for another pane");
+            return;
+        }
+
         let before = self.tabs.focused().clone();
         let tab = Tab::of(Pane::new(NAME.to_owned()));
         let pane = tab.focused();
@@ -52,6 +74,16 @@ impl App {
 
         match self.started(pane, program, folder.clone()) {
             Ok(shell) => {
+                if connection.is_none()
+                    && let Some(path) = folder.as_ref()
+                    && !is_sandboxed()
+                {
+                    shell.set_known_folder(KnownFolder {
+                        folder: Some(path.clone()),
+                        here: Some(path.clone()),
+                    });
+                }
+
                 self.keep_connected(pane, shell, connection, folder);
                 self.after_a_change_of_tab();
             }
