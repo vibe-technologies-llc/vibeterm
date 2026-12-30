@@ -4,6 +4,7 @@ paths:
   - ".cargo/**"
   - ".config/**"
   - ".github/**"
+  - "fuzz/**"
   - "Cargo.toml"
   - "rust-toolchain.toml"
   - "rust-formatter.toml"
@@ -38,6 +39,27 @@ tree, and tests over inputs that break it.
   sees, in a folder that is its home, its settings and its sockets (`Hosted`). `Hands` types and points through KWin's
   fake input, and what came of it is read from files the program inside writes. KWin tells when a window has the keys;
   nothing typed before that arrives. They pass with KWin 5.27 and 6.
+
+## Fuzzing
+
+`fuzz/` is a workspace of its own with its own `Cargo.lock`, so that neither nightly nor libFuzzer reaches the
+build or the gate. It is run by hand, from the root, by `cargo-fuzz`:
+
+```
+mkdir -p fuzz/corpus/terminal fuzz/corpus/picture
+cargo +nightly fuzz run terminal fuzz/corpus/terminal fuzz/seeds/terminal crates/vibeterm-vt/tests/recorded -- -max_total_time=60
+cargo +nightly fuzz run picture fuzz/corpus/picture fuzz/seeds/picture -- -max_total_time=60
+```
+
+- **`terminal`** reads bytes as a program writes them, so a recording is a seed as it is. The byte 0xff, which no
+  UTF-8 holds, is followed by three that say how the terminal is used: resized, scrolled, selected in, searched.
+  Twice in a row it is written itself.
+- **`picture`** is a byte for the format and whether it is compressed, one for each side, then what is decoded.
+- **Neither opens a file.** What is fuzzed could name one, and a temporary one is deleted once read, so a job
+  that `names_a_file` is refused.
+- **What it finds becomes a test** by name beside the code, and the gate holds it from then on. The corpus and
+  the artifacts are not committed; a seed is added for a protocol none of them speaks.
+- `tests/random.rs` of `vibeterm-vt` stays: it is in the gate, and holds many lines at once to the same read byte by byte.
 
 ## CI
 

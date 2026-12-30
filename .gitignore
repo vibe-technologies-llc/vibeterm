@@ -23,5 +23,9 @@ rustc-ice-*.txt
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
+fuzz/corpus
+fuzz/artifacts
+fuzz/coverage
+
 # Claude Code personal settings; .claude/rules/ is shared and stays tracked
 .claude/settings.local.json

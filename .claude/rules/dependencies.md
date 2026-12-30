@@ -26,6 +26,9 @@ A C library only where no Rust crate covers it. What stays:
   pointers, which the Rust backend does not have. So `vibeterm-vk` takes the connection and the surface by
   `wayland-client`'s own types.
 
+- **libFuzzer**, C++, through `libfuzzer-sys`, in `fuzz/` alone: a workspace apart, which nothing shipped or checked
+  by the gate builds.
+
 Choices, each with what was passed over:
 
 - **Our own escape-sequence parser.** `vte` 0.15 swallows APC strings, and Kitty graphics are APC

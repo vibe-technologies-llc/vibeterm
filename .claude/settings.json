@@ -6,6 +6,7 @@
       "Bash(cargo clippy:*)",
       "Bash(cargo tree:*)",
       "Bash(cargo nextest run:*)",
+      "Bash(cargo +nightly fuzz:*)",
       "Bash(rust-formatter:*)"
     ]
   }

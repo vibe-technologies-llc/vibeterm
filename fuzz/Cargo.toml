@@ -1,0 +1,31 @@
+[package]
+name = "vibeterm-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[[bin]]
+name = "terminal"
+path = "fuzz_targets/terminal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "picture"
+path = "fuzz_targets/picture.rs"
+test = false
+doc = false
+bench = false
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+vibeterm-core = { version = "0.1.0", path = "../crates/vibeterm-core" }
+vibeterm-image = { version = "0.1.0", path = "../crates/vibeterm-image" }
+vibeterm-vt = { version = "0.1.0", path = "../crates/vibeterm-vt" }

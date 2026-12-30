@@ -2,7 +2,7 @@ use std::{fs, path::PathBuf};
 
 use xtask::source::{comments_in, files_under};
 
-const ROOTS: [&str; 5] = ["crates", ".cargo", ".config", ".claude", ".github"];
+const ROOTS: [&str; 6] = ["crates", "fuzz", ".cargo", ".config", ".claude", ".github"];
 const ROOT_FILES: [&str; 5] = [
     "Cargo.toml",
     "clippy.toml",
@@ -10,7 +10,7 @@ const ROOT_FILES: [&str; 5] = [
     "rust-formatter.toml",
     "rust-toolchain.toml",
 ];
-const NOT_SOURCE: [&str; 3] = ["target", ".git", "worktrees"];
+const NOT_SOURCE: [&str; 5] = ["target", ".git", "worktrees", "corpus", "artifacts"];
 
 fn scratch_folder(name: &str) -> PathBuf {
     let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
