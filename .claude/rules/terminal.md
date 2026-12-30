@@ -15,6 +15,8 @@ paths:
   the rest but the activation token. That `TERM` has an entry on every host one can `ssh` to; what vibeterm
   does beyond it is found by asking the terminal. An entry of our own was weighed and passed over: it
   would be missing on every other host.
+- **`TERM_FEATURES` says what vibeterm can do** in the letters of iTerm2's feature reporting, and names only what it does. cargo shows its
+  progress (OSC 9;4) to who says `P` there, or is one of the few it knows by name.
 - **A child ignores no signal because vibeterm was started ignoring it.** A script starts what it puts in
   the background deaf to SIGINT, and that is inherited through `exec`. A handler is not, so
   `give_none_ignored` puts one over each ignored signal.

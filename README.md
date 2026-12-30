@@ -14,7 +14,7 @@ A terminal for Wayland, drawn with Vulkan and built for low latency.
 - **Crisp text.** Stems and heights both land on whole pixels, as firmly as you set it, with cells the size
   Alacritty has.
 - **Pictures in the terminal**, by the Kitty protocol, Sixel and iTerm2's.
-- **It shows what is at work.** A bar along the top for progress, a mark on the tab of an agent that waits for
+- **It shows what is at work.** A bar along the top for progress, as of a `cargo build`, a mark on the tab of an agent that waits for
   you, and a notification when long work ends unwatched.
 - **Smooth, where you want it.** Scrolling glides and the cursor can trail; typing never waits for either.
 - **For everyone.** Screen readers hear the terminal, the tabs and the settings, and input methods compose where you type.

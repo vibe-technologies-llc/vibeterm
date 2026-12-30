@@ -32,11 +32,12 @@ use crate::{
 
 const SHELL_VARIABLE: &str = "SHELL";
 const SHELL_UNLESS_SAID: &str = "/bin/sh";
-const SPOKEN: [(&str, &str); 4] = [
+const SPOKEN: [(&str, &str); 5] = [
     ("TERM", "xterm-256color"),
     ("COLORTERM", "truecolor"),
     ("TERM_PROGRAM", "vibeterm"),
     ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION")),
+    ("TERM_FEATURES", "T3CwLrMUBFGsGoSyHNoSxP"),
 ];
 
 const TOLD_AT_THE_START: [&str; 2] = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"];
