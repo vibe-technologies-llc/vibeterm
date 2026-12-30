@@ -202,6 +202,7 @@ impl Pointing {
         }
 
         self.is_over = false;
+        self.held.clear();
         Some(Pointed::Left)
     }
 
@@ -1167,6 +1168,17 @@ mod tests {
         );
         assert!(!pointing.is_over);
         assert_eq!(pointing.entered, 0);
+        assert!(pointing.lose().is_empty());
+    }
+
+    #[test]
+    fn a_button_whose_release_a_drag_took_is_forgotten_as_the_pointer_leaves() {
+        let mut pointing = Pointing::default();
+
+        pointing.enter(7, 10.0, 20.0, true);
+        pointing.button(PointerButton::Left, true, 100);
+
+        assert_eq!(pointing.leave(true), Some(Pointed::Left));
         assert!(pointing.lose().is_empty());
     }
 
