@@ -97,6 +97,7 @@ pub enum Entrance {
     OpenTab,
     Pane(PaneId),
     PaneEdge(PaneId),
+    Scrollbar(PaneId),
     Row(u64),
     List,
 }

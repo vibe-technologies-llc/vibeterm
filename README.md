@@ -96,7 +96,7 @@ typing puts the cursor there. `Ctrl` with `Backspace` or `Delete` deletes one wo
 block.
 
 A tab or a pane that `ssh`, `mosh` or a shell in a container leads elsewhere says where, in a colour that each host keeps
-(`host-colours`).
+(`host-colours`). The scroll bar is there while you scroll or point at it; `scrollbar` keeps it or leaves it out.
 
 Going between prompts, copying output and the marks beside prompts need a shell that says where its prompts
 are (OSC 133). fish does by itself, and vibeterm teaches bash and zsh as it starts them, without touching their

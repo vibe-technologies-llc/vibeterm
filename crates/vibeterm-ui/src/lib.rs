@@ -32,7 +32,7 @@ pub use crate::{
     panel::{Around, Asked, Knob, Panel, Section, Told, knobs, wearing},
     panes::{CARD_RADIUS, PaneBar, PanePart, Panes, draw_what_is_pulled, in_cards, one_card},
     progress::{Meter, Track},
-    scrollbar::{Position, Scrollbar},
+    scrollbar::{Position, Scrollbar, Stirred},
     shape::{Along, Coming, Entrance, Gaps, Glider, Icon, Lettered, Moving, Shape, Tint, Word},
     sketch::{Ink, Sketch},
     split::{Divider, Landing, Parted, Side, Split, SplitShape},

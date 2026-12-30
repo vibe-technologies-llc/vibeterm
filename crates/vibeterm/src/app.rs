@@ -1190,6 +1190,7 @@ impl App {
         };
         let mut scrollbar = Scrollbar::of(place.pane, within, padding, &self.measure);
 
+        scrollbar.shown = self.dress.config.terminal.scrollbar;
         scrollbar.is_pointed = self.pointer.is_at_the_scrollbar && self.aimed() == place.pane;
         scrollbar
     }

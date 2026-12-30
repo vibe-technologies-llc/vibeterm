@@ -118,10 +118,20 @@ pub enum PasteWarning {
     Lines,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScrollbarShown {
+    #[default]
+    AutoHide,
+    Always,
+    Never,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Terminal {
     pub scrollback_lines: usize,
+    pub scrollbar: ScrollbarShown,
     pub shell: Option<PathBuf>,
     pub editor: Option<String>,
     pub copy_on_select: bool,
@@ -204,6 +214,7 @@ impl Default for Terminal {
     fn default() -> Self {
         Self {
             scrollback_lines: DEFAULT_SCROLLBACK,
+            scrollbar: ScrollbarShown::default(),
             shell: None,
             editor: None,
             copy_on_select: false,

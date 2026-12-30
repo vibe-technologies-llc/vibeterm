@@ -20,7 +20,7 @@ pub use crate::{
     chord::Chord,
     config::{
         Config, Cursor, CursorMotion, CursorShape, CursorSpeed, Font, Hinting, PasteWarning,
-        Settings, Terminal, Window,
+        ScrollbarShown, Settings, Terminal, Window,
     },
     error::{Error, Result},
     features::{Families, Features},

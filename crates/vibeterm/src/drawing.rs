@@ -13,7 +13,7 @@ use vibeterm_font::Fonts;
 use vibeterm_render::{CursorLook, CursorPath, Renderer, Scene, Screen};
 use vibeterm_ui::{
     COMES, Entrance, Meter, Moment, Mover, PaneId, Position, Rect, Secret, Shape, Sketch, Spring,
-    Stand, mixed,
+    Stand, Stirred, mixed,
 };
 use vibeterm_vk::{Painted, Painter, Primed, Wanted};
 use vibeterm_vt::{Colours, Hidden, View};
@@ -48,6 +48,7 @@ struct Seat {
     viewed: Option<PaneId>,
     glide: CursorGlide,
     meter: Meter,
+    stirred: Stirred,
 }
 
 struct Leaving {
@@ -180,6 +181,7 @@ impl Seat {
             viewed: None,
             glide: CursorGlide::default(),
             meter: Meter::default(),
+            stirred: Stirred::default(),
         }
     }
 }
@@ -474,6 +476,7 @@ impl Drawing {
             seat.view.look_again_at_all();
             seat.glide.forget();
             seat.meter = Meter::default();
+            seat.stirred = Stirred::default();
         }
 
         seat.view.glides_at = (frame.motions.scrolls && !frame.motions.is_still).then_some(now);
@@ -504,8 +507,9 @@ impl Drawing {
             &mut sketch,
         );
 
-        screen.scrollbar.draw(
+        let bar_hides_at = screen.scrollbar.draw(
             &Position {
+                first_line: seat.view.first_line,
                 lines_above: seat.view.lines_above,
                 lines_kept: seat.view.lines_kept,
                 rows: usize::from(seat.view.size.rows.get()),
@@ -515,6 +519,8 @@ impl Drawing {
                     &[]
                 },
             },
+            &mut seat.stirred,
+            now,
             &mut sketch,
         );
 
@@ -523,6 +529,10 @@ impl Drawing {
         self.drawn = sketch.shapes;
 
         if let Some(at) = looks_again_at {
+            self.wake_at(at);
+        }
+
+        if let Some(at) = bar_hides_at {
             self.wake_at(at);
         }
 

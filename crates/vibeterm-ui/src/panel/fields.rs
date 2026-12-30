@@ -1,6 +1,6 @@
 use vibeterm_config::{
     Action, Chord, Config, CursorMotion, CursorShape, CursorSpeed, Hinting, Length, PasteWarning,
-    Said, Spacing, Themes, Thickness, WheelLines,
+    Said, ScrollbarShown, Spacing, Themes, Thickness, WheelLines,
 };
 use vibeterm_theme::{Appearance, Theme};
 
@@ -732,6 +732,16 @@ fn terminal(config: &Config) -> Vec<Field> {
             },
         )
     };
+    let scrollbar = |config: &Config| {
+        named(
+            &["Auto-hide", "Always", "Never"],
+            match config.terminal.scrollbar {
+                ScrollbarShown::AutoHide => 0,
+                ScrollbarShown::Always => 1,
+                ScrollbarShown::Never => 2,
+            },
+        )
+    };
     let kept = |config: &Config| {
         counted(
             config.terminal.scrollback_lines as f64,
@@ -781,6 +791,13 @@ fn terminal(config: &Config) -> Vec<Field> {
             "Scrollback",
             "Lines kept once they leave the screen",
             (kept(config), kept(&made)),
+        ),
+        field(
+            section,
+            "terminal.scrollbar",
+            "Scroll bar",
+            "Seen while scrolling and under the pointer, always, or never",
+            (scrollbar(config), scrollbar(&made)),
         ),
         field(
             section,
