@@ -35,8 +35,6 @@ What programs are told and shown:
 
 What is drawn:
 
-- [M] Colours are multiplied by their alpha once and before they are blended: pictures have dark fringes, since they are made
-  smaller with it apart, and glyphs of COLR fonts come from `swash` multiplied already.
 - [S] In a see-through window the padding of a full-screen program is as see-through as its cells (`draw_around_the_cells`), and
   a split pane with a ground of its own by OSC 11 is not painted twice.
 - [S] A frame that `MOST_TRIES` could not settle is not left on screen with letters of a page that was emptied, and a picture
