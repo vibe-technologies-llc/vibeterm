@@ -42,6 +42,8 @@ pub struct Placement {
     pub columns: u32,
     pub rows: u32,
     pub depth: i32,
+    above_zero: u32,
+    pub(super) scrolled_past: Option<u64>,
 }
 
 impl Terminal {
@@ -251,6 +253,8 @@ impl Terminal {
             columns,
             rows,
             depth: command.depth,
+            above_zero: 0,
+            scrolled_past: None,
         };
 
         self.placements.retain(|other| {
@@ -303,8 +307,10 @@ impl Terminal {
             placement.lines().contains(&line) && placement.columns_covered().contains(&column)
         };
         let is_meant = |placement: &Placement| {
-            if placement.on_alternate != self.is_alternate
-                && !matches!(which, b'i' | b'I' | b'n' | b'N' | b'r' | b'R')
+            let by_identity = matches!(which, b'i' | b'I' | b'n' | b'N' | b'r' | b'R');
+
+            if !by_identity
+                && (placement.by_placeholder || placement.on_alternate != self.is_alternate)
             {
                 return false;
             }
@@ -315,9 +321,7 @@ impl Terminal {
                 b'a' => {
                     let lines = placement.lines();
 
-                    !placement.by_placeholder
-                        && *lines.end() >= first
-                        && *lines.start() < first + rows
+                    *lines.end() >= first && *lines.start() < first + rows
                 }
 
                 b'i' => placement.picture == command.picture && has_the_id,
@@ -394,22 +398,37 @@ impl Terminal {
         }
 
         let on_alternate = self.is_alternate;
+        let start = i128::from(*lines.start());
+        let end = i128::from(*lines.end());
 
         self.placements.retain_mut(|placement| {
             let is_within = placement.on_alternate == on_alternate
                 && !placement.by_placeholder
-                && lines.contains(&placement.anchor.line);
+                && ((placement.above_zero == 0 && lines.contains(&placement.anchor.line))
+                    || placement.scrolled_past == Some(*lines.start()));
 
             if !is_within {
                 return true;
             }
 
-            let moved = placement.anchor.line.checked_add_signed(by);
+            let moved = i128::from(placement.anchor.line) - i128::from(placement.above_zero)
+                + i128::from(by);
+            let height = i128::from(placement.rows.max(1));
 
-            placement.anchor.line = moved.unwrap_or(0);
-            moved.is_some_and(|line| {
-                line <= *lines.end() && line + u64::from(placement.rows) > *lines.start()
-            })
+            if moved > end || moved + height <= start {
+                return false;
+            }
+
+            if moved < 0 {
+                placement.anchor.line = 0;
+                placement.above_zero = (-moved) as u32;
+            } else {
+                placement.anchor.line = moved as u64;
+                placement.above_zero = 0;
+            }
+
+            placement.scrolled_past = (moved < start).then_some(*lines.start());
+            true
         });
     }
 
@@ -421,6 +440,9 @@ impl Terminal {
         for placement in &mut self.placements {
             if !placement.on_alternate && placement.anchor.line > below {
                 placement.anchor.line = placement.anchor.line.saturating_add_signed(by);
+                placement.scrolled_past = placement
+                    .scrolled_past
+                    .map(|edge| edge.saturating_add_signed(by));
             }
         }
     }
@@ -464,7 +486,7 @@ impl Terminal {
                 continue;
             };
 
-            let row = placement.anchor.line as f32 - top as f32;
+            let row = placement.anchor.line as f32 - placement.above_zero as f32 - top as f32;
 
             into.push(Shown {
                 serial: stored.serial,
@@ -545,7 +567,10 @@ impl Terminal {
 
 impl Placement {
     fn lines(&self) -> RangeInclusive<u64> {
-        self.anchor.line..=self.anchor.line + u64::from(self.rows.max(1)) - 1
+        let last = (self.anchor.line + u64::from(self.rows.max(1)) - 1)
+            .saturating_sub(u64::from(self.above_zero));
+
+        self.anchor.line..=last
     }
 
     fn columns_covered(&self) -> RangeInclusive<u32> {

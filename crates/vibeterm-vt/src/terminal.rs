@@ -364,6 +364,7 @@ impl Terminal {
                     column: mark.column.min(size.columns.get() - 1),
                     ..*mark
                 };
+                placement.scrolled_past = None;
             });
     }
 

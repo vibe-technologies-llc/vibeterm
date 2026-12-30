@@ -118,6 +118,10 @@ impl Store {
     }
 
     pub fn numbered(&self, number: u32) -> Option<u32> {
+        if number == 0 {
+            return None;
+        }
+
         self.pictures
             .iter()
             .filter(|(_, stored)| stored.number == number)
@@ -276,5 +280,14 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(store.numbered(7), Some(second));
         assert_eq!(store.numbered(8), None);
+    }
+
+    #[test]
+    fn zero_names_no_picture_in_the_store() {
+        let mut store = Store::default();
+
+        store.keep(&sent(b"Gi=1"), of_mebibytes(1));
+
+        assert_eq!(store.numbered(0), None);
     }
 }

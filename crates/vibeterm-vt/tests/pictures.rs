@@ -233,3 +233,163 @@ fn an_unfinished_kitty_picture_gives_way_to_a_sixel_or_iterm_picture() {
         assert!(answered(&mut terminal, "\x1b_Ga=p,i=9\x1b\\").contains("ENOENT"));
     }
 }
+
+#[test]
+fn deleting_by_number_without_a_number_deletes_nothing() {
+    let mut terminal = fed(20, 5, &format!("\x1b_Ga=T,i=1,q=2,C=1,{FOUR_BY_TWO}\x1b\\"));
+
+    feed(&mut terminal, "\x1b_Ga=d,d=n\x1b\\\x1b_Ga=d,d=N\x1b\\");
+
+    assert_eq!(shown(&mut terminal).len(), 1);
+    assert_eq!(
+        answered(&mut terminal, "\x1b_Ga=p,i=1,p=2,C=1\x1b\\"),
+        "\x1b_Gi=1,p=2;OK\x1b\\"
+    );
+}
+
+#[test]
+fn deleting_by_position_or_depth_leaves_placeholder_placements_alone() {
+    let row = |mark: &str| format!("\u{10eeee}{mark}\u{305}\u{10eeee}{mark}\u{30d}");
+    let setup = format!(
+        "\x1b_Ga=T,U=1,q=2,i=42,I=7,c=2,r=2,z=3,{FOUR_BY_TWO}\x1b\\\x1b[2;4H\x1b[38;5;42m{}\x1b[3;4H{}\x1b[39m\x1b[2;4H",
+        row("\u{305}"),
+        row("\u{30d}")
+    );
+
+    for kept_after in [
+        "\x1b_Ga=d,d=a\x1b\\",
+        "\x1b_Ga=d,d=A\x1b\\",
+        "\x1b_Ga=d,d=c\x1b\\",
+        "\x1b_Ga=d,d=C\x1b\\",
+        "\x1b_Ga=d,d=p,x=4,y=2\x1b\\",
+        "\x1b_Ga=d,d=P,x=4,y=2\x1b\\",
+        "\x1b_Ga=d,d=q,x=4,y=2,z=3\x1b\\",
+        "\x1b_Ga=d,d=Q,x=4,y=2,z=3\x1b\\",
+        "\x1b_Ga=d,d=x,x=4\x1b\\",
+        "\x1b_Ga=d,d=X,x=4\x1b\\",
+        "\x1b_Ga=d,d=y,y=2\x1b\\",
+        "\x1b_Ga=d,d=Y,y=2\x1b\\",
+        "\x1b_Ga=d,d=z,z=3\x1b\\",
+        "\x1b_Ga=d,d=Z,z=3\x1b\\",
+    ] {
+        let mut terminal = fed(20, 6, &format!("{setup}{kept_after}"));
+
+        assert_eq!(shown(&mut terminal).len(), 2, "{kept_after:?}");
+    }
+
+    for removed_after in [
+        "\x1b_Ga=d,d=i,i=42\x1b\\",
+        "\x1b_Ga=d,d=n,I=7\x1b\\",
+        "\x1b_Ga=d,d=r,x=40,y=45\x1b\\",
+    ] {
+        let mut terminal = fed(20, 6, &format!("{setup}{removed_after}"));
+
+        assert!(shown(&mut terminal).is_empty(), "{removed_after:?}");
+    }
+}
+
+#[test]
+fn a_picture_scrolled_partly_out_of_a_scroll_region_keeps_moving_until_gone() {
+    let mut terminal = fed(
+        20,
+        8,
+        &format!("\x1b[3;6r\x1b[3;1H\x1b_Ga=T,i=1,r=3,C=1,{FOUR_BY_TWO}\x1b\\\x1b[6;1H"),
+    );
+
+    assert_eq!(shown(&mut terminal)[0].on.y, 40.0);
+
+    feed(&mut terminal, "\n");
+
+    assert_eq!(shown(&mut terminal)[0].on.y, 20.0);
+
+    feed(&mut terminal, "\n");
+
+    assert_eq!(shown(&mut terminal)[0].on.y, 0.0);
+
+    feed(&mut terminal, "\n");
+
+    assert!(shown(&mut terminal).is_empty());
+}
+
+#[test]
+fn a_picture_that_only_overlaps_a_scroll_region_stays_put() {
+    let mut terminal = fed(
+        20,
+        8,
+        &format!("\x1b[1;1H\x1b_Ga=T,i=1,r=4,C=1,{FOUR_BY_TWO}\x1b\\\x1b[3;6r"),
+    );
+
+    assert_eq!(shown(&mut terminal)[0].on.y, 0.0);
+
+    feed(&mut terminal, "\x1b[6;1H\n");
+
+    assert_eq!(shown(&mut terminal)[0].on.y, 0.0);
+
+    feed(&mut terminal, "\x1b[3;1H\x1bM");
+
+    assert_eq!(shown(&mut terminal)[0].on.y, 0.0);
+}
+
+#[test]
+fn a_picture_scrolled_partly_out_of_a_scroll_region_comes_back_when_scrolled_down() {
+    let mut terminal = fed(
+        20,
+        8,
+        &format!("\x1b[3;6r\x1b[3;1H\x1b_Ga=T,i=1,r=3,C=1,{FOUR_BY_TWO}\x1b\\\x1b[6;1H"),
+    );
+
+    feed(&mut terminal, "\n");
+
+    assert_eq!(shown(&mut terminal)[0].on.y, 20.0);
+
+    feed(&mut terminal, "\x1b[3;1H\x1bM");
+
+    assert_eq!(shown(&mut terminal)[0].on.y, 40.0);
+
+    feed(&mut terminal, "\x1bM");
+
+    assert_eq!(shown(&mut terminal)[0].on.y, 60.0);
+}
+
+#[test]
+fn a_picture_at_the_top_of_a_fresh_screen_scrolls_out_row_by_row() {
+    let mut alternate = fed(
+        20,
+        6,
+        &format!("\x1b[?1049h\x1b[1;1H\x1b_Ga=T,i=1,r=3,C=1,{FOUR_BY_TWO}\x1b\\\x1b[6;1H"),
+    );
+
+    assert_eq!(shown(&mut alternate)[0].on.y, 0.0);
+
+    feed(&mut alternate, "\n");
+
+    assert_eq!(shown(&mut alternate)[0].on.y, -20.0);
+
+    feed(&mut alternate, "\n");
+
+    assert_eq!(shown(&mut alternate)[0].on.y, -40.0);
+
+    feed(&mut alternate, "\n");
+
+    assert!(shown(&mut alternate).is_empty());
+
+    let mut main = fed(
+        20,
+        6,
+        &format!("\x1b[1;1H\x1b_Ga=T,i=1,r=3,C=1,{FOUR_BY_TWO}\x1b\\\x1b[1;1H"),
+    );
+
+    assert_eq!(shown(&mut main)[0].on.y, 0.0);
+
+    feed(&mut main, "\x1b[M");
+
+    assert_eq!(shown(&mut main)[0].on.y, -20.0);
+
+    feed(&mut main, "\x1b[M");
+
+    assert_eq!(shown(&mut main)[0].on.y, -40.0);
+
+    feed(&mut main, "\x1b[M");
+
+    assert!(shown(&mut main).is_empty());
+}
