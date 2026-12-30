@@ -89,7 +89,12 @@ impl Modes {
 
     pub fn set(&mut self, number: u16, on: bool) -> bool {
         if let Some(tracking) = tracking_of(number) {
-            self.mouse = if on { tracking } else { MouseTracking::Off };
+            if on {
+                self.mouse = tracking;
+            } else if self.mouse == tracking {
+                self.mouse = MouseTracking::Off;
+            }
+
             return true;
         }
 
@@ -148,5 +153,50 @@ fn encoding_of(number: u16) -> Option<MouseEncoding> {
         1015 => Some(MouseEncoding::Urxvt),
         1016 => Some(MouseEncoding::SgrPixels),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Modes, MouseTracking};
+
+    #[test]
+    fn turning_off_one_mouse_tracking_mode_leaves_another_on() {
+        let mut modes = Modes::default();
+
+        assert!(modes.set(1002, true));
+        assert!(modes.set(1003, false));
+        assert_eq!(modes.mouse, MouseTracking::Drags);
+        assert_eq!(modes.is_on(1002), Some(true));
+        assert_eq!(modes.is_on(1003), Some(false));
+
+        assert!(modes.set(1002, false));
+        assert_eq!(modes.mouse, MouseTracking::Off);
+        assert_eq!(modes.is_on(1002), Some(false));
+    }
+
+    #[test]
+    fn mouse_tracking_modes_set_and_unset_in_either_order() {
+        let mut modes = Modes::default();
+
+        modes.set(1003, true);
+        modes.set(1002, true);
+        modes.set(1003, false);
+
+        assert_eq!(modes.mouse, MouseTracking::Drags);
+        assert_eq!(modes.is_on(1002), Some(true));
+        assert_eq!(modes.is_on(1003), Some(false));
+
+        modes.set(1003, true);
+        modes.set(1002, false);
+
+        assert_eq!(modes.mouse, MouseTracking::Motion);
+        assert_eq!(modes.is_on(1003), Some(true));
+        assert_eq!(modes.is_on(1002), Some(false));
+
+        modes.set(1003, false);
+
+        assert_eq!(modes.mouse, MouseTracking::Off);
+        assert_eq!(modes.is_on(1003), Some(false));
     }
 }
