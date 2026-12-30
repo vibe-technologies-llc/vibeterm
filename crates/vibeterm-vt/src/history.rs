@@ -666,6 +666,34 @@ impl History {
         mem::replace(self, fresh)
     }
 
+    pub fn take_last(&mut self, count: usize, columns: usize) -> VecDeque<Row> {
+        let kept = self.rows.len().saturating_sub(count);
+        let begins = self.gone + kept as u64;
+
+        let taken = (begins..self.end())
+            .filter_map(|line| self.row(line))
+            .map(|row| row.unpacked(columns))
+            .collect();
+
+        if let Some(first) = self.rows.get(kept) {
+            let place = first.page.wrapping_sub(self.first_page) as usize;
+
+            self.pages.truncate(place + 1);
+            self.pages[place].letters.truncate(first.letters as usize);
+            self.pages[place]
+                .stretches
+                .truncate(first.stretches as usize);
+        }
+
+        self.rows.truncate(kept);
+        self.failed.retain(|line| *line < begins);
+
+        let beside = self.beside.partition_point(|(line, _)| *line < begins);
+
+        self.beside.truncate(beside);
+        taken
+    }
+
     fn beside_of(&self, line: u64) -> Option<&Beside> {
         self.beside
             .binary_search_by_key(&line, |(line, _)| *line)

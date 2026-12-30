@@ -34,7 +34,7 @@ use crate::{
     Selection, Status,
     history::History,
     parser::{Actor, Sequence, Skimmed},
-    reflow::{Mark, wrapped_again},
+    reflow::{Mark, fitted},
     screen::{Cursor, Margins, Screen},
     status::Statuses,
 };
@@ -336,7 +336,7 @@ impl Terminal {
         );
 
         let old = mem::replace(&mut self.main.grid, Grid::new(size));
-        let rows = wrapped_again(&mut self.history, old.into_rows(), size, &mut marks);
+        let rows = fitted(&mut self.history, old.into_rows(), size, &mut marks);
 
         self.main.grid = Grid::of(size, rows);
 

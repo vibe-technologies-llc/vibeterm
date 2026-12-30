@@ -55,7 +55,73 @@ struct Joined {
     steps: Marks,
 }
 
-pub fn wrapped_again(
+pub fn fitted(
+    history: &mut History,
+    screen: VecDeque<Row>,
+    size: GridSize,
+    marks: &mut [Mark],
+) -> VecDeque<Row> {
+    let columns = usize::from(size.columns.get());
+    let is_as_wide = screen.iter().all(|row| row.cells().len() == columns);
+
+    if is_as_wide {
+        moved_up_or_down(history, screen, size, marks)
+    } else {
+        wrapped_again(history, screen, size, marks)
+    }
+}
+
+fn first_line_shown(end: u64, rows: usize, cursor: u64) -> u64 {
+    let rows = rows as u64;
+
+    (end + 1)
+        .saturating_sub(rows)
+        .min(cursor)
+        .max((cursor + 1).saturating_sub(rows))
+}
+
+fn moved_up_or_down(
+    history: &mut History,
+    mut screen: VecDeque<Row>,
+    size: GridSize,
+    marks: &[Mark],
+) -> VecDeque<Row> {
+    let columns = usize::from(size.columns.get());
+    let rows = usize::from(size.rows.get());
+
+    let first_line = history.first_line();
+    let begins = history.end();
+    let cursor = marks.first().map_or(first_line, |mark| mark.line);
+
+    let last_marked = marks.iter().map(|mark| mark.line).max().unwrap_or(0);
+    let last_used = screen
+        .iter()
+        .rposition(|row| row.used() > 0)
+        .map_or(begins, |place| begins + place as u64);
+
+    let end = last_marked.max(last_used);
+    let top = first_line_shown(end, rows, cursor).max(first_line);
+
+    if let Some(last) = screen.get_mut((end - begins) as usize) {
+        last.goes_on = false;
+    }
+
+    if let Some(back) = begins.checked_sub(top) {
+        let mut shown = history.take_last(back as usize, columns);
+
+        shown.append(&mut screen);
+        screen = shown;
+    } else {
+        for mut row in screen.drain(..(top - begins) as usize) {
+            history.push(&mut row);
+        }
+    }
+
+    screen.resize_with(rows, || Row::blank(columns));
+    screen
+}
+
+fn wrapped_again(
     history: &mut History,
     screen: VecDeque<Row>,
     size: GridSize,
@@ -87,7 +153,13 @@ pub fn wrapped_again(
     let mut waiting = marks_by_line.into_iter().peekable();
     let mut is_joining = false;
 
-    for (line, row) in (first_line..=end).zip(old) {
+    for (line, mut row) in (first_line..=end).zip(old) {
+        if let Either::Loose(last) = &mut row
+            && line == end
+        {
+            last.goes_on = false;
+        }
+
         let goes_on = row.goes_on() && line < end;
         let is_marked = waiting.peek().is_some_and(|mark| marks[*mark].line <= line);
 
@@ -237,8 +309,8 @@ mod tests {
 
     use vibeterm_core::GridSize;
 
-    use super::{Mark, wrapped_again};
-    use crate::{Pen, Row, history::History};
+    use super::{Mark, fitted, moved_up_or_down, wrapped_again};
+    use crate::{Pen, Row, history::History, row::Marks};
 
     fn sized(columns: u16, rows: u16) -> GridSize {
         GridSize {
@@ -344,5 +416,111 @@ mod tests {
 
         assert_eq!(said(&short), ["top", "$", ""]);
         assert_eq!(history.len(), 0);
+    }
+    #[test]
+    fn a_height_changed_leaves_what_wrapping_everything_again_leaves() {
+        const COLUMNS: u16 = 6;
+        const TEXTS: usize = 6;
+        const LINES: [&str; 8] = [
+            "ab",
+            "abcdef\\",
+            "漢字",
+            "a漢字b\\",
+            "ghijkl",
+            "$ ls",
+            "",
+            "",
+        ];
+
+        let mut seed = 0x9e37_79b9_u32;
+
+        let mut any_below = move |most: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as usize % most
+        };
+
+        for _ in 0..400 {
+            let most = [0, 3, 40][any_below(3)];
+            let height = 1 + any_below(9);
+            let lines: Vec<&str> = (0..any_below(20) + height)
+                .scan(false, |goes_on, _| {
+                    let line = LINES[any_below(if *goes_on { TEXTS } else { LINES.len() })];
+
+                    *goes_on = line.ends_with('\\');
+                    Some(line)
+                })
+                .chain(["end"])
+                .collect();
+
+            let (above, shown) = lines.split_at(lines.len() - height);
+
+            let mut histories = [History::keeping(most), History::keeping(most)];
+
+            for history in &mut histories {
+                let mut begins_a_line = true;
+
+                for mut row in rows(usize::from(COLUMNS), above) {
+                    if begins_a_line {
+                        row.marks.add(Marks::PROMPT);
+                    }
+
+                    begins_a_line = !row.goes_on;
+                    history.push(&mut row);
+                }
+            }
+
+            let [moved, wrapped] = &mut histories;
+            let cursor = Mark {
+                line: moved.end() + any_below(height) as u64,
+                column: any_below(6) as u16,
+            };
+            let mut marks = [cursor];
+            let mut screens = [(); 2].map(|()| rows(usize::from(COLUMNS), shown));
+
+            for _ in 0..4 {
+                let size = sized(COLUMNS, 1 + any_below(9) as u16);
+                let [first, second] = screens;
+
+                screens = [
+                    moved_up_or_down(moved, first, size, &marks),
+                    wrapped_again(wrapped, second, size, &mut marks),
+                ];
+
+                assert_eq!(said(&screens[0]), said(&screens[1]));
+                assert_eq!(marks, [cursor]);
+                assert_eq!(moved.first_line(), wrapped.first_line());
+                assert_eq!(moved.end(), wrapped.end());
+
+                for line in moved.first_line()..moved.end() {
+                    let [one, other] = [&*moved, &*wrapped]
+                        .map(|history| history.row(line).unwrap().unpacked(usize::from(COLUMNS)));
+
+                    assert_eq!(one, other);
+                    assert_eq!(one.goes_on, other.goes_on);
+                    assert_eq!(one.marks, other.marks);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_command_brought_back_on_screen_is_no_longer_kept_as_one_of_the_history() {
+        let mut history = History::keeping(100);
+        let mut marks = [Mark { line: 3, column: 0 }];
+        let mut above = rows(6, &["one", "two", "three"]);
+
+        above[1].marks.add(Marks::FAILED);
+        above.iter_mut().for_each(|row| history.push(row));
+
+        assert_eq!(history.failed().collect::<Vec<_>>(), [1]);
+
+        let shown = fitted(&mut history, rows(6, &["$"]), sized(6, 3), &mut marks);
+
+        assert_eq!(said(&shown), ["two", "three", "$"]);
+        assert!(shown[0].marks.has(Marks::FAILED));
+        assert_eq!(history.failed().count(), 0);
+        assert_eq!(history.len(), 1);
     }
 }
