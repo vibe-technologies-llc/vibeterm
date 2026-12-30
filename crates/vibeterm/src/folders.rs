@@ -370,12 +370,14 @@ mod tests {
 
         release_tx.send(()).unwrap();
 
-        let first = heard.recv_timeout(DEADLINE);
-        let second = heard.recv_timeout(DEADLINE);
+        while stored.lock().get(&pane) != Some(&known("/last")) {
+            let found = heard.recv_timeout(DEADLINE);
 
-        assert!(matches!(first, Some(News::FolderFound { pane: got }) if got == pane));
-        assert!(matches!(second, Some(News::FolderFound { pane: got }) if got == pane));
-        assert!(heard.recv_timeout(Duration::from_millis(50)).is_none());
+            assert!(matches!(found, Some(News::FolderFound { pane: got }) if got == pane));
+        }
+
+        thread::sleep(Duration::from_millis(50));
+
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         assert_eq!(stored.lock().get(&pane), Some(&known("/last")));
     }

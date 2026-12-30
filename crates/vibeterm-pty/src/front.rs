@@ -305,6 +305,7 @@ mod tests {
         process::{self, Command},
         sync::mpsc::channel,
         thread,
+        time::{Duration, Instant},
     };
 
     use rustix::process::{Pid, getpid};
@@ -338,6 +339,14 @@ mod tests {
         };
 
         let child = begun.recv().unwrap();
+        let start = Instant::now();
+
+        while InFront::of(child).is_none_or(|one| one.name != "ssh")
+            && start.elapsed() < Duration::from_secs(5)
+        {
+            thread::sleep(Duration::from_millis(1));
+        }
+
         let children = children_of(getpid());
         let below = descended_from(vec![getpid()]);
         let front = InFront::of(child);
