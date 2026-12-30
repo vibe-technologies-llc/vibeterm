@@ -4,7 +4,7 @@ use vibeterm_core::Position;
 
 use super::Terminal;
 use crate::{
-    Cell, Span,
+    Cell, Colour, Pen, Span,
     charset::Charset,
     screen::Margins,
     width::{is_apart, is_half_a_flag, width_of},
@@ -250,10 +250,15 @@ impl Terminal {
         }
 
         let row = screen.grid.row_mut(at.row);
+        let cell = row.cells()[usize::from(at.column)];
         let more = row.more(at.column).cloned();
-        let letter = row.cells()[usize::from(at.column)].letter;
+        let pen = Pen {
+            style: cell.style(),
+            underline: more.as_ref().map_or(Colour::DEFAULT, |more| more.underline),
+            link: more.as_ref().and_then(|more| more.link.clone()),
+        };
 
-        row.write(at.column, letter, true, &screen.cursor.pen);
+        row.write(at.column, cell.letter, true, &pen);
 
         if let Some(more) = more {
             row.keep_more(at.column, more);

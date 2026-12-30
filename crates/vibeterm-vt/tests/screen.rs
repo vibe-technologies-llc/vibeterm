@@ -76,6 +76,43 @@ fn clusters_are_one_letter_where_a_program_asks_for_it() {
 }
 
 #[test]
+fn a_sign_widened_by_what_joins_it_keeps_its_own_colours_and_link() {
+    let terminal = fed(
+        8,
+        1,
+        "\x1b[?2027h\x1b[1;31;44;58:2::1:2:3m\x1b]8;;https://a.org\x07❤\x1b[0;32;43;58:2::9:8:7m\x1b]8;;https://b.org\x07\u{fe0f}",
+    );
+
+    let row = terminal.grid().whole_row(0);
+    let first = row.cells()[0];
+    let second = row.cells()[1];
+    let first_more = row.more(0).unwrap();
+    let second_more = row.more(1).unwrap();
+
+    assert_eq!(first.span, Span::Two);
+    assert_eq!(second.span, Span::SecondHalf);
+    assert!(first.wears_the_same_as(&second));
+    assert!(first.attributes.has(Attributes::BOLD));
+    assert_eq!(first.foreground, Colour::indexed(1));
+    assert_eq!(first.background, Colour::indexed(4));
+    assert_eq!(first_more.joined, "\u{fe0f}");
+    assert_eq!(second_more.joined, "");
+    assert_eq!(first_more.underline, Colour::direct(Rgb::new(1, 2, 3)));
+    assert_eq!(second_more.underline, Colour::direct(Rgb::new(1, 2, 3)));
+    assert_eq!(
+        first_more.link.as_deref().map(|link| link.address.as_str()),
+        Some("https://a.org")
+    );
+    assert_eq!(
+        second_more
+            .link
+            .as_deref()
+            .map(|link| link.address.as_str()),
+        Some("https://a.org")
+    );
+}
+
+#[test]
 fn the_cursor_goes_where_it_is_sent_and_no_further() {
     for (sent, expected) in [
         ("\x1b[3;4H", (2, 3)),
