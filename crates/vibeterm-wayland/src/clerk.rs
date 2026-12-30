@@ -2,12 +2,16 @@ use std::{
     collections::HashMap,
     os::fd::{AsFd, OwnedFd},
     process,
-    sync::{Arc, mpsc::Sender},
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+        mpsc::Sender,
+    },
 };
 
 use parking_lot::Mutex;
 use wayland_client::{
-    Connection, Dispatch, EventQueue, Proxy, QueueHandle, event_created_child,
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, event_created_child,
     protocol::{
         wl_data_device::{self, WlDataDevice},
         wl_data_device_manager::{DndAction, WlDataDeviceManager},
@@ -35,6 +39,28 @@ use crate::{
     carrying::kind_of_a_tab,
     transfer::{self, FILES, TEXT},
 };
+
+const DND_ACTIONS_SINCE: u32 = 3;
+
+#[derive(Clone, Debug, Default)]
+struct OfferAction {
+    action: Arc<AtomicU32>,
+}
+
+impl OfferAction {
+    fn set(&self, action: WEnum<DndAction>) {
+        let bits = match action {
+            WEnum::Value(action) => action.bits(),
+            WEnum::Unknown(_) => DndAction::None.bits(),
+        };
+
+        self.action.store(bits, Ordering::Release);
+    }
+
+    fn get(&self) -> Option<DndAction> {
+        DndAction::from_bits(self.action.load(Ordering::Acquire))
+    }
+}
 
 #[derive(Debug)]
 struct Offered {
@@ -294,7 +320,10 @@ impl Desk {
 
         drop.is_accepted = accepts;
         drop.offer.accept(drop.serial, accepts.then(kind_of_a_tab));
-        drop.offer.set_actions(actions, actions);
+
+        if drop.offer.version() >= DND_ACTIONS_SINCE {
+            drop.offer.set_actions(actions, actions);
+        }
     }
 
     fn offer(&mut self, clipboard: Clipboard, offer: Option<(AnyOffer, Offered)>) {
@@ -329,7 +358,7 @@ impl Desk {
 
 impl Dispatch<WlDataDevice, ()> for Desk {
     event_created_child!(Desk, WlDataDevice, [
-        wl_data_device::EVT_DATA_OFFER_OPCODE => (WlDataOffer, ()),
+        wl_data_device::EVT_DATA_OFFER_OPCODE => (WlDataOffer, OfferAction::default()),
     ]);
 
     fn event(
@@ -373,7 +402,7 @@ impl Dispatch<WlDataDevice, ()> for Desk {
                 let is_wanted = !is_a_tab && transfer::preferred_for_a_drop(kinds).is_some();
 
                 if !is_a_tab {
-                    if is_wanted {
+                    if is_wanted && offer.version() >= DND_ACTIONS_SINCE {
                         offer.set_actions(DndAction::Copy | DndAction::Move, DndAction::Copy);
                     }
 
@@ -526,6 +555,7 @@ impl Desk {
             at: (x, y),
             is_a_tab,
             is_accepted,
+            is_wanted,
             ..
         }) = self.drop.take()
         else {
@@ -533,9 +563,10 @@ impl Desk {
         };
 
         let offered = self.arriving.remove(&offer.id().protocol_id());
+        let action = offer.data::<OfferAction>().cloned().unwrap_or_default();
 
         if is_a_tab {
-            if is_accepted {
+            if can_finish(is_accepted, offer.version(), action.get()) {
                 offer.finish();
             }
 
@@ -557,7 +588,8 @@ impl Desk {
             .as_ref()
             .and_then(|offered| transfer::preferred_for_a_drop(&offered.kinds));
 
-        if let Some(kind) = kind
+        if is_wanted
+            && let Some(kind) = kind
             && let Some(window) = self.window_of(&surface)
             && let Some((from, into)) = transfer::pipe()
         {
@@ -572,7 +604,7 @@ impl Desk {
                 window.arrived.clone(),
                 window.waker.clone(),
                 move |is_whole| {
-                    if is_whole {
+                    if can_finish(is_whole, offer.version(), action.get()) {
                         offer.finish();
                     }
 
@@ -585,19 +617,27 @@ impl Desk {
     }
 }
 
-impl Dispatch<WlDataOffer, ()> for Desk {
+impl Dispatch<WlDataOffer, OfferAction> for Desk {
     fn event(
         desk: &mut Self,
         offer: &WlDataOffer,
         event: wl_data_offer::Event,
-        (): &(),
+        action: &OfferAction,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_data_offer::Event::Offer { mime_type } = event
-            && let Some(offered) = desk.arriving.get_mut(&offer.id().protocol_id())
-        {
-            offered.kinds.push(mime_type);
+        match event {
+            wl_data_offer::Event::Offer { mime_type } => {
+                if let Some(offered) = desk.arriving.get_mut(&offer.id().protocol_id()) {
+                    offered.kinds.push(mime_type);
+                }
+            }
+
+            wl_data_offer::Event::Action { dnd_action } => {
+                action.set(dnd_action);
+            }
+
+            _ => {}
         }
     }
 }
@@ -713,6 +753,59 @@ fn kinds_of_a_copy() -> impl Iterator<Item = String> {
         .chain([kind_of_our_copy()])
 }
 
+fn can_finish(is_accepted: bool, version: u32, action: Option<DndAction>) -> bool {
+    is_accepted
+        && version >= DND_ACTIONS_SINCE
+        && matches!(action, Some(DndAction::Copy | DndAction::Move))
+}
+
 fn is_text(kind: &str) -> bool {
     TEXT.contains(&kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use wayland_client::{WEnum, protocol::wl_data_device_manager::DndAction};
+
+    use super::{OfferAction, can_finish};
+
+    #[test]
+    fn only_an_accepted_v3_drop_with_copy_or_move_sends_finish() {
+        assert!(can_finish(true, 3, Some(DndAction::Copy)));
+        assert!(can_finish(true, 3, Some(DndAction::Move)));
+        assert!(!can_finish(true, 3, Some(DndAction::None)));
+        assert!(!can_finish(true, 3, Some(DndAction::Ask)));
+        assert!(!can_finish(
+            true,
+            3,
+            Some(DndAction::Copy | DndAction::Move)
+        ));
+        assert!(!can_finish(true, 3, None));
+        assert!(!can_finish(false, 3, Some(DndAction::Copy)));
+        assert!(!can_finish(true, 2, Some(DndAction::Copy)));
+    }
+
+    #[test]
+    fn an_offer_keeps_its_latest_action_across_clones() {
+        let action = OfferAction::default();
+        let reader = action.clone();
+
+        assert_eq!(reader.get(), Some(DndAction::None));
+
+        action.set(WEnum::Value(DndAction::Copy));
+
+        assert_eq!(reader.get(), Some(DndAction::Copy));
+
+        action.set(WEnum::Value(DndAction::Ask));
+
+        assert_eq!(reader.get(), Some(DndAction::Ask));
+
+        action.set(WEnum::Value(DndAction::Move));
+
+        assert_eq!(reader.get(), Some(DndAction::Move));
+
+        action.set(WEnum::Unknown(99));
+
+        assert_eq!(reader.get(), Some(DndAction::None));
+    }
 }
