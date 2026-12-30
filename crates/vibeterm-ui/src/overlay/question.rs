@@ -10,6 +10,7 @@ const BUTTON: f32 = 28.0;
 const BESIDE: f32 = 13.0;
 const MOST_LINES: usize = 6;
 const WIDEST_LINES: f32 = 560.0;
+const LEFT_OUT: &str = "…";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Question<T> {
@@ -34,6 +35,7 @@ struct Laid {
     asked: Rect,
     about: Rect,
     lines: Rect,
+    shown: usize,
     yes: Rect,
     no: Rect,
 }
@@ -136,13 +138,29 @@ impl<T> Question<T> {
             &self.about,
             Ink::of(wear.faint, wear.raised).small(),
         );
-        self.draw_the_lines(laid.lines, on);
+        self.draw_the_lines(laid.lines, laid.shown, on);
         draw_choice(laid.yes, &self.yes, true, self.says_yes, radius, on);
         draw_choice(laid.no, &self.no, false, !self.says_yes, radius, on);
         on.entered();
     }
 
-    fn draw_the_lines(&self, rect: Rect, on: &mut Sketch<'_>) {
+    fn lines_shown(&self, most: usize) -> Vec<&str> {
+        let all = self.lines.iter().map(String::as_str);
+
+        if most >= self.lines.len() {
+            return all.collect();
+        }
+
+        let marked = (most >= 2).then_some(LEFT_OUT);
+        let last = self.lines.last().map(String::as_str).filter(|_| most > 0);
+
+        all.take(most.saturating_sub(2))
+            .chain(marked)
+            .chain(last)
+            .collect()
+    }
+
+    fn draw_the_lines(&self, rect: Rect, shown: usize, on: &mut Sketch<'_>) {
         if self.lines.is_empty() {
             return;
         }
@@ -158,7 +176,7 @@ impl<T> Question<T> {
 
         on.fill(rect, wear.ground, on.of(6.0));
 
-        for (place, line) in self.lines.iter().enumerate() {
+        for (place, line) in self.lines_shown(shown).into_iter().enumerate() {
             on.left(
                 inner.moved(0.0, tall * place as f32),
                 line,
@@ -181,10 +199,14 @@ impl<T> Question<T> {
             .map(|line| measure.width_in(Size::Code, line) + 2.0 * measure.of(9.0))
             .fold(0.0, f32::max)
             .min(measure.of(WIDEST_LINES));
-        let lines = if self.lines.is_empty() {
+        let without_lines = 2.0 * line + tall + 2.5 * padding;
+        let around_the_lines = 2.0 * measure.of(6.0) + padding * 0.5;
+        let fitting = (room.window.height - without_lines - around_the_lines) / measure.code.height;
+        let shown = self.lines.len().min((fitting.max(0.0) as usize).max(1));
+        let lines = if shown == 0 {
             0.0
         } else {
-            self.lines.len() as f32 * measure.code.height + 2.0 * measure.of(6.0)
+            shown as f32 * measure.code.height + 2.0 * measure.of(6.0)
         };
 
         let width = measure
@@ -198,7 +220,7 @@ impl<T> Question<T> {
         } else {
             0.0
         };
-        let height = 2.0 * line + below + tall + 2.5 * padding;
+        let height = without_lines + below;
         let middle = room
             .from
             .map_or(room.window.width / 2.0, |from| from.x + from.width / 2.0);
@@ -209,12 +231,11 @@ impl<T> Question<T> {
             .round();
         let top = room.from.map_or(room.body.y, |from| from.bottom());
 
-        let card = Rect::new(
-            left,
-            top.max(room.body.y) + measure.of(5.0),
-            width,
-            height.round(),
-        );
+        let top = (top.max(room.body.y) + measure.of(5.0))
+            .min(room.window.height - height.round())
+            .max(0.0);
+
+        let card = Rect::new(left, top, width, height.round());
         let inner = card.x + padding;
         let first = card.y + padding;
         let across = width - 2.0 * padding;
@@ -227,6 +248,7 @@ impl<T> Question<T> {
             asked: Rect::new(inner, first, across, line),
             about: Rect::new(inner, first + line, across, line),
             lines: Rect::new(inner, told, across, lines),
+            shown,
             yes: Rect::new(inner, buttons, yes, tall),
             no: Rect::new(inner + yes + (tall / 4.0).round(), buttons, no, tall),
         }
@@ -258,7 +280,7 @@ mod tests {
 
     use super::{Answer, Question};
     use crate::{
-        Pane, Sketch, Tab, Tabs, Wear,
+        Pane, Rect, Room, Shape, Sketch, Tab, Tabs, Wear,
         overlay::tests::{WINDOW, measure, room},
     };
 
@@ -327,6 +349,48 @@ mod tests {
         assert_eq!(laid.card.shared_with(&WINDOW), laid.card);
         assert!(laid.lines.bottom() < laid.yes.y && laid.yes.bottom() < laid.card.bottom());
         assert_eq!(question.typed(&press(Key::Enter)), Some(Answer::No));
+    }
+
+    #[test]
+    fn a_question_with_six_lines_stays_within_a_window_of_the_least_height() {
+        let catalog = Catalog::shipped();
+        let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
+        let measure = measure();
+        let tabs = Tabs::with_one("one".to_owned());
+        let roomy = room(&tabs, None);
+        let low = Room {
+            window: Rect {
+                height: 160.0,
+                ..roomy.window
+            },
+            body: Rect {
+                height: 160.0 - roomy.body.y,
+                ..roomy.body
+            },
+            ..roomy
+        };
+        let question = Question::new("Paste?".to_owned(), "Six lines".to_owned(), "Paste", ())
+            .showing((1..=6).map(|line| format!("line {line}")));
+
+        let laid = question.laid_out(&low, &measure);
+        let mut sketch = Sketch::new(&wear, &measure);
+
+        question.draw(&low, &mut sketch);
+
+        let written: Vec<&str> = sketch
+            .shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                Shape::Text { text, .. } if text.starts_with("line") || text == "…" => {
+                    Some(&**text)
+                }
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(laid.card.shared_with(&low.window), laid.card);
+        assert!(laid.lines.bottom() < laid.yes.y && laid.yes.bottom() <= laid.card.bottom());
+        assert_eq!(written, ["…", "line 6"]);
     }
 
     #[test]

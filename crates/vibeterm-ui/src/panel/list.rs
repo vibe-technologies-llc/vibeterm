@@ -30,18 +30,25 @@ impl Listed {
         let tall = measure.of(ROW).max(measure.plain.height);
         let search = measure.of(SEEK).max(measure.plain.height);
 
-        let shown = tall * open.all.clamp(1, ROWS) as f32;
-        let height = search + shown + 3.0 * around;
+        let framing = search + 3.0 * around;
+        let wanted = framing + tall * open.all.clamp(1, ROWS) as f32;
         let width = control.width.max(measure.of(WIDE));
 
         let below = control.bottom() + away;
-        let above = control.y - away - height;
 
-        let top = if below + height <= body.bottom() || above < body.y {
-            below.min(body.bottom() - height - away).max(body.y)
+        let room_below = body.bottom() - below;
+        let room_above = control.y - away - body.y;
+        let is_below = wanted <= room_below || (wanted > room_above && room_below >= room_above);
+        let room = if is_below { room_below } else { room_above };
+
+        let height = wanted.min(room.max(framing + tall)).min(body.height);
+        let from = if is_below {
+            below
         } else {
-            above
+            control.y - away - height
         };
+        let top = from.min(body.bottom() - height).max(body.y);
+        let shown = (height - framing).max(0.0);
         let left = (control.right() - width).max(body.x + around);
 
         let whole = Rect::new(left, top, width, height);

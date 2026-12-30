@@ -1238,3 +1238,31 @@ fn what_the_palette_offers_to_set_is_known_by_its_key() {
         assert_eq!(fields[panel.focused.unwrap()].key, knob.key);
     }
 }
+
+#[test]
+fn in_a_window_of_the_least_height_an_open_list_stays_within_it() {
+    let mut stand = Stand::new();
+
+    stand.families = (0..60).map(|nth| format!("Mono {nth}")).collect();
+
+    let around = stand.around_in(Rect::new(0.0, 0.0, 320.0, 160.0));
+    let body = around.room.body;
+    let mut panel = stand.panel_on("font.bold");
+
+    panel.show_the_focused(&around);
+
+    for key in std::iter::once(Key::Enter).chain([Key::Down; 30]) {
+        panel.typed(&KeyEvent::pressed(key, Modifiers::NONE), &around);
+    }
+
+    let fields = panel.fields(&around);
+    let listed = panel
+        .listed(&fields, &panel.page(&fields, &around), &around)
+        .unwrap();
+    let chosen = listed.rows.rows.rect(30);
+
+    assert_eq!(listed.whole.shared_with(&body), listed.whole);
+    assert!(listed.rows.within.bottom() <= listed.whole.bottom());
+    assert!(chosen.y >= listed.rows.within.y);
+    assert!(chosen.bottom() <= listed.rows.within.bottom() + 0.5);
+}

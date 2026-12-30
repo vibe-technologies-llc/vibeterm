@@ -79,7 +79,7 @@ paths:
   is on it. Output alone never brings it up, and it asks for one frame more, to go. `scrollbar` keeps it or leaves it out.
 - **A message is at the top right** (`Message`), under the search where that is open. Only the address of a link pointed at is at the foot, on the left.
 - **A question shows what it is about** where that can be seen (`showing`), and one about something hidden begins on no
-  (`unless_sure`). What could be dressed up is told on a line of its own, uncut: the host before the user (`spelled_out`).
+  (`unless_sure`). A low window leaves out its middle lines, never the last. What could be dressed up is told on a line of its own, uncut: the host before the user (`spelled_out`).
 - **`Labels` are typed, never pressed**: no label begins another, those nearest the bottom are the shortest to reach, and any other key
   leaves. They and a `Secret` are drawn by the render thread from the lines they are on, so they stay on their text while it scrolls.
 - **A password's prompt is written in the terminal's own cells**, in the place of its line and with its cursor
@@ -103,7 +103,8 @@ paths:
   what is not chosen yet. The fonts read for it are let go of with the page. The families are searched in a field above them,
   which the arrows pass through on their way into the list and out of its top.
 - **An open list has a field to search it and scrolls by itself** (`list.rs`): while it is open the wheel never moves the page
-  behind it.
+  behind it. It
+  opens where there is room, and is cut to it in a low window.
 - **A number is stepped by a press, runs while the button is held, and is written by pressing on it.** It is seen at once and
   said to the settings file once, when it is let go of.
 - **Every field of the interface is one `TextField`**, selected in with Shift by letter, word and to its ends, and all of it by Ctrl+A.
