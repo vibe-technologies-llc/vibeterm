@@ -630,6 +630,28 @@ impl Panel {
         self.section = section;
     }
 
+    pub fn lead_to(&mut self, key: &str, around: &Around<'_>) {
+        let all = fields::all(&around.told);
+        let Some(section) = place_of_the_setting(&all, key).map(|place| all[place].section) else {
+            return;
+        };
+
+        self.doing = None;
+        self.hover = None;
+        self.go_to(section);
+
+        let fields = self.fields(around);
+        let Some(place) = place_of_the_setting(&fields, key) else {
+            return;
+        };
+        let page = self.page(&fields, around);
+
+        self.enter(place, true, &fields, &page);
+        self.is_led_by_keys = true;
+        self.is_scrolled_by_hand = false;
+        self.show_the_focused(around);
+    }
+
     fn go(&mut self, key: Key, fields: &[Field], around: &Around<'_>) {
         if fields.is_empty() {
             return;
@@ -1748,6 +1770,16 @@ impl Panel {
     }
 }
 
+fn place_of_the_setting(fields: &[Field], key: &str) -> Option<usize> {
+    let is_it = |field: &&Field| field.key == key;
+    let is_set_there = |field: &Field| !matches!(field.control, Control::Switch { .. });
+
+    fields
+        .iter()
+        .position(|field| is_it(&field) && is_set_there(field))
+        .or_else(|| fields.iter().position(|field| is_it(&field)))
+}
+
 fn group_of(section: Section, field: &Field) -> Option<usize> {
     fields::groups_of(section)
         .iter()
@@ -1803,6 +1835,7 @@ fn changed(key: &str, said: Said) -> Asked {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Knob {
+    pub key: String,
     pub label: &'static str,
     pub section: &'static str,
     pub shown: String,
@@ -1826,6 +1859,7 @@ pub fn knobs(told: &Told<'_>) -> Vec<Knob> {
                 Control::Switch { turned, .. } => Some(Change::of(&field.key, turned)),
                 _ => None,
             },
+            key: field.key,
         })
         .collect()
 }

@@ -1194,3 +1194,47 @@ fn a_list_keeps_its_place_as_the_arrows_go_through_it() {
 
     assert_eq!(scrolled(&panel), 0.0);
 }
+
+#[test]
+fn a_setting_led_to_is_shown_whatever_the_settings_were_left_at() {
+    let stand = Stand::new();
+    let around = stand.around();
+    let mut writing = stand.panel_on("terminal.editor");
+    let mut listing = stand.panel_on("font.bold");
+    let mut seeking = stand.panel();
+
+    stand.press(&mut writing, Key::Enter);
+    stand.press(&mut listing, Key::Enter);
+    stand.write(&mut seeking, "blur");
+
+    for mut panel in [writing, listing, seeking] {
+        for key in ["window.restore", "theme"] {
+            panel.lead_to(key, &around);
+
+            let fields = panel.fields(&around);
+            let place = panel.focused.unwrap();
+            let page = panel.page(&fields, &around);
+
+            assert_eq!(fields[place].key, key);
+            assert_eq!(panel.doing, None);
+            assert!(!matches!(fields[place].control, Control::Switch { .. }) || key != "theme");
+            assert!(page.items[place].row.y >= page.view.y);
+            assert!(page.items[place].row.y < page.view.bottom());
+        }
+    }
+}
+
+#[test]
+fn what_the_palette_offers_to_set_is_known_by_its_key() {
+    let stand = Stand::new();
+    let around = stand.around();
+    let mut panel = stand.panel();
+
+    for knob in super::knobs(&around.told) {
+        panel.lead_to(&knob.key, &around);
+
+        let fields = panel.fields(&around);
+
+        assert_eq!(fields[panel.focused.unwrap()].key, knob.key);
+    }
+}

@@ -346,7 +346,7 @@ impl App {
             let about = format!("{} · {}", knob.section, knob.shown);
             let means = match knob.turned {
                 Some(change) => Choice::Turn(change),
-                None => Choice::Set(knob.label.to_owned()),
+                None => Choice::Set(knob.key),
             };
 
             named(Icon::Settings, knob.label, &about, means)
@@ -452,12 +452,9 @@ impl App {
                 }
             }
 
-            Choice::Set(label) => {
+            Choice::Set(key) => {
                 self.open_settings();
-
-                if let Some(panel) = &mut self.panel {
-                    panel.take_text(&label);
-                }
+                self.with_the_panel(|panel, around| panel.lead_to(&key, around));
             }
         }
     }
