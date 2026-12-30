@@ -159,6 +159,7 @@ impl App {
                 .unwrap_or_default(),
             urgency: Urgency::Normal,
             is_reported: false,
+            is_closed_reported: false,
             is_waited_for: status.doing == Doing::Blocked,
         });
     }
@@ -193,6 +194,7 @@ impl App {
             body: line.unwrap_or_else(|| self.title_of(pane)),
             urgency: Urgency::Normal,
             is_reported: false,
+            is_closed_reported: false,
             is_waited_for: false,
         });
         self.mark(pane, if has_failed { Mark::Failed } else { Mark::Done });

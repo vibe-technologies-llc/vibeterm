@@ -18,7 +18,7 @@ use zbus::{Connection, MatchRule, Message, MessageStream, OwnedVariant, Variant,
 
 use crate::{
     crew,
-    news::{News, Pressed},
+    news::{News, NoticeClosed, Pressed},
 };
 
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
@@ -44,6 +44,7 @@ pub struct Notice {
     pub body: String,
     pub urgency: Urgency,
     pub is_reported: bool,
+    pub is_closed_reported: bool,
     pub is_waited_for: bool,
 }
 
@@ -54,9 +55,15 @@ enum Asked {
     ShowProgress(Option<u8>),
 }
 
+#[derive(Debug)]
+struct Remembered {
+    notice: Notice,
+    is_closing: bool,
+}
+
 #[derive(Debug, Default)]
 struct Shown {
-    notices: HashMap<u32, Notice>,
+    notices: HashMap<u32, Remembered>,
     tokens: HashMap<u32, String>,
 }
 
@@ -132,8 +139,7 @@ async fn show(connection: &Connection, shown: &Mutex<Shown>, notice: Notice) -> 
     let replaced = notice
         .id
         .as_deref()
-        .and_then(|id| shown.lock().number_of(notice.pane, id))
-        .unwrap_or(0);
+        .map_or(0, |id| shown.lock().begin_replacing(notice.pane, id));
     let urgency: u8 = match notice.urgency {
         Urgency::Low => 0,
         Urgency::Normal => 1,
@@ -201,7 +207,17 @@ async fn close(
     pane: PaneId,
     id: &str,
 ) -> zbus::Result<()> {
-    let number = shown.lock().number_of(pane, id);
+    let number = {
+        let mut shown = shown.lock();
+
+        let number = shown.number_of(pane, id);
+
+        if let Some(number) = number {
+            shown.mark_closing(number);
+        }
+
+        number
+    };
 
     if let Some(number) = number {
         connection
@@ -320,26 +336,14 @@ fn understood(message: &Message, shown: &Mutex<Shown>) -> Option<News> {
 
         "ActionInvoked" => {
             let (number, _): (u32, String) = body.deserialize().ok()?;
-            let mut shown = shown.lock();
 
-            let token = shown.tokens.remove(&number);
-            let notice = shown.notices.get(&number)?;
-
-            Some(News::Pressed(Pressed {
-                pane: notice.pane,
-                id: notice.id.clone(),
-                is_reported: notice.is_reported,
-                token,
-            }))
+            shown.lock().pressed(number).map(News::Pressed)
         }
 
         "NotificationClosed" => {
             let (number, _): (u32, u32) = body.deserialize().ok()?;
-            let mut shown = shown.lock();
 
-            shown.notices.remove(&number);
-            shown.tokens.remove(&number);
-            None
+            shown.lock().closed(number).map(News::NoticeClosed)
         }
 
         _ => None,
@@ -350,19 +354,90 @@ impl Shown {
     fn number_of(&self, pane: PaneId, id: &str) -> Option<u32> {
         self.notices
             .iter()
-            .find(|(_, notice)| notice.pane == pane && notice.id.as_deref() == Some(id))
+            .find(|(_, entry)| {
+                !entry.is_closing
+                    && entry.notice.pane == pane
+                    && entry.notice.id.as_deref() == Some(id)
+            })
             .map(|(number, _)| *number)
     }
 
+    fn begin_replacing(&mut self, pane: PaneId, id: &str) -> u32 {
+        let Some(number) = self.number_of(pane, id) else {
+            return 0;
+        };
+
+        if let Some(entry) = self.notices.get_mut(&number) {
+            entry.notice.is_closed_reported = false;
+        }
+
+        number
+    }
+
+    fn mark_closing(&mut self, number: u32) {
+        if let Some(entry) = self.notices.get_mut(&number) {
+            entry.is_closing = true;
+        }
+    }
+
     fn remember(&mut self, number: u32, notice: Notice) {
-        if self.notices.len() == MOST_REMEMBERED
+        if let Some(id) = notice.id.as_deref() {
+            let replaced: Vec<u32> = self
+                .notices
+                .iter()
+                .filter(|(old, entry)| {
+                    **old != number
+                        && !entry.is_closing
+                        && entry.notice.pane == notice.pane
+                        && entry.notice.id.as_deref() == Some(id)
+                })
+                .map(|(old, _)| *old)
+                .collect();
+
+            for old in replaced {
+                self.notices.remove(&old);
+                self.tokens.remove(&old);
+            }
+        }
+
+        if !self.notices.contains_key(&number)
+            && self.notices.len() == MOST_REMEMBERED
             && let Some(oldest) = self.notices.keys().min().copied()
         {
             self.notices.remove(&oldest);
             self.tokens.remove(&oldest);
         }
 
-        self.notices.insert(number, notice);
+        self.notices.insert(
+            number,
+            Remembered {
+                notice,
+                is_closing: false,
+            },
+        );
+    }
+
+    fn pressed(&mut self, number: u32) -> Option<Pressed> {
+        let token = self.tokens.remove(&number);
+        let notice = &self.notices.get(&number)?.notice;
+
+        Some(Pressed {
+            pane: notice.pane,
+            id: notice.id.clone(),
+            is_reported: notice.is_reported,
+            token,
+        })
+    }
+
+    fn closed(&mut self, number: u32) -> Option<NoticeClosed> {
+        self.tokens.remove(&number);
+
+        let entry = self.notices.remove(&number)?;
+
+        entry.notice.is_closed_reported.then_some(NoticeClosed {
+            pane: entry.notice.pane,
+            id: entry.notice.id,
+        })
     }
 }
 
@@ -374,10 +449,70 @@ fn escaped(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::escaped;
+    use vibeterm_ui::PaneId;
+    use vibeterm_vt::Urgency;
+
+    use super::{Notice, Shown, escaped};
+    use crate::news::NoticeClosed;
+
+    fn notice(pane: PaneId, id: Option<&str>, is_closed_reported: bool) -> Notice {
+        Notice {
+            pane,
+            id: id.map(str::to_owned),
+            title: "title".to_owned(),
+            body: "body".to_owned(),
+            urgency: Urgency::Normal,
+            is_reported: false,
+            is_closed_reported,
+            is_waited_for: false,
+        }
+    }
 
     #[test]
     fn what_a_program_says_is_never_markup() {
         assert_eq!(escaped("a < b && <b>"), "a &lt; b &amp;&amp; &lt;b&gt;");
+    }
+
+    #[test]
+    fn a_closed_notice_is_told_only_when_close_reporting_was_asked() {
+        let pane = PaneId::another();
+        let mut shown = Shown::default();
+
+        shown.remember(1, notice(pane, Some("job"), true));
+        shown.remember(2, notice(pane, Some("quiet"), false));
+        shown.remember(3, notice(pane, None, true));
+
+        assert_eq!(
+            shown.closed(1),
+            Some(NoticeClosed {
+                pane,
+                id: Some("job".to_owned()),
+            })
+        );
+        assert_eq!(shown.closed(2), None);
+        assert_eq!(shown.closed(3), Some(NoticeClosed { pane, id: None }));
+        assert_eq!(shown.closed(1), None);
+    }
+
+    #[test]
+    fn a_notice_replaced_by_a_newer_with_the_same_id_is_not_told_as_closed() {
+        let pane = PaneId::another();
+        let mut shown = Shown::default();
+
+        shown.remember(10, notice(pane, Some("job"), true));
+
+        let replaces = shown.begin_replacing(pane, "job");
+
+        assert_eq!(replaces, 10);
+        assert_eq!(shown.closed(10), None);
+
+        shown.remember(11, notice(pane, Some("job"), true));
+
+        assert_eq!(shown.begin_replacing(pane, "job"), 11);
+
+        shown.remember(12, notice(pane, Some("job"), false));
+
+        assert_eq!(shown.closed(11), None);
+        assert_eq!(shown.closed(12), None);
     }
 }

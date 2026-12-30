@@ -46,6 +46,7 @@ pub enum News {
     IsDark(bool),
     IsStill(bool),
     Pressed(Pressed),
+    NoticeClosed(NoticeClosed),
     IsOpaque,
     CannotDraw(Error),
     HandOver {
@@ -71,7 +72,8 @@ impl News {
             | Self::Asks { pane, .. }
             | Self::HidesInput(pane)
             | Self::IsOn { pane, .. }
-            | Self::FolderChanged { pane } => Some(*pane),
+            | Self::FolderChanged { pane }
+            | Self::NoticeClosed(NoticeClosed { pane, .. }) => Some(*pane),
 
             _ => None,
         }
@@ -91,6 +93,12 @@ pub struct Pressed {
     pub id: Option<String>,
     pub is_reported: bool,
     pub token: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoticeClosed {
+    pub pane: PaneId,
+    pub id: Option<String>,
 }
 
 #[derive(Clone, Debug)]

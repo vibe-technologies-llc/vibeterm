@@ -348,6 +348,14 @@ impl House {
                 }
             }
 
+            News::NoticeClosed(closed) => {
+                let home = self.kept.lock().homes.get(&closed.pane).copied();
+
+                if let Some(home) = home {
+                    self.tell(home, News::NoticeClosed(closed));
+                }
+            }
+
             _ => {}
         }
     }

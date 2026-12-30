@@ -67,7 +67,7 @@ use crate::{
     layouts,
     loaded::{Loaded, in_a_line},
     motion::Motions,
-    news::{Asked, Herald, News, Pressed},
+    news::{Asked, Herald, News, NoticeClosed, Pressed},
     record::SavedWindow,
     remote::Connection,
     scrollback::TempFile,
@@ -903,6 +903,7 @@ impl App {
             News::Scrollback(ready) => self.take_scrollback(*ready),
             News::Saved(loaded) => self.take_settings(*loaded),
             News::Pressed(pressed) => self.go_to_a_notice(pressed),
+            News::NoticeClosed(closed) => self.tell_of_a_closed_notice(closed),
 
             News::IsDark(is_dark) => {
                 self.dress.is_dark = is_dark;
@@ -972,6 +973,7 @@ impl App {
                     body: notification.body,
                     urgency: notification.urgency,
                     is_reported: notification.is_reported_when_pressed,
+                    is_closed_reported: notification.is_reported_when_closed,
                     is_waited_for: false,
                 });
                 self.noticed(pane);
@@ -1032,9 +1034,13 @@ impl App {
         if pressed.is_reported
             && let Some(Open { shell, .. }) = self.open.get(&pressed.pane)
         {
-            let id = pressed.id.unwrap_or_else(|| "0".to_owned());
+            shell.write(pressed_reply(pressed.id.as_deref()).as_bytes());
+        }
+    }
 
-            shell.write(format!("\x1b]99;i={id};\x1b\\").as_bytes());
+    fn tell_of_a_closed_notice(&self, closed: NoticeClosed) {
+        if let Some(Open { shell, .. }) = self.open.get(&closed.pane) {
+            shell.write(closed_reply(closed.id.as_deref()).as_bytes());
         }
     }
 
@@ -1658,4 +1664,33 @@ fn chosen(
         }
         .into()
     })
+}
+
+fn pressed_reply(id: Option<&str>) -> String {
+    let id = id.filter(|id| !id.is_empty()).unwrap_or("0");
+
+    format!("\x1b]99;i={id};\x1b\\")
+}
+
+fn closed_reply(id: Option<&str>) -> String {
+    let id = id.filter(|id| !id.is_empty()).unwrap_or("0");
+
+    format!("\x1b]99;i={id}:p=close;\x1b\\")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{closed_reply, pressed_reply};
+
+    #[test]
+    fn a_closed_notice_is_told_back_with_its_id_or_zero() {
+        assert_eq!(
+            closed_reply(Some("job-1")),
+            "\x1b]99;i=job-1:p=close;\x1b\\"
+        );
+        assert_eq!(closed_reply(None), "\x1b]99;i=0:p=close;\x1b\\");
+        assert_eq!(closed_reply(Some("")), "\x1b]99;i=0:p=close;\x1b\\");
+        assert_eq!(pressed_reply(Some("job-1")), "\x1b]99;i=job-1;\x1b\\");
+        assert_eq!(pressed_reply(None), "\x1b]99;i=0;\x1b\\");
+    }
 }
