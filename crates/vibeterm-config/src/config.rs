@@ -68,6 +68,7 @@ pub struct Window {
     pub opacity: Opacity,
     pub blur: bool,
     pub restore: bool,
+    pub host_colours: bool,
     pub gpu: Option<String>,
 }
 
@@ -193,6 +194,7 @@ impl Default for Window {
             opacity: Opacity::default(),
             blur: false,
             restore: false,
+            host_colours: true,
             gpu: None,
         }
     }

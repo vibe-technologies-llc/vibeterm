@@ -95,6 +95,9 @@ windows share one process, and a second launch opens a window in the first; `--a
 typing puts the cursor there. `Ctrl` with `Backspace` or `Delete` deletes one word, and of a path one piece. `Shift` keeps the mouse from a program that asked for it. `Alt` selects a
 block.
 
+A tab or a pane that `ssh`, `mosh` or a shell in a container leads elsewhere says where, in a colour that each host keeps
+(`host-colours`).
+
 Going between prompts, copying output and the marks beside prompts need a shell that says where its prompts
 are (OSC 133). fish does by itself, and vibeterm teaches bash and zsh as it starts them, without touching their
 files; `shell-marks = false` leaves them alone.

@@ -465,6 +465,7 @@ fn panes_typing_in_all_wear_their_own_edge_colour_and_signs() {
         has_the_settings: false,
         is_in_the_settings: false,
         has_cards: true,
+        tells_hosts: true,
     };
 
     let mut tab = Tab::of(Pane::new("fish ~/api".to_owned()));
@@ -500,6 +501,7 @@ fn panes_typing_in_all_wear_their_own_edge_colour_and_signs() {
             pulled: None,
             is_active: true,
             hearing,
+            tells_hosts: true,
         }
         .draw(&mut sketch);
         chrome.draw(&tabs, None, look, &mut sketch);

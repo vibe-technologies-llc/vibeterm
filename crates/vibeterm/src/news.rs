@@ -1,6 +1,6 @@
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use vibeterm_ui::{PaneId, TabId};
+use vibeterm_ui::{Host, PaneId, TabId};
 use vibeterm_vt::Event;
 use vibeterm_wayland::Waker;
 
@@ -26,6 +26,10 @@ pub enum News {
     HidesInput(PaneId),
     FolderChanged {
         pane: PaneId,
+    },
+    IsOn {
+        pane: PaneId,
+        host: Option<Host>,
     },
     Found {
         pane: PaneId,
@@ -59,6 +63,7 @@ impl News {
             | Self::Ended { pane, .. }
             | Self::Asks { pane, .. }
             | Self::HidesInput(pane)
+            | Self::IsOn { pane, .. }
             | Self::FolderChanged { pane } => Some(*pane),
 
             _ => None,

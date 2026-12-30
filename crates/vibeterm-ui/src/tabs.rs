@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::{Name, Side, Split};
+use crate::{Host, Name, Side, Split};
 
 const LONGEST_NAME: usize = 256;
 
@@ -61,6 +61,7 @@ pub struct Pane {
     pub id: PaneId,
     pub title: String,
     pub name: Name,
+    pub host: Option<Host>,
     pub mark: Option<Mark>,
     pub working: Working,
 }
@@ -98,6 +99,7 @@ impl Pane {
             id: PaneId::another(),
             name: Name::of(&title, "", ""),
             title,
+            host: None,
             mark: None,
             working: Working::Not,
         }
@@ -283,6 +285,17 @@ impl Tab {
         self.given
             .as_deref()
             .unwrap_or_else(|| &self.the_pane_that_has_the_keys().name)
+    }
+
+    pub fn host(&self) -> Option<&Host> {
+        self.the_pane_that_has_the_keys().host.as_ref()
+    }
+
+    pub fn name_beside(&self, host: &Host) -> Name {
+        match self.given.as_deref() {
+            Some(given) => given.clone(),
+            None => self.name().beside(host),
+        }
     }
 
     pub fn rename(&mut self, name: &str) {

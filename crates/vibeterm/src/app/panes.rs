@@ -420,6 +420,7 @@ impl App {
             pulled: self.pointer.divider(),
             is_active: self.is_focused,
             hearing: &self.drawn_hearing,
+            tells_hosts: self.dress.config.window.host_colours,
         }
     }
 }

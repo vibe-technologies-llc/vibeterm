@@ -6,6 +6,7 @@ mod crew;
 mod desktop;
 mod doctor;
 mod drawing;
+mod elsewhere;
 mod error;
 mod flood;
 mod house;

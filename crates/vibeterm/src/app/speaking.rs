@@ -87,7 +87,16 @@ impl App {
                 .tabs
                 .open()
                 .iter()
-                .map(|tab| (tab.id, tab.title().to_owned()))
+                .map(|tab| {
+                    let title = tab.title();
+
+                    let told = tab.host().map_or_else(
+                        || title.to_owned(),
+                        |host| format!("{title}, on {}", host.name),
+                    );
+
+                    (tab.id, told)
+                })
                 .collect(),
             tab: tab.id,
             panes,

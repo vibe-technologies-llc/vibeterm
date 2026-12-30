@@ -4,12 +4,15 @@ pub(crate) use beside::draw_name;
 use vibeterm_core::Rgb;
 
 use crate::{
-    Coming, Entrance, Icon, Ink, Measure, Moving, Rect, Sketch, State, Tab, TabId, Tabs, Tint,
-    Wear, mixed,
+    Coming, Entrance, Host, Icon, Ink, Measure, Moving, Rect, Size, Sketch, State, Tab, TabId,
+    Tabs, Tint, Wear, mixed,
 };
 
 const ICON: f32 = 14.0;
 const STATE: f32 = 16.0;
+const CHIP: f32 = 18.0;
+const CHIP_ASIDE: f32 = 6.0;
+const WIDEST_CHIP: f32 = 120.0;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Part {
@@ -34,6 +37,7 @@ pub struct ChromeLook {
     pub has_the_settings: bool,
     pub is_in_the_settings: bool,
     pub has_cards: bool,
+    pub tells_hosts: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -329,6 +333,33 @@ pub(crate) fn draw_state(state: State, at: Rect, behind: Rgb, on: &mut Sketch<'_
     }
 }
 
+pub(crate) fn width_of_a_host(host: &Host, measure: &Measure) -> f32 {
+    let width = measure.width_as(Size::Small, true, &host.name) + 2.0 * measure.of(CHIP_ASIDE);
+
+    width.min(measure.of(WIDEST_CHIP)).ceil()
+}
+
+pub(crate) fn draw_host(host: &Host, within: Rect, on: &mut Sketch<'_>) -> f32 {
+    let colour = on.wear.colour_of_a_host(&host.name);
+    let aside = on.of(CHIP_ASIDE);
+    let width = width_of_a_host(host, on.measure);
+
+    let chip = Rect { width, ..within }.centered(width, on.of(CHIP).max(on.measure.small.height));
+    let text = Rect {
+        x: chip.x + aside,
+        width: chip.width - 2.0 * aside,
+        ..chip
+    };
+
+    on.fill(chip, colour, on.of(5.0));
+    on.left(
+        text,
+        &host.name,
+        Ink::of(on.wear.ground, colour).small().bold(),
+    );
+    width
+}
+
 fn draw_closing(part: Part, closing: Rect, behind: Rgb, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     let is_pointed = seen.pointed == Some(part);
     let behind = if is_pointed { on.wear.off } else { behind };
@@ -362,7 +393,7 @@ mod tests {
     use vibeterm_theme::Catalog;
 
     use super::{Chrome, ChromeLook, Part};
-    use crate::{Measure, Pane, Rect, Shape, Sketch, Tab, TabId, Tabs, Wear, Working};
+    use crate::{Host, Measure, Name, Pane, Rect, Shape, Sketch, Tab, TabId, Tabs, Wear, Working};
 
     const WINDOW: Rect = Rect::new(0.0, 0.0, 1140.0, 680.0);
     const LOOK: ChromeLook = ChromeLook {
@@ -373,6 +404,7 @@ mod tests {
         has_the_settings: false,
         is_in_the_settings: false,
         has_cards: false,
+        tells_hosts: true,
     };
 
     fn measure() -> Measure {
@@ -677,6 +709,50 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_tab_on_a_host_says_which_in_its_colour_unless_told_not_to() {
+        let catalog = Catalog::shipped();
+        let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
+        let measure = measure();
+        let mut tabs = many(2);
+
+        let away = tabs.open()[0].id;
+        let pane = pane_of(&mut tabs, away);
+
+        pane.host = Host::of("box", "me@box");
+        pane.name = Name::of("ssh me@box", "fish", "here");
+
+        let written = |look: ChromeLook| -> Vec<String> {
+            let chrome = Chrome::laid_out(&tabs, WINDOW, &measure, look);
+            let mut sketch = Sketch::new(&wear, &measure);
+
+            chrome.draw(&tabs, None, look, &mut sketch);
+
+            sketch
+                .shapes
+                .iter()
+                .filter_map(|shape| match shape {
+                    Shape::Text { text, behind, .. } if text == "box" => {
+                        assert_eq!(*behind, wear.colour_of_a_host("box"));
+                        Some(text.clone())
+                    }
+
+                    Shape::Text { text, .. } if text.contains("ssh") => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        assert_eq!(written(LOOK), ["box", "ssh"]);
+        assert_eq!(
+            written(ChromeLook {
+                tells_hosts: false,
+                ..LOOK
+            }),
+            ["ssh me@box"]
+        );
     }
 
     #[test]

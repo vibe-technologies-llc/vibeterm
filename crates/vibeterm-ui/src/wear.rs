@@ -9,6 +9,8 @@ const ACCENT: f32 = 3.0;
 const ON_ACCENT: f32 = 4.5;
 const OFF: f32 = 2.0;
 
+pub const TINTED: f32 = 0.16;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Wear {
     pub ground: Rgb,
@@ -57,6 +59,10 @@ impl Wear {
         }
     }
 
+    pub fn colour_of_a_host(&self, name: &str) -> Rgb {
+        legible(of_a_hue(hue_of(name)), self.lifted, LETTER)
+    }
+
     pub fn of(theme: &Theme) -> Self {
         let toward_text = |share: f32| mixed(theme.background, theme.foreground, share);
         let bar = toward_text(0.035);
@@ -101,6 +107,52 @@ impl Wear {
             info,
         }
     }
+}
+
+fn hue_of(name: &str) -> f32 {
+    const START: u32 = 0x811c_9dc5;
+    const PRIME: u32 = 0x0100_0193;
+    const HUES: u32 = 12;
+
+    let hashed = name
+        .bytes()
+        .map(|byte| byte.to_ascii_lowercase())
+        .fold(START, |hash, byte| {
+            (hash ^ u32::from(byte)).wrapping_mul(PRIME)
+        });
+    let hashed = hashed ^ hashed >> 15;
+
+    (hashed % HUES) as f32 * 360.0 / HUES as f32
+}
+
+fn of_a_hue(degrees: f32) -> Rgb {
+    const LIGHT: f32 = 0.74;
+    const CHROMA: f32 = 0.13;
+
+    let (sine, cosine) = degrees.to_radians().sin_cos();
+
+    let (a, b) = (CHROMA * cosine, CHROMA * sine);
+
+    let long = (LIGHT + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+    let middle = (LIGHT - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+    let short = (LIGHT - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+
+    let part = |value: f32| {
+        let value = value.clamp(0.0, 1.0);
+        let told = if value <= 0.003_130_8 {
+            value * 12.92
+        } else {
+            1.055 * value.powf(1.0 / 2.4) - 0.055
+        };
+
+        (told * 255.0).round() as u8
+    };
+
+    Rgb::new(
+        part(4.076_741_7 * long - 3.307_711_6 * middle + 0.230_969_94 * short),
+        part(-1.268_438 * long + 2.609_757_4 * middle - 0.341_319_4 * short),
+        part(-0.004_196_086_3 * long - 0.703_418_6 * middle + 1.707_614_7 * short),
+    )
 }
 
 fn apart(one: Rgb, other: Rgb) -> f32 {
@@ -174,9 +226,12 @@ fn luminance(colour: Rgb) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use vibeterm_core::Rgb;
     use vibeterm_theme::Catalog;
 
-    use super::{ACCENT, LETTER, ON_ACCENT, TEXT, Wear, contrast, mixed};
+    use super::{ACCENT, LETTER, ON_ACCENT, TEXT, TINTED, Wear, contrast, mixed};
 
     #[test]
     fn every_theme_shipped_leaves_the_interface_legible() {
@@ -197,6 +252,36 @@ mod tests {
 
                 assert!(found >= least, "{name}: {what} has {found}");
             }
+        }
+    }
+
+    #[test]
+    fn a_host_has_one_colour_that_is_read_in_every_theme_shipped() {
+        let catalog = Catalog::shipped();
+
+        for name in catalog.names() {
+            let wear = Wear::of(catalog.theme(name).unwrap());
+            let hosts = ["box", "web-1", "web-2", "db.example.org", "10.0.0.7", "pi"];
+
+            for host in hosts {
+                let colour = wear.colour_of_a_host(host);
+                let tinted = mixed(wear.bar, colour, TINTED);
+
+                assert_eq!(colour, wear.colour_of_a_host(&host.to_uppercase()));
+                assert!(contrast(wear.ground, colour) >= LETTER, "{name}: {host}");
+                assert!(contrast(wear.text, tinted) >= LETTER, "{name}: {host}");
+            }
+
+            let colours: BTreeSet<_> = hosts
+                .iter()
+                .map(|host| {
+                    let Rgb { red, green, blue } = wear.colour_of_a_host(host);
+
+                    (red, green, blue)
+                })
+                .collect();
+
+            assert!(colours.len() >= 4, "{name}: {colours:?}");
         }
     }
 

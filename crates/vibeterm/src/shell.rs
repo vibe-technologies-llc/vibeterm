@@ -12,12 +12,13 @@ use std::{
 
 use parking_lot::{Condvar, Mutex, MutexGuard};
 use vibeterm_core::{CellSize, GridSize, Key, KeyEvent, Modifiers, Stroke};
-use vibeterm_pty::{Program, Session};
-use vibeterm_ui::PaneId;
+use vibeterm_pty::{InFront, Program, Session};
+use vibeterm_ui::{Host, PaneId};
 use vibeterm_vt::{Colours, Event, Hidden, LinkSeen, Read, Settings, Terminal, View};
 
 use crate::{
     crew,
+    elsewhere::host_in,
     error::Result,
     flood::{Flood, Rush},
     house::{Address, Environment},
@@ -75,6 +76,7 @@ struct Front {
     looked_at: Option<Instant>,
     led_elsewhere_at: Option<Instant>,
     is_led: bool,
+    host: Option<Host>,
 }
 
 impl Shell {
@@ -390,17 +392,33 @@ impl Shell {
         front.group = group;
         front.looked_at = Some(now);
 
-        let is_led = self.session.leads_elsewhere();
+        let led_by = self.session.led_by();
+        let is_led = led_by.is_some();
+        let host = led_by
+            .filter(InFront::is_typed_into)
+            .and_then(|process| host_in(&process.name, &process.arguments()?));
+        let is_on_another = front.host != host;
         let has_come_back = mem::replace(&mut front.is_led, is_led) && !is_led;
 
         if is_led {
             front.led_elsewhere_at = Some(now);
         }
 
+        if is_on_another {
+            front.host.clone_from(&host);
+        }
+
         drop(front);
 
         if has_come_back {
             self.terminal.lock().forget_the_folder();
+        }
+
+        if is_on_another {
+            self.home.lock().herald.tell(News::IsOn {
+                pane: self.pane,
+                host,
+            });
         }
     }
 

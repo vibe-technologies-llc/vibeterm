@@ -622,12 +622,14 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
 
-        let is_led = session.leads_elsewhere();
+        let led_by = session.led_by();
 
         session.hang_up();
         std::fs::remove_dir_all(&folder).unwrap();
 
-        assert!(is_led);
+        let led_by = led_by.unwrap();
+
+        assert_eq!(led_by.name, "ssh");
     }
 
     #[test]

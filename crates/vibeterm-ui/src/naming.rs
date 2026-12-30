@@ -1,5 +1,8 @@
+use crate::Host;
+
 const HOME: &str = "~";
 const BETWEEN: &str = " · ";
+const CONNECT: [&str; 4] = ["ssh", "mosh", "et", "telnet"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Name {
@@ -20,6 +23,27 @@ impl Name {
             },
             what: what.to_owned(),
             folder: folder.map(str::to_owned),
+        }
+    }
+
+    pub fn beside(&self, host: &Host) -> Self {
+        let what = match (self.what.split_once('@'), self.what.split_once(' ')) {
+            (Some((who, on)), _) if !who.contains(' ') && host.is_called(on) => who,
+
+            (_, Some((program, to)))
+                if CONNECT.contains(&program)
+                    && (to == host.whole
+                        || host.is_called(to.rsplit_once('@').map_or(to, |(_, on)| on))) =>
+            {
+                program
+            }
+
+            _ => self.what.as_str(),
+        };
+
+        Self {
+            what: what.to_owned(),
+            ..self.clone()
         }
     }
 
@@ -80,6 +104,7 @@ fn last_of(path: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::Name;
+    use crate::Host;
 
     fn named(title: &str) -> (String, Option<String>) {
         let Name { what, folder, .. } = Name::of(title, "fish", "here");
@@ -110,6 +135,22 @@ mod tests {
     fn a_prompt_of_this_host_says_the_shell_and_of_another_says_where() {
         assert_eq!(named("me@here: ~/code"), told("fish", "code"));
         assert_eq!(named("me@pi:/etc"), told("me@pi", "etc"));
+    }
+
+    #[test]
+    fn a_name_beside_its_host_does_not_say_it_again() {
+        let host = Host::of("box", "me@box").unwrap();
+
+        for (title, wanted) in [
+            ("ssh box", "ssh"),
+            ("ssh me@box", "ssh"),
+            ("me@box.lan: ~/code", "me"),
+            ("me@pi:/etc", "me@pi"),
+            ("vim box", "vim box"),
+            ("claude · api", "claude · api"),
+        ] {
+            assert_eq!(Name::of(title, "fish", "here").beside(&host).what, wanted);
+        }
     }
 
     #[test]

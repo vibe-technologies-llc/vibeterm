@@ -62,6 +62,7 @@ impl App {
             open.connection = connection;
             open.connected_from = folder;
             self.name(pane, String::new());
+            self.take_a_host(pane, None);
         }
     }
 

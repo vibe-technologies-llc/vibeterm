@@ -1,10 +1,10 @@
 use super::{
-    Chrome, ChromeLook, Part, Placed, STATE, Seen, draw_closing, draw_state, parts_from_the_right,
-    scrolled_to_show, window_parts,
+    Chrome, ChromeLook, Part, Placed, STATE, Seen, draw_closing, draw_host, draw_state,
+    parts_from_the_right, scrolled_to_show, width_of_a_host, window_parts,
 };
 use crate::{
-    Coming, Entrance, Glider, Icon, Ink, Measure, Moving, Name, Rect, Sketch, State, Tab, Tabs,
-    Tint,
+    Coming, Entrance, Glider, Host, Icon, Ink, Measure, Moving, Name, Rect, Sketch, State, Tab,
+    Tabs, Tint, mixed, wear::TINTED,
 };
 
 const HEIGHT: f32 = 38.0;
@@ -25,6 +25,7 @@ const PERCENT_ASIDE: f32 = 8.0;
 const CLOSING: f32 = 18.0;
 const BEFORE_A_FOLDER: f32 = 6.0;
 const LEAST_NAME: f32 = 70.0;
+const LEAST_BESIDE_A_HOST: f32 = 24.0;
 const MAP_WIDE: f32 = 20.0;
 const MAP_TALL: f32 = 14.0;
 const SETTINGS: &str = "Settings";
@@ -66,7 +67,7 @@ pub fn laid_out(tabs: &Tabs, window: Rect, measure: &Measure, look: ChromeLook) 
     };
     let room = (right - left - button.0 - gap - measure.of(LEAST_TO_MOVE_BY) - settings_width)
         .max(button.0);
-    let widths = widths(tabs, room, measure);
+    let widths = widths(tabs, room, measure, look);
     let whole: f32 = widths.iter().sum::<f32>() + gap * (widths.len() - 1) as f32;
 
     let shown = whole.min(room);
@@ -151,7 +152,7 @@ fn width_of_the_settings(measure: &Measure) -> f32 {
     (around + measure.width_of(SETTINGS)).ceil()
 }
 
-fn widths(tabs: &Tabs, room: f32, measure: &Measure) -> Vec<f32> {
+fn widths(tabs: &Tabs, room: f32, measure: &Measure, look: ChromeLook) -> Vec<f32> {
     let gap = measure.of(GAP);
     let least = measure.of(NARROWEST);
     let focused = tabs.focused_place();
@@ -160,7 +161,7 @@ fn widths(tabs: &Tabs, room: f32, measure: &Measure) -> Vec<f32> {
         .open()
         .iter()
         .enumerate()
-        .map(|(place, tab)| wanted(tab, place == focused, measure))
+        .map(|(place, tab)| wanted(tab, place == focused, measure, look))
         .collect();
 
     let gaps = gap * (wanted.len() - 1) as f32;
@@ -186,7 +187,11 @@ fn widths(tabs: &Tabs, room: f32, measure: &Measure) -> Vec<f32> {
         .collect()
 }
 
-fn wanted(tab: &Tab, is_focused: bool, measure: &Measure) -> f32 {
+fn host_told(tab: &Tab, look: ChromeLook) -> Option<&Host> {
+    tab.host().filter(|_| look.tells_hosts)
+}
+
+fn wanted(tab: &Tab, is_focused: bool, measure: &Measure, look: ChromeLook) -> f32 {
     let percent = match tab.state() {
         State::Running(percent) => {
             measure.width_of(&format!("{percent}%")) + measure.of(PERCENT_ASIDE)
@@ -204,15 +209,21 @@ fn wanted(tab: &Tab, is_focused: bool, measure: &Measure) -> f32 {
     } else {
         0.0
     };
-    let around = measure.of(LEFT + width_of_a_sign(tab) + BETWEEN + RIGHT) + together;
-    let folder = tab.name().folder.as_ref().map_or(0.0, |folder| {
+    let host = host_told(tab, look);
+    let chip = host.map_or(0.0, |host| {
+        width_of_a_host(host, measure) + measure.of(BETWEEN)
+    });
+    let name = host.map_or_else(|| tab.name().clone(), |host| tab.name_beside(host));
+
+    let around = measure.of(LEFT + width_of_a_sign(tab) + BETWEEN + RIGHT) + together + chip;
+    let folder = name.folder.as_ref().map_or(0.0, |folder| {
         measure.width_of(folder) + measure.of(BEFORE_A_FOLDER)
     });
 
-    (around + measure.width_of(&tab.name().what) + folder + percent + closing)
+    (around + measure.width_of(&name.what) + folder + percent + closing)
         .clamp(
             measure.of(NARROWEST_WITH_ROOM),
-            measure.of(WIDEST) + closing,
+            measure.of(WIDEST) + closing + chip,
         )
         .ceil()
 }
@@ -351,15 +362,20 @@ fn draw_tab(tab: &Tab, placed: &Placed, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     let is_focused = seen.is_focused(tab);
     let is_pointed = seen.is_pointed(tab);
 
+    let host = host_told(tab, seen.look);
     let behind = match (is_focused, is_pointed) {
         (true, _) => seen.ground(&wear),
         (_, true) => wear.raised,
         _ => wear.bar,
     };
+    let behind = host.map_or(behind, |host| {
+        mixed(behind, wear.colour_of_a_host(&host.name), TINTED)
+    });
     let is_bright = is_focused && seen.look.is_active || is_pointed || tab.is_marked();
+
     let colour = match state {
         State::Waiting if !is_focused => wear.warning,
-        _ if is_bright => wear.text,
+        _ if is_bright || host.is_some() => wear.text,
         _ => wear.faint,
     };
 
@@ -373,7 +389,7 @@ fn draw_tab(tab: &Tab, placed: &Placed, seen: &Seen<'_>, on: &mut Sketch<'_>) {
         },
         behind,
         on.of(7.0),
-        is_pointed && !is_focused,
+        is_pointed && !is_focused || host.is_some(),
     );
 
     let glyph = Rect::new(
@@ -418,9 +434,18 @@ fn draw_tab(tab: &Tab, placed: &Placed, seen: &Seen<'_>, on: &mut Sketch<'_>) {
         }
     }
 
-    let within = Rect::new(left, rect.y, (right - left).max(0.0), rect.height);
+    let has_room = |host: &&Host| {
+        right - left >= width_of_a_host(host, on.measure) + on.of(BETWEEN + LEAST_BESIDE_A_HOST)
+    };
 
-    draw_name(tab.name(), within, Ink::of(colour, behind), on);
+    if let Some(host) = host.filter(has_room) {
+        left += draw_host(host, Rect { x: left, ..rect }, on) + on.of(BETWEEN);
+    }
+
+    let within = Rect::new(left, rect.y, (right - left).max(0.0), rect.height);
+    let name = host.map_or_else(|| tab.name().clone(), |host| tab.name_beside(host));
+
+    draw_name(&name, within, Ink::of(colour, behind), on);
 }
 
 pub fn draw_name(name: &Name, within: Rect, ink: Ink, on: &mut Sketch<'_>) {

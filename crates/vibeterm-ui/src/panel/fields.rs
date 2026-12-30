@@ -678,6 +678,16 @@ fn window(config: &Config) -> Vec<Field> {
         ),
         field(
             section,
+            "window.host-colours",
+            "Colour tabs by host",
+            "Each host ssh or a container leads to has its name and a colour",
+            (
+                Control::switch(config.window.host_colours),
+                Control::switch(made.window.host_colours),
+            ),
+        ),
+        field(
+            section,
             "window.gpu",
             "GPU",
             "Part of its name; the next window uses it",

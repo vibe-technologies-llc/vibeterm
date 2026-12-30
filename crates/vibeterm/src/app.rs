@@ -859,12 +859,11 @@ impl App {
             }
 
             News::FolderChanged { pane } => {
-                if let Some(title) = self.tabs.pane(pane).map(|pane| pane.title.clone()) {
-                    self.name(pane, title);
-                }
-
+                self.name_again(pane);
                 self.record_dirty = true;
             }
+
+            News::IsOn { pane, host } => self.take_a_host(pane, host),
 
             News::Found {
                 pane,
@@ -1172,6 +1171,7 @@ impl App {
             has_the_settings: self.panel.is_some() || self.panel_aside.is_some(),
             is_in_the_settings: self.panel.is_some(),
             has_cards: self.has_cards(),
+            tells_hosts: self.dress.config.window.host_colours,
             ..self.extent.chrome_look()
         }
     }

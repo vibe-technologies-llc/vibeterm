@@ -2,6 +2,7 @@ mod aloud;
 mod chrome;
 mod field;
 mod geometry;
+mod host;
 mod keycaps;
 mod mover;
 mod naming;
@@ -21,6 +22,7 @@ pub use crate::{
     chrome::{Chrome, ChromeLook, Part},
     field::TextField,
     geometry::{Letters, Measure, Rect, Ruler, Size, columns},
+    host::Host,
     mover::{COMES, Moment, Mover, Seen, Spring, Stand, Tile, Tiled, Tiles},
     naming::Name,
     overlay::{

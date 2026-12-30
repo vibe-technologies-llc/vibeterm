@@ -6,6 +6,7 @@ use std::{
 };
 
 use vibeterm_pty::{Program, is_sandboxed};
+use vibeterm_ui::Host;
 
 use crate::opening::on_the_path;
 
@@ -151,6 +152,10 @@ impl Connection {
             options,
             ..connection
         })
+    }
+
+    pub fn host(&self) -> Option<Host> {
+        Host::of(&self.host, &self.to_string())
     }
 
     pub fn spelled_out(&self) -> Vec<String> {

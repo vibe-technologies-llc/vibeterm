@@ -2,7 +2,7 @@ use std::{env, os::unix::net::UnixStream, path::PathBuf, sync::Arc};
 
 use vibeterm_core::GridSize;
 use vibeterm_pty::{Program, environment_of_the_host};
-use vibeterm_ui::{Closed, Name, Pane, PaneId, Question, Rename, Renamed, Tab, TabId};
+use vibeterm_ui::{Closed, Host, Name, Pane, PaneId, Question, Rename, Renamed, Tab, TabId};
 use vibeterm_vt::{CursorShape, Settings};
 
 use super::{App, Asking, Closing, NAME, Open};
@@ -173,9 +173,9 @@ impl App {
             title
         };
 
-        let folder = shell
-            .folder(&self.host)
-            .filter(|_| open.connection.is_none());
+        let is_here = open.connection.is_none()
+            && self.tabs.pane(pane).is_none_or(|pane| pane.host.is_none());
+        let folder = shell.folder(&self.host).filter(|_| is_here);
         let folder = folder.as_deref().and_then(|folder| {
             if env::home_dir().is_some_and(|home| home == folder) {
                 Some("~")
@@ -190,6 +190,27 @@ impl App {
             pane.name = name;
             self.is_stale = true;
         }
+    }
+
+    pub(super) fn name_again(&mut self, pane: PaneId) {
+        if let Some(title) = self.tabs.pane(pane).map(|pane| pane.title.clone()) {
+            self.name(pane, title);
+        }
+    }
+
+    pub(super) fn take_a_host(&mut self, pane: PaneId, host: Option<Host>) {
+        let connected = self
+            .open
+            .get(&pane)
+            .and_then(|open| open.connection.as_ref())
+            .and_then(Connection::host);
+
+        if let Some(known) = self.tabs.pane_mut(pane) {
+            known.host = host.or(connected);
+        }
+
+        self.name_again(pane);
+        self.is_stale = true;
     }
 
     pub(super) fn open_tab(&mut self) {

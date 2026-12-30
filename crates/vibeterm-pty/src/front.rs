@@ -60,6 +60,16 @@ impl InFront {
         )
     }
 
+    pub fn is_typed_into(&self) -> bool {
+        const TERMINALS: [&str; 2] = ["/dev/pts/", "/dev/tty"];
+
+        fs::read_link(process_file(self.process, "fd/0")).map_or(true, |read| {
+            let read = read.to_string_lossy();
+
+            TERMINALS.iter().any(|terminal| read.starts_with(terminal))
+        })
+    }
+
     fn is_a_shell_at_its_prompt(&self) -> bool {
         const NAMES_ITS_SETUP: [&str; 2] = ["--rcfile", "--init-file"];
 
@@ -131,10 +141,22 @@ impl Session {
     }
 
     pub fn leads_elsewhere(&self) -> bool {
-        let is_led = |found: &[InFront]| {
-            found
-                .iter()
-                .any(|process| LEAD_ELSEWHERE.contains(&process.name.as_str()))
+        self.led_by().is_some()
+    }
+
+    pub fn led_by(&self) -> Option<InFront> {
+        let leads = |found: Vec<InFront>| {
+            let mut leading = found
+                .into_iter()
+                .filter(|process| LEAD_ELSEWHERE.contains(&process.name.as_str()));
+
+            let first = leading.next()?;
+
+            if first.is_typed_into() {
+                return Some(first);
+            }
+
+            Some(leading.find(InFront::is_typed_into).unwrap_or(first))
         };
         let in_front = self.all_in_front();
 
@@ -149,7 +171,13 @@ impl Session {
                 .collect::<Vec<InFront>>()
         };
 
-        is_led(&in_front) || !waits_at_a_prompt && is_led(&below())
+        leads(in_front).or_else(|| {
+            if waits_at_a_prompt {
+                None
+            } else {
+                leads(below())
+            }
+        })
     }
 
     pub fn connection(&self) -> Option<Vec<OsString>> {

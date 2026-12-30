@@ -51,6 +51,9 @@ paths:
   keys pass them and never by the pointer, and settings. A switch is turned there and then; any other setting opens where it is set.
   Its rows come one after another only as it opens. From then on they are one list (`Entrance::List`), scrolled by pixels with
   the choice fixed to it, and a row scrolled to is whole at once (`is_there`).
+- **A tab or a pane led to another host says so** (`Host`) on a chip in that host's colour, with the tab tinted by it. The
+  colour is one of twelve by the host's name alone (`colour_of_a_host`), the same in every window and after every start, and made legible
+  in every theme. The name beside it does not say the host again (`Name::beside`).
 - **A question shows what it is about** where that can be seen (`showing`), and one about something hidden begins on no
   (`unless_sure`). What could be dressed up is told on a line of its own, uncut: the host before the user (`spelled_out`).
 - **`Labels` are typed, never pressed**: no label begins another, those nearest the bottom are the shortest to reach, and any other key

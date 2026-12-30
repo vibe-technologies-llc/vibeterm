@@ -1,7 +1,7 @@
 use crate::{
     Along, Divider, Entrance, Glider, Icon, Ink, Landing, Measure, Moving, PaneId, Rect, Size,
     Sketch, Split, State, Tab, Tint,
-    chrome::{draw_name, draw_state},
+    chrome::{draw_host, draw_name, draw_state, width_of_a_host},
     split::Parted,
 };
 
@@ -15,6 +15,7 @@ const ASIDE: f32 = 10.0;
 const STATE: f32 = 16.0;
 const BUTTON: f32 = 22.0;
 const WIDEST_TAG: f32 = 240.0;
+const LEAST_BESIDE_A_HOST: f32 = 40.0;
 const LANDS_ON: f32 = 0.1;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -41,6 +42,7 @@ pub struct Panes<'a> {
     pub pulled: Option<usize>,
     pub is_active: bool,
     pub hearing: &'a [PaneId],
+    pub tells_hosts: bool,
 }
 
 impl PanePart {
@@ -143,8 +145,26 @@ impl PaneBar {
             ) + on.of(8.0);
         }
 
+        let host = pane.host.as_ref().filter(|host| {
+            panes.tells_hosts
+                && right - left >= width_of_a_host(host, on.measure) + on.of(LEAST_BESIDE_A_HOST)
+        });
+
+        if let Some(host) = host {
+            left += draw_host(
+                host,
+                Rect {
+                    x: left,
+                    ..self.rect
+                },
+                on,
+            ) + on.of(6.0);
+        }
+
+        let name = host.map_or_else(|| pane.name.clone(), |host| pane.name.beside(host));
+
         draw_name(
-            &pane.name,
+            &name,
             Rect {
                 x: left,
                 width: (right - left).max(0.0),
@@ -335,6 +355,7 @@ mod tests {
                 pulled: Some(0),
                 is_active: true,
                 hearing: &[],
+                tells_hosts: true,
             }
             .draw(&mut sketch);
             draw_what_is_pulled("claude", (890.0, 530.0), BODY, &mut sketch);
@@ -381,6 +402,7 @@ mod tests {
                 pulled: None,
                 is_active: true,
                 hearing,
+                tells_hosts: true,
             }
             .draw(&mut sketch);
 
