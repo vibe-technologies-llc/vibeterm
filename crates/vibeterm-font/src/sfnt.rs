@@ -12,7 +12,7 @@ pub fn tables_alone(path: &Path, wanted: &[&[u8; 4]]) -> io::Result<Vec<Vec<u8>>
 
     faces_in(&file)?
         .into_iter()
-        .map(|offset| face_at(&file, offset, wanted))
+        .map(|offset| face_at(&file, offset, |record| is_wanted(record, wanted)))
         .collect()
 }
 
@@ -20,7 +20,28 @@ pub fn tables_of(path: &Path, index: usize, wanted: &[&[u8; 4]]) -> io::Result<V
     let file = File::open(path)?;
     let offset = faces_in(&file)?.get(index).copied();
 
-    face_at(&file, offset.ok_or(io::ErrorKind::NotFound)?, wanted)
+    face_at(&file, offset.ok_or(io::ErrorKind::NotFound)?, |record| {
+        is_wanted(record, wanted)
+    })
+}
+
+pub fn face_out_of_a_collection(path: &Path, index: usize) -> io::Result<Option<Vec<u8>>> {
+    let file = File::open(path)?;
+    let mut start = [0; COLLECTION.len()];
+
+    file.read_exact_at(&mut start, 0)?;
+
+    if start != *COLLECTION {
+        return Ok(None);
+    }
+
+    let offset = faces_in(&file)?.get(index).copied();
+
+    face_at(&file, offset.ok_or(io::ErrorKind::NotFound)?, |_| true).map(Some)
+}
+
+fn is_wanted(record: &[u8], wanted: &[&[u8; 4]]) -> bool {
+    wanted.iter().any(|tag| record[..4] == **tag) && number(record, 12) <= LARGEST_TABLE
 }
 
 fn faces_in(file: &File) -> io::Result<Vec<u64>> {
@@ -42,7 +63,7 @@ fn faces_in(file: &File) -> io::Result<Vec<u64>> {
         .collect())
 }
 
-fn face_at(file: &File, offset: u64, wanted: &[&[u8; 4]]) -> io::Result<Vec<u8>> {
+fn face_at(file: &File, offset: u64, is_kept: impl Fn(&[u8]) -> bool) -> io::Result<Vec<u8>> {
     let mut header = [0; HEADER];
 
     file.read_exact_at(&mut header, offset)?;
@@ -52,37 +73,42 @@ fn face_at(file: &File, offset: u64, wanted: &[&[u8; 4]]) -> io::Result<Vec<u8>>
 
     file.read_exact_at(&mut records, offset + HEADER as u64)?;
 
+    let end_of_the_file = file.metadata()?.len();
     let kept: Vec<&[u8]> = records
         .as_chunks::<RECORD>()
         .0
         .iter()
         .map(<[u8; RECORD]>::as_slice)
-        .filter(|record| wanted.iter().any(|tag| record[..4] == **tag))
-        .filter(|record| number(record, 12) <= LARGEST_TABLE)
+        .filter(|record| is_kept(record))
+        .filter(|record| {
+            u64::from(number(record, 8)) + u64::from(number(record, 12)) <= end_of_the_file
+        })
         .collect();
 
-    let mut face = header.to_vec();
-    let mut tables = Vec::new();
     let first_table = HEADER + RECORD * kept.len();
+    let tables: usize = kept.iter().map(|record| room_for(record)).sum();
 
-    face[4..6].copy_from_slice(&(kept.len() as u16).to_be_bytes());
+    let mut face = vec![0; first_table + tables];
+    let mut at = first_table;
 
-    for record in kept {
-        let length = number(record, 12);
-        let at = tables.len();
+    header[4..6].copy_from_slice(&(kept.len() as u16).to_be_bytes());
+    face[..HEADER].copy_from_slice(&header);
 
-        tables.resize(at + (length as usize).next_multiple_of(4), 0);
-        file.read_exact_at(
-            &mut tables[at..at + length as usize],
-            u64::from(number(record, 8)),
-        )?;
-        face.extend_from_slice(&record[..8]);
-        face.extend_from_slice(&((first_table + at) as u32).to_be_bytes());
-        face.extend_from_slice(&length.to_be_bytes());
+    for (place, record) in kept.into_iter().enumerate() {
+        let length = number(record, 12) as usize;
+        let ours = &mut face[HEADER + RECORD * place..][..RECORD];
+
+        ours.copy_from_slice(record);
+        ours[8..12].copy_from_slice(&(at as u32).to_be_bytes());
+        file.read_exact_at(&mut face[at..at + length], u64::from(number(record, 8)))?;
+        at += room_for(record);
     }
 
-    face.append(&mut tables);
     Ok(face)
+}
+
+fn room_for(record: &[u8]) -> usize {
+    (number(record, 12) as usize).next_multiple_of(4)
 }
 
 fn number(bytes: &[u8], at: usize) -> u32 {
@@ -117,4 +143,62 @@ pub fn has_any(path: &Path, index: usize, wanted: &[&[u8; 4]]) -> io::Result<boo
         .iter()
         .map(<[u8; RECORD]>::as_slice)
         .any(|record| wanted.iter().any(|tag| record[..4] == **tag)))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, fs, process};
+
+    use super::{COLLECTION, HEADER, RECORD, face_out_of_a_collection, number};
+
+    fn collection(tables: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+        let offset = HEADER + 8;
+        let first = offset + HEADER + RECORD * tables.len();
+        let mut file = COLLECTION.to_vec();
+
+        file.extend([0, 1, 0, 0, 0, 0, 0, 2]);
+        file.extend((offset as u32).to_be_bytes());
+        file.extend((offset as u32).to_be_bytes());
+        file.extend([0, 1, 0, 0, 0, tables.len() as u8, 0, 0, 0, 0, 0, 0]);
+
+        let mut at = first;
+
+        for (tag, table) in tables {
+            file.extend(**tag);
+            file.extend([0; 4]);
+            file.extend((at as u32).to_be_bytes());
+            file.extend((table.len() as u32).to_be_bytes());
+            at += table.len();
+        }
+
+        file.extend(tables.iter().flat_map(|(_, table)| table.iter()));
+        file
+    }
+
+    #[test]
+    fn a_face_is_taken_out_of_a_collection_with_its_own_tables_alone() {
+        let path = env::temp_dir().join(format!("vibeterm-collection-{}", process::id()));
+        let mut file = collection(&[(b"cmap", b"abcde"), (b"glyf", b"outlines")]);
+
+        file.extend([7; 4096]);
+        fs::write(&path, &file).unwrap();
+
+        let face = face_out_of_a_collection(&path, 1).unwrap().unwrap();
+        let table = |place: usize| {
+            let record = &face[HEADER + RECORD * place..][..RECORD];
+            let at = number(record, 8) as usize;
+
+            &face[at..at + number(record, 12) as usize]
+        };
+
+        assert_eq!((table(0), table(1)), (&b"abcde"[..], &b"outlines"[..]));
+        assert!(face.len() < 80, "{}", face.len());
+        assert!(face_out_of_a_collection(&path, 2).is_err());
+
+        fs::write(&path, b"OTTO and no collection").unwrap();
+
+        assert!(face_out_of_a_collection(&path, 0).unwrap().is_none());
+
+        fs::remove_file(&path).unwrap();
+    }
 }

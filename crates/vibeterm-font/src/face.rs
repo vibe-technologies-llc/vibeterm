@@ -10,6 +10,7 @@ use swash::{CacheKey, FontRef, Setting, tag_from_bytes};
 use crate::{
     Error, Result,
     fonts::{Installed, is_ignorable},
+    sfnt::face_out_of_a_collection,
 };
 
 const BOLD_ENOUGH: u16 = 600;
@@ -70,7 +71,12 @@ impl fmt::Debug for Face {
 impl Face {
     pub(crate) fn read(installed: &Installed, manner: Manner, wanted: u16) -> Result<Self> {
         let path = &installed.path;
-        let data = fs::read(path).map_err(|source| Error::Read {
+        let read = || match face_out_of_a_collection(path, installed.index)? {
+            Some(face) => Ok((face, 0)),
+            None => Ok((fs::read(path)?, installed.index)),
+        };
+
+        let data = read().map_err(|source| Error::Read {
             path: path.clone(),
             source,
         })?;
@@ -80,12 +86,12 @@ impl Face {
     }
 
     pub(crate) fn of(
-        data: Vec<u8>,
+        (data, index): (Vec<u8>, usize),
         installed: &Installed,
         manner: Manner,
         wanted: u16,
     ) -> Option<Self> {
-        let font = FontRef::from_index(&data, installed.index)?;
+        let font = FontRef::from_index(&data, index)?;
         let offset = font.offset;
         let key = font.key;
         let has_table = |tag: &[u8; 4]| font.table(tag_from_bytes(tag)).is_some();
@@ -101,7 +107,7 @@ impl Face {
         });
 
         Some(Self {
-            index: installed.index as u32,
+            index: index as u32,
             offset,
             key,
             is_coloured,

@@ -844,7 +844,7 @@ mod tests {
                 let manner = Manner::ALL[round % Manner::ALL.len()];
                 let data = damaged(&font, &mut chance);
 
-                let Some(face) = Face::of(data, &installed, manner, 700) else {
+                let Some(face) = Face::of((data, installed.index), &installed, manner, 700) else {
                     done.send(()).unwrap();
                     continue;
                 };
