@@ -111,6 +111,12 @@ colour = "red"
 production = true
 ```
 
+Files dropped on a tab that `ssh` leads to a host are sent into the folder you are in there, after a question. A right click on a
+path there downloads it into your downloads folder, and on the host can open its files in your file manager.
+`Open sftp to the host this one is on`, in `Ctrl+Shift+P`, is a prompt of `sftp` in a tab. All of it goes through the `scp` and
+`sftp` of your system, with the user, port, key and jump hosts the `ssh` was started with; a password, where one is needed, is asked
+for again.
+
 While you read back through a long output, its command stays at the top and a press on it goes to where it began. What was
 written meanwhile is counted at the bottom, and a press there goes to the end. The right click runs a command again, by putting it at the
 prompt for you to send, and copies it with its output as Markdown.
@@ -130,8 +136,8 @@ files; `shell-marks = false` leaves them alone.
 - **A path is given to your editor as it is, never to a shell**, and only if it is there. Of a file that might
   run as a program, only the folder is opened.
 - **ssh is yours.** The hosts of `~/.ssh/config` are found by `Ctrl+Shift+P`. A link to a host asks first and can
-  name nothing but a user, a host and a port. Nothing is copied to a host or run on it, and no password is seen or
-  kept. A second tab to the same host leaves out forwarded ports and agents, and refuses to repeat an option that
+  name nothing but a user, a host and a port. Nothing is copied to a host but the files you
+  send, nothing is run on it, and no password is seen or kept. A second tab to the same host leaves out forwarded ports and agents, and refuses to repeat an option that
   runs a command. A connection that fails keeps its tab, and `Enter` tries again.
 - **A program on another host cannot name files on yours**, for pictures or for paths.
 - **The prompt of `sudo` is drawn with a lock and a dot for each letter**, and only where the kernel says the program

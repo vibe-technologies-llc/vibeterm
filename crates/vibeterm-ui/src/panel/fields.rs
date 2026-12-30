@@ -1268,6 +1268,7 @@ const fn group_of(action: Action) -> &'static str {
         | Action::NameTab
         | Action::UndoClose
         | Action::SaveLayout
+        | Action::SftpThere
         | Action::TabThere => GROUPS[0],
 
         Action::SplitRight

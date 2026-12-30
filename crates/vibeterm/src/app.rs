@@ -75,6 +75,7 @@ use crate::{
     seeking::{Seeker, Sought, Thing, Wanted as Sees},
     shell::Shell,
     stage::{Fade, Frame, OnScreen, Stage, Writing},
+    transfer::Transfer,
 };
 
 const A_FRAME_OF_A_FADE: Duration = Duration::from_millis(16);
@@ -101,6 +102,7 @@ struct Open {
     is_lost: bool,
     secret: Option<Secret>,
     temp_file: Option<TempFile>,
+    transfer: Option<Transfer>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,6 +114,7 @@ enum Asking {
         text: String,
     },
     Connect(Connection),
+    Send(Connection, Transfer),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -826,7 +829,10 @@ impl App {
 
             Source::Dropped { x, y } => {
                 self.focus_what_is_under(f64::from(x), f64::from(y));
-                self.paste_into_one(self.focused_pane(), &arrived.text);
+
+                if !self.ask_to_send(arrived.files) {
+                    self.paste_into_one(self.focused_pane(), &arrived.text);
+                }
             }
         }
     }
@@ -869,6 +875,8 @@ impl App {
             News::Asks { pane, asked } => self.take_a_secrets_prompt(pane, asked),
 
             News::HidesInput(pane) => {
+                self.show_a_transfer_that_asks(pane);
+
                 if self.tabs.focused().is_typing_in_all()
                     && self.tabs.focused().pane(pane).is_some()
                 {
@@ -1446,7 +1454,7 @@ impl App {
         let about = match self.question.as_ref().map(|question| &question.means) {
             Some(Asking::Close(Closing::Tab(tab))) => Some(*tab),
             Some(Asking::Paste { tab, .. }) => Some(*tab),
-            Some(Asking::Connect(_)) => Some(self.tabs.focused().id),
+            Some(Asking::Connect(_) | Asking::Send(..)) => Some(self.tabs.focused().id),
             _ => None,
         };
 

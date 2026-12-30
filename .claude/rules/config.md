@@ -35,6 +35,10 @@ paths:
 - **ssh is started with nothing it was not told of** (`Connection`): an address gives a user, a host and a port of plain letters,
   after a `--`, and is asked about first. A connection made again keeps the options on a list, leaves out what it carried, and
   refuses any that runs a command. Nothing is installed on a host.
+- **Files go by the system's own `scp` and `sftp`** (`Transfer`, `by_sftp`), never by a client of ours, so that keys, jump hosts and passwords stay ssh's. The
+  options kept are put as those two spell them (`options_of_a_transfer`), and `-s` holds `scp` to SFTP, where no shell of the
+  host reads a path; what would be a pattern is escaped (`taken_as_it_is`). Nothing is sent before it was asked about, and a
+  download never takes the place of a file (`free_place`).
 - **A font's family is known however its words are parted**, since programs spell them differently.
 - **A key of an action replaces its chords**, and a chord given to one action is taken from the defaults of
   the others.

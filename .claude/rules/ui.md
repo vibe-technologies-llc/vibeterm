@@ -62,6 +62,8 @@ paths:
 - **A tab or a pane led to another host says so** (`Host`) on a chip in that host's colour, with the tab tinted by it. The
   colour is one of twelve (`HostColour`) by the host's name alone, the same in every window and after every start, or by the closest rule
   of the settings (`Hosts`), and made legible in every theme (`colour_of_a_host`). The name beside it does not say the host again (`Name::beside`).
+- **A transfer has a tab of its own that does not take the focus** (`Transfer`). It comes forward only to have a password typed, closes by itself
+  with a message once all is across, and otherwise stays with what `scp` said until Enter tries again. It is not restored with the window.
 - **A host marked as production** has a red line at the top of its pane and is asked about before every paste (`is_production`). A rule that says only a
   colour never takes the mark away.
 - **While the scrollback is read** (`Reading`), the command whose output is seen stays at the top and leads back to where it began, and what was written since is

@@ -28,6 +28,7 @@ mod searching;
 mod seeking;
 mod shell;
 mod stage;
+mod transfer;
 mod watching;
 
 use std::{

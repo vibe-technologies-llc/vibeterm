@@ -45,7 +45,7 @@ impl Sample {
         match when {
             When::OnAThing | When::OnAPath => Some(Self::Path),
             When::WithASelection => Some(Self::Selection),
-            When::OnAHost => Some(Self::Host),
+            When::OnAHost | When::OnAPathThere => Some(Self::Host),
             When::WhenSplit => Some(Self::Split),
             When::Always | When::WithACommand => None,
         }
@@ -267,6 +267,8 @@ pub const fn icon_of_an_item(item: MenuItem) -> Icon {
         | MenuItem::CopyFolder => Icon::Copy,
 
         MenuItem::ShowInFolder | MenuItem::OpenFolder => Icon::Folder,
+        MenuItem::Download => Icon::Fetch,
+        MenuItem::BrowseThere => Icon::Folder,
         MenuItem::LookUp | MenuItem::TabThere | MenuItem::SplitThere => Icon::Globe,
         MenuItem::Paste => Icon::Paste,
         MenuItem::SelectAll | MenuItem::SelectOutput => Icon::Cursor,

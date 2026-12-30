@@ -1,7 +1,12 @@
 use std::{
+    ffi::OsString,
     fs::File,
     io::{self, Read, Write},
-    os::fd::{AsFd, OwnedFd},
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::ffi::OsStringExt,
+    },
+    path::PathBuf,
     sync::{Arc, mpsc::Sender},
     thread::{self, JoinHandle},
     time::Duration,
@@ -46,6 +51,7 @@ impl Default for Bounds {
 pub struct Arrived {
     pub from: Source,
     pub text: String,
+    pub files: Vec<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +140,11 @@ fn receive_within(
         once_read(bytes.is_ok());
 
         let text = String::from_utf8_lossy(&bytes.unwrap_or_default()).into_owned();
+        let files = if are_files {
+            files_in(&text)
+        } else {
+            Vec::new()
+        };
         let text = match source {
             _ if !are_files => text,
             Source::Pasted(_) => paths_in(&text),
@@ -141,7 +152,11 @@ fn receive_within(
         };
 
         if !text.is_empty() && text != " " {
-            let _ = arrived.send(Arrived { from: source, text });
+            let _ = arrived.send(Arrived {
+                from: source,
+                text,
+                files,
+            });
         }
 
         waker.wake();
@@ -188,6 +203,14 @@ fn is_ready(file: &File, wanted: PollFlags, longest_silence: Duration) -> bool {
     .is_ok_and(|ready| ready > 0)
 }
 
+fn files_in(list: &str) -> Vec<PathBuf> {
+    list.lines()
+        .filter_map(|line| line.trim().strip_prefix("file://"))
+        .filter_map(|rest| rest.get(rest.find('/')?..))
+        .map(|path| PathBuf::from(OsString::from_vec(bytes_without_percents(path))))
+        .collect()
+}
+
 fn paths_in(list: &str) -> String {
     list.lines()
         .map(str::trim)
@@ -206,6 +229,10 @@ fn paths_in(list: &str) -> String {
 }
 
 fn without_percents(path: &str) -> String {
+    String::from_utf8_lossy(&bytes_without_percents(path)).into_owned()
+}
+
+fn bytes_without_percents(path: &str) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(path.len());
     let mut rest = path.as_bytes();
 
@@ -229,7 +256,7 @@ fn without_percents(path: &str) -> String {
         }
     }
 
-    String::from_utf8_lossy(&bytes).into_owned()
+    bytes
 }
 
 fn quoted(path: &str) -> String {
@@ -249,6 +276,7 @@ mod tests {
     use std::{
         fs::File,
         io::{Read, Write},
+        path::PathBuf,
         sync::{Arc, mpsc::channel},
         time::{Duration, Instant},
     };
@@ -291,7 +319,11 @@ mod tests {
 
         assert_eq!(
             arriving.recv_timeout(Duration::from_secs(10)).unwrap(),
-            Arrived { from: source, text }
+            Arrived {
+                from: source,
+                text,
+                files: Vec::new(),
+            }
         );
     }
 
@@ -330,7 +362,8 @@ mod tests {
             arriving.recv_timeout(longest).unwrap(),
             Arrived {
                 from: source,
-                text: "/a/b ".to_owned()
+                text: "/a/b ".to_owned(),
+                files: vec![PathBuf::from("/a/b")],
             }
         );
         assert_eq!(is_read.recv_timeout(longest), Ok(true));
@@ -471,6 +504,7 @@ mod tests {
             Ok(Arrived {
                 from: source,
                 text: "half".to_owned(),
+                files: Vec::new(),
             })
         );
         assert_eq!(is_read.try_recv(), Ok(true));

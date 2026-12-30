@@ -65,6 +65,7 @@ pub enum Icon {
     Pointer,
     Scroll,
     Restart,
+    Fetch,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

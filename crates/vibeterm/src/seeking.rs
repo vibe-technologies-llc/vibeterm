@@ -18,8 +18,9 @@ use crate::{
     layouts::Layout,
     news::{Herald, News},
     opening::{Spot, Way, file_in},
-    remote::hosts_known,
+    remote::{Connection, hosts_known},
     shell::Shell,
+    transfer::place_to_fetch,
 };
 
 const OPENED: [&str; 5] = ["https://", "http://", "mailto:", "ftp://", "git://"];
@@ -65,6 +66,12 @@ pub enum Wanted {
     },
     Hosts,
     Layouts(PathBuf),
+    PlaceToFetch {
+        connection: Connection,
+        path: String,
+        taken: Vec<PathBuf>,
+        again: Option<PaneId>,
+    },
 }
 
 #[derive(Debug)]
@@ -89,6 +96,12 @@ pub enum Sought {
     },
     Hosts(Vec<String>),
     Layouts(Vec<Layout>),
+    PlaceToFetch {
+        connection: Connection,
+        path: String,
+        into: Option<PathBuf>,
+        again: Option<PaneId>,
+    },
 }
 
 pub struct Seeker(Sender<Wanted>);
@@ -181,6 +194,18 @@ fn sought(wanted: Wanted) -> Sought {
                 folder,
             }
         }
+
+        Wanted::PlaceToFetch {
+            connection,
+            path,
+            taken,
+            again,
+        } => Sought::PlaceToFetch {
+            into: place_to_fetch(&path, &taken),
+            again,
+            connection,
+            path,
+        },
 
         Wanted::Layouts(folder) => Sought::Layouts(Layout::all_in(&folder)),
 

@@ -44,6 +44,7 @@ pub enum When {
     Always,
     OnAThing,
     OnAPath,
+    OnAPathThere,
     WithASelection,
     WithACommand,
     OnAHost,
@@ -56,6 +57,7 @@ impl When {
             Self::Always => "",
             Self::OnAThing => "a link or a path",
             Self::OnAPath => "a path",
+            Self::OnAPathThere => "a path over ssh",
             Self::WithASelection => "a selection",
             Self::WithACommand => "a command",
             Self::OnAHost => "over ssh",
@@ -68,6 +70,7 @@ menu_items! {
     OpenIt "open-it" "Open it" OnAThing None,
     CopyIt "copy-it" "Copy it" OnAThing None,
     ShowInFolder "show-in-folder" "Show in its folder" OnAPath None,
+    Download "download" "Download it" OnAPathThere None,
     Copy "copy" "Copy" WithASelection Some(Action::Copy),
     LookUp "look-up" "Look it up on the web" WithASelection None,
     Paste "paste" "Paste" Always Some(Action::Paste),
@@ -83,6 +86,7 @@ menu_items! {
     CopyFolder "copy-folder" "Copy the folder's path" Always None,
     TabThere "tab-there" "New tab on this host" OnAHost Some(Action::TabThere),
     SplitThere "split-there" "Split onto this host" OnAHost Some(Action::SplitThere),
+    BrowseThere "browse-there" "Browse the files on this host" OnAHost None,
     OpenTab "open-tab" "New tab" Always Some(Action::OpenTab),
     SplitRight "split-right" "Split right" Always Some(Action::SplitRight),
     SplitDown "split-down" "Split down" Always Some(Action::SplitDown),
@@ -102,7 +106,12 @@ pub struct Menu {
 
 impl MenuItem {
     pub const GROUPS: &'static [&'static [Self]] = &[
-        &[Self::OpenIt, Self::CopyIt, Self::ShowInFolder],
+        &[
+            Self::OpenIt,
+            Self::CopyIt,
+            Self::ShowInFolder,
+            Self::Download,
+        ],
         &[Self::Copy, Self::LookUp],
         &[Self::Paste, Self::SelectAll, Self::Search],
         &[
@@ -117,6 +126,7 @@ impl MenuItem {
         &[
             Self::TabThere,
             Self::SplitThere,
+            Self::BrowseThere,
             Self::OpenTab,
             Self::SplitRight,
             Self::SplitDown,

@@ -338,6 +338,11 @@ const fn lines_of(icon: Icon) -> &'static [Line] {
             &[(0.3, 0.68), (0.5, 0.87), (0.7, 0.68)],
             &[(0.5, 0.13), (0.5, 0.87)],
         ],
+        Icon::Fetch => &[
+            &[(0.5, 0.13), (0.5, 0.63)],
+            &[(0.29, 0.43), (0.5, 0.64), (0.71, 0.43)],
+            &[(0.17, 0.66), (0.17, 0.85), (0.83, 0.85), (0.83, 0.66)],
+        ],
         Icon::Restart => &[
             &[
                 (0.8, 0.36),
@@ -447,6 +452,7 @@ mod tests {
             Icon::Pointer,
             Icon::Scroll,
             Icon::Restart,
+            Icon::Fetch,
         ] {
             for side in [12, 14, 56] {
                 let pixels = drawn(icon, side);

@@ -8,6 +8,7 @@ use crate::{
     opening::{Way, by_the_desktop, started_beside},
     remote::Connection,
     seeking::Opens,
+    transfer::Transfer,
 };
 
 const NOTHING_FOUND: &str = "There is no link, path or commit on screen";
@@ -41,6 +42,20 @@ impl App {
 
             Sought::Hosts(hosts) => self.hosts = hosts,
             Sought::Layouts(layouts) => self.layouts = layouts,
+
+            Sought::PlaceToFetch {
+                connection,
+                path,
+                into,
+                again,
+            } => match (into, again) {
+                (Some(into), Some(pane)) => {
+                    self.start_again(pane, Some(Transfer::Fetch { path, into }));
+                }
+
+                (Some(into), None) => self.transfer(connection, Transfer::Fetch { path, into }),
+                (None, _) => self.say("There is no folder to download to"),
+            },
 
             Sought::Menu {
                 asked,

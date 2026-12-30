@@ -172,6 +172,78 @@ impl Connection {
         lines
     }
 
+    pub fn options_of_a_transfer(&self) -> Vec<OsString> {
+        let mut args = Vec::new();
+        let mut options = self.options.iter();
+
+        while let Some(option) = options.next() {
+            let letter = option.to_str().and_then(|option| option.strip_prefix('-'));
+            let named = match letter {
+                Some("4" | "6" | "C") => {
+                    args.push(option.clone());
+                    continue;
+                }
+
+                Some("c" | "F" | "i" | "J" | "o") => None,
+                Some("b") => Some("BindAddress="),
+                Some("B") => Some("BindInterface="),
+                Some("l") => Some("User="),
+                Some("m") => Some("MACs="),
+                Some("p") => Some("Port="),
+                _ => continue,
+            };
+            let value = options.next().cloned().unwrap_or_default();
+
+            match named {
+                None => args.extend([option.clone(), value]),
+
+                Some(name) => {
+                    let mut said = OsString::from(name);
+
+                    said.push(value);
+                    args.extend(["-o".into(), said]);
+                }
+            }
+        }
+
+        if let Some(port) = self.port {
+            args.extend(["-o".into(), format!("Port={port}").into()]);
+        }
+
+        args
+    }
+
+    pub fn address_of_a_transfer(&self) -> String {
+        let user = self.user.iter().map(|user| format!("{user}@"));
+        let host = if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
+
+        user.chain([host]).collect()
+    }
+
+    pub fn address_to_browse(&self, folder: Option<&str>) -> String {
+        let port = self
+            .port
+            .map_or_else(String::new, |port| format!(":{port}"));
+        let folder = folder
+            .filter(|folder| folder.starts_with('/'))
+            .unwrap_or_default();
+        let mut path = String::new();
+
+        for byte in folder.bytes() {
+            if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) {
+                path.push(char::from(byte));
+            } else {
+                path.push_str(&format!("%{byte:02X}"));
+            }
+        }
+
+        format!("sftp://{}{port}{path}", self.address_of_a_transfer())
+    }
+
     pub fn program(&self) -> Result<Program, Refusal> {
         let mut args: Vec<OsString> = vec!["-o".into(), "SendEnv=COLORTERM".into()];
 
@@ -413,6 +485,20 @@ mod tests {
         ] {
             assert!(Connection::to(sly).is_err(), "{sly:?}");
         }
+    }
+
+    #[test]
+    fn a_host_is_browsed_by_an_address_that_says_only_a_place() {
+        let connection = Connection::to("ssh://me@box:2222").unwrap();
+
+        assert_eq!(
+            connection.address_to_browse(Some("/srv/a b#c")),
+            "sftp://me@box:2222/srv/a%20b%23c"
+        );
+        assert_eq!(
+            connection.address_to_browse(Some("~/src")),
+            "sftp://me@box:2222"
+        );
     }
 
     #[test]

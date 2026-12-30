@@ -32,7 +32,7 @@ paths:
   may be read later. Inside a local multiplexer it cannot be told. In a Flatpak nothing can
   (`may_lead_elsewhere`), so there no path is offered and no picture is taken by a file's name.
 
-- **Where a pane is led is read from what leads there** (`led_by`, `host_in`): the arguments of ssh, mosh, a container's `exec` and
+- **Where a pane is led is read from what leads there** (`led_by`, `host_in`): the arguments of ssh, sftp, mosh, a container's `exec` and
   their like, and only of a process that reads the terminal, so that `git` going over ssh colours nothing. It is found by the
   reader when who is in front changes, and told to the window (`IsOn`) only when the host is another. In a Flatpak only a connection made by
   vibeterm itself is known.

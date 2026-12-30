@@ -786,6 +786,7 @@ impl App {
             Action::OpenMenu => self.open_a_menu_at_the_cursor(),
             Action::OpenPalette => self.open_the_palette(),
             Action::SearchTabs => self.search_the_tabs(),
+            Action::SftpThere => self.open_sftp_there(),
             Action::SaveLayout => self.name_a_layout(),
             Action::OpenSettings => self.open_settings(),
             Action::TextAsSet => self.zoom(1.0),

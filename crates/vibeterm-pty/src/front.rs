@@ -14,8 +14,9 @@ use crate::{Program, Session, is_sandboxed};
 
 const MOST_LOOKED_AT: usize = 256;
 const ASK_FOR_PASSWORDS: [&str; 6] = ["sudo", "sudo-rs", "su", "su-rs", "doas", "passwd"];
-const LEAD_ELSEWHERE: [&str; 12] = [
+const LEAD_ELSEWHERE: [&str; 13] = [
     "ssh",
+    "sftp",
     "mosh-client",
     "telnet",
     "docker",
@@ -185,6 +186,7 @@ impl Session {
             .iter()
             .find(|process| process.name == "ssh")?
             .arguments()
+            .filter(|said| !said.iter().any(|argument| argument == "-s"))
     }
 
     pub fn has_a_shell_in_front(&self) -> bool {

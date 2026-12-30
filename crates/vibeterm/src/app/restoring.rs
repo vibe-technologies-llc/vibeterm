@@ -213,7 +213,7 @@ impl App {
             .tabs
             .open()
             .iter()
-            .filter(|tab| !self.is_a_guest(tab.id))
+            .filter(|tab| !self.is_a_guest(tab.id) && !self.is_a_transfer(tab))
             .collect();
 
         if visible.is_empty() {
@@ -252,6 +252,14 @@ impl App {
             focused,
             tabs,
         })
+    }
+
+    fn is_a_transfer(&self, tab: &Tab) -> bool {
+        !tab.is_split()
+            && self
+                .open
+                .get(&tab.focused())
+                .is_some_and(|open| open.transfer.is_some())
     }
 
     pub(super) fn tab_for_record(&self, tab: &Tab, leaf_of: impl Fn(PaneId) -> Leaf) -> SavedTab {

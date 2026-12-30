@@ -35,6 +35,7 @@ impl Guide {
 
         Some(match program {
             "ssh" => straight_to("BbcDEeFIiJLlmOoPpQRSWw"),
+            "sftp" => straight_to("BbcDFiJloPRSsX"),
             "mosh-client" => straight_to("p"),
             "et" => straight_to("cprtuk"),
             "telnet" => straight_to("belnXSk"),
@@ -117,6 +118,7 @@ pub fn host_in(program: &str, arguments: &[OsString]) -> Option<Host> {
             guide.led_to(asked.split_whitespace())
         }
 
+        _ if program == "sftp" => guide.led_to(said).map(without_its_path),
         _ => guide.led_to(said),
     }?;
     let whole = led_to
@@ -126,6 +128,18 @@ pub fn host_in(program: &str, arguments: &[OsString]) -> Option<Host> {
     let place = whole.rsplit_once('@').map_or(whole, |(_, place)| place);
 
     Host::of(without_its_port(place), whole)
+}
+
+fn without_its_path(place: &str) -> &str {
+    if let Some(address) = place.strip_prefix("sftp://") {
+        return address.split('/').next().unwrap_or(address);
+    }
+
+    let after = place.find(']').unwrap_or(0);
+
+    place[after..]
+        .find(':')
+        .map_or(place, |end| &place[..after + end])
 }
 
 fn without_its_port(place: &str) -> &str {
@@ -171,6 +185,10 @@ mod tests {
             ("ssh fe80::1", "fe80::1"),
             ("ssh ssh://[fe80::1]:22", "fe80::1"),
             ("et -p 2022 me@box:2022", "box"),
+            ("sftp -P 2222 me@box:/srv", "box"),
+            ("sftp -- box:src", "box"),
+            ("sftp sftp://me@box:2222/srv/a", "box"),
+            ("sftp me@[fe80::1]:a:b", "fe80::1"),
             ("docker exec -it -u root web bash", "web"),
             ("podman --log-level=debug exec -ite A=1 db sh", "db"),
             ("kubectl -n prod exec -it pod-1 -c app -- sh", "pod-1"),

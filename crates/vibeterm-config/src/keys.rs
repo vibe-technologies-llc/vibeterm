@@ -81,6 +81,7 @@ actions! {
     SaveLayout "save-layout" "Save the tab as a layout" [],
     TabThere "tab-there" "Open a tab on the host this one is on" ["ctrl+shift+s"],
     SplitThere "split-there" "Split onto the host this pane is on" [],
+    SftpThere "sftp-there" "Open sftp to the host this one is on" [],
     OpenWindow "open-window" "Open a window" ["ctrl+shift+n"],
     OpenMenu "open-menu" "Open the menu of a right click" ["menu"],
     OpenPalette "open-palette" "Find anything to do" ["ctrl+shift+p"],

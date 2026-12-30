@@ -15,6 +15,7 @@ use crate::{
     opening::{by_the_desktop, started_beside},
     remote::Connection,
     seeking::{Opens, Thing, Wanted},
+    transfer::name_in,
 };
 
 const LONGEST_WAIT: Duration = Duration::from_millis(60);
@@ -31,6 +32,8 @@ pub(super) enum Deed {
     OpenFolder(PathBuf),
     CopyPath(PathBuf),
     LookUp(String),
+    Download(String),
+    BrowseThere,
     RunAgain(u64),
     CopyCommand(u64),
     CopyBoth(u64),
@@ -61,6 +64,7 @@ struct Output {
 pub(super) struct Awaited {
     at: (f32, f32),
     line: Option<u64>,
+    path: Option<String>,
     is_by_keys: bool,
     asked: Instant,
     pub until: Instant,
@@ -162,10 +166,15 @@ impl App {
             return;
         };
         let asked = Instant::now();
+        let path = match &found {
+            Some(Found::Path(paths)) => paths.first().map(|seen| seen.path.clone()),
+            _ => None,
+        };
 
         self.menu_awaited = Some(Awaited {
             at,
             line,
+            path: path.filter(|path| looks_like_a_path(path)),
             is_by_keys,
             asked,
             until: asked + LONGEST_WAIT,
@@ -224,8 +233,25 @@ impl App {
             )
         };
 
+        let mut there = thing.map(items_of).unwrap_or_default();
+        let path = awaited.path.clone().or_else(|| {
+            selected
+                .as_deref()
+                .map(str::trim)
+                .filter(|text| !text.contains(char::is_whitespace) && looks_like_a_path(text))
+                .map(str::to_owned)
+        });
+
+        if let Some(path) = path.filter(|_| self.connection_of(shell.pane).is_ok()) {
+            there.push(offered(
+                MenuItem::Download,
+                format!("Download {}", shortened(&name_in(&path))),
+                Deed::Download(path),
+            ));
+        }
+
         let groups = [
-            thing.map(items_of).unwrap_or_default(),
+            there,
             self.items_of_a_selection(selected.as_deref()),
             vec![
                 self.offer(MenuItem::Paste, Action::Paste),
@@ -284,6 +310,11 @@ impl App {
 
             items.push(self.offer_as(MenuItem::TabThere, &tab, Action::TabThere));
             items.push(self.offer_as(MenuItem::SplitThere, &split, Action::SplitThere));
+            items.push(offered(
+                MenuItem::BrowseThere,
+                format!("Browse the files on {connection}"),
+                Deed::BrowseThere,
+            ));
         }
 
         items.extend([
@@ -625,6 +656,8 @@ impl App {
                 started_beside(&by_the_desktop(OsStr::new(&address)), None);
             }
 
+            Deed::Download(path) => self.fetch(&path),
+            Deed::BrowseThere => self.browse_there(),
             Deed::RunAgain(line) => self.run_again(line),
             Deed::Change(change) => self.make(&change),
 
@@ -859,6 +892,12 @@ fn as_markdown(command: &str, output: &str) -> String {
     let parted = if output.is_empty() { "" } else { "\n" };
 
     format!("{fence}console\n$ {command}{parted}{output}\n{fence}\n")
+}
+
+fn looks_like_a_path(text: &str) -> bool {
+    let inner = text.trim_end_matches('.');
+
+    text.len() > 1 && !text.contains("://") && (inner.contains('/') || inner.contains('.'))
 }
 
 fn in_a_row(text: &str) -> String {

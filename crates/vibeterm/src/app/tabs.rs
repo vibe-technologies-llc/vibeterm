@@ -146,6 +146,7 @@ impl App {
                 is_lost: false,
                 secret: None,
                 temp_file: None,
+                transfer: None,
             },
         );
         self.name(pane, String::new());
@@ -514,6 +515,7 @@ impl App {
             },
 
             Asking::Connect(connection) => self.connect(connection, None),
+            Asking::Send(connection, transfer) => self.transfer(connection, transfer),
         }
     }
 
@@ -549,7 +551,7 @@ impl App {
                 Asking::Paste {
                     pane: Some(into), ..
                 } => *into == pane,
-                Asking::Paste { pane: None, .. } | Asking::Connect(_) => false,
+                Asking::Paste { pane: None, .. } | Asking::Connect(_) | Asking::Send(..) => false,
             })
         {
             self.question = None;
