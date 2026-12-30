@@ -7,6 +7,8 @@ mod list;
 mod page;
 mod specimen;
 
+use std::borrow::Cow;
+
 use controls::{Style, copy_in, options_in, steps, track_of, worn_when};
 use face::Face;
 use fields::{Control, Field, KIND, is_of};
@@ -844,6 +846,7 @@ impl Panel {
             }
 
             Control::Button(_) => return vec![Asked::EditTheFile],
+            Control::Remove => return vec![changed(&key, Said::AsMade)],
 
             Control::Text(text, _) => Some(Doing::Text {
                 key,
@@ -1591,6 +1594,7 @@ impl Panel {
 
         match place.and_then(|place| place.checked_sub(1)) {
             Some(before) => self.enter(before, false, fields, &page),
+
             None => {
                 self.focused = None;
                 self.is_among_the_cards = false;
@@ -1836,7 +1840,7 @@ fn changed(key: &str, said: Said) -> Asked {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Knob {
     pub key: String,
-    pub label: &'static str,
+    pub label: Cow<'static, str>,
     pub section: &'static str,
     pub shown: String,
     pub turned: Option<Change>,
@@ -1847,6 +1851,7 @@ pub fn knobs(told: &Told<'_>) -> Vec<Knob> {
         .into_iter()
         .filter(|section| *section != Section::Keys)
         .flat_map(|section| fields::of(section, told))
+        .filter(|field| !matches!(field.control, Control::Button(_) | Control::Remove))
         .map(|field| Knob {
             label: field.label,
             section: field.section.name(),

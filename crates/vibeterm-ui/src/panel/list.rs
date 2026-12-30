@@ -38,6 +38,7 @@ impl Listed {
 
         let room_below = body.bottom() - below;
         let room_above = control.y - away - body.y;
+
         let is_below = wanted <= room_below || (wanted > room_above && room_below >= room_above);
         let room = if is_below { room_below } else { room_above };
 
@@ -47,6 +48,7 @@ impl Listed {
         } else {
             control.y - away - height
         };
+
         let top = from.min(body.bottom() - height).max(body.y);
         let shown = (height - framing).max(0.0);
         let left = (control.right() - width).max(body.x + around);

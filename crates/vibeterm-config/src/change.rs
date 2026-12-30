@@ -6,7 +6,7 @@ use std::{
 
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value};
 
-use crate::{Error, Result, Settings};
+use crate::{Chord, Error, Result, Settings};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Said {
@@ -33,6 +33,10 @@ impl Change {
         }
     }
 
+    pub fn removing_an_entry(table: &str, name: &str) -> Self {
+        Self::of(&format!("{table}.\"{name}\""), Said::AsMade)
+    }
+
     pub fn of_a_host(host: &str, key: &str, said: Said) -> Self {
         Self {
             key: format!("hosts.\"{host}\".{key}"),
@@ -47,7 +51,7 @@ impl Change {
         while !left.is_empty() {
             let quoted = left
                 .strip_prefix('"')
-                .and_then(|rest| rest.split_once('"'))
+                .and_then(|rest| rest.rsplit_once('"'))
                 .map(|(part, rest)| (part, rest.strip_prefix('.').unwrap_or(rest)));
             let (part, rest) = quoted
                 .or_else(|| left.split_once('.'))
@@ -68,6 +72,8 @@ impl Change {
             })?;
 
         let mut tables = self.parts();
+
+        let is_of_what_is_sent = matches!(tables[..], ["send", _]);
 
         let key = tables.pop().unwrap_or_default();
         let is_dropped = self.said == Said::AsMade;
@@ -108,6 +114,11 @@ impl Change {
 
             Said::AsMade => {
                 table.remove(key);
+
+                if is_of_what_is_sent {
+                    remove_every_spelling(table, key);
+                }
+
                 return Ok(document.to_string());
             }
         };
@@ -161,6 +172,21 @@ impl Change {
 
                 write_error(source)
             })
+    }
+}
+
+fn remove_every_spelling(table: &mut dyn toml_edit::TableLike, chord: &str) {
+    let Ok(wanted) = chord.parse::<Chord>() else {
+        return;
+    };
+    let spellings: Vec<String> = table
+        .iter()
+        .map(|(spelled, _)| spelled.to_owned())
+        .filter(|spelled| spelled.parse::<Chord>().is_ok_and(|chord| chord == wanted))
+        .collect();
+
+    for spelled in spellings {
+        table.remove(&spelled);
     }
 }
 
@@ -237,6 +263,33 @@ copy = \"ctrl+c\"
 
         assert!(hosts.rule_for("db.lan").is_production());
         assert!(!hosts.rule_for("db").is_production());
+    }
+
+    #[test]
+    fn an_entry_is_removed_however_it_is_spelled_and_the_comments_stay() {
+        let text = "# mine\n[send]\n\"Shift+Ctrl+.\" = \"a\" # dot\n\"alt+x\" = \"b\" # keep\n\n\
+                    [hosts.\"prod-\\\"*\"]\nproduction = true\n\n# the box\n[hosts.box]\ncolour = \"red\"\n";
+        let chord = "ctrl+shift+.".parse::<crate::Chord>().unwrap();
+
+        let unsent = Change::removing_an_entry("send", &chord.to_string())
+            .made_to(text)
+            .unwrap();
+        let unruled = Change::removing_an_entry("hosts", "prod-\"*")
+            .made_to(&unsent)
+            .unwrap();
+        let settings = Settings::parsed(&unruled).unwrap().config;
+
+        assert_eq!(settings.send.iter().count(), 1);
+        assert_eq!(
+            settings
+                .hosts
+                .iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>(),
+            ["box"]
+        );
+        assert!(unruled.starts_with("# mine\n[send]\n\"alt+x\" = \"b\" # keep\n"));
+        assert!(unruled.contains("# the box\n[hosts.box]"));
     }
 
     #[test]

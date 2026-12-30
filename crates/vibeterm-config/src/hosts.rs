@@ -86,6 +86,12 @@ impl HostColour {
 }
 
 impl Hosts {
+    pub fn iter(&self) -> impl Iterator<Item = (&str, HostRule)> {
+        self.0
+            .iter()
+            .map(|(pattern, rule)| (pattern.as_str(), *rule))
+    }
+
     pub fn rule_for(&self, host: &str) -> HostRule {
         let host = host.to_lowercase();
         let mut fitting: Vec<(&String, &HostRule)> = self

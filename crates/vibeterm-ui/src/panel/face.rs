@@ -412,7 +412,7 @@ impl Face<'_> {
         };
 
         if let Control::Chords(_) = field.control {
-            on.left(text, field.label, Ink::of(wear.text, wear.ground));
+            on.left(text, &field.label, Ink::of(wear.text, wear.ground));
         } else {
             self.two_lines(text, field, on);
         }
@@ -430,7 +430,7 @@ impl Face<'_> {
             on,
         );
 
-        if field.is_said {
+        if field.is_said && field.control != Control::Remove {
             draw_undo(
                 &field.key,
                 item.undo,
@@ -461,7 +461,7 @@ impl Face<'_> {
                 height: first,
                 ..within
             },
-            field.label,
+            &field.label,
             Ink::of(colour, wear.ground),
         );
         on.left(
@@ -470,7 +470,7 @@ impl Face<'_> {
                 height: second,
                 ..within
             },
-            field.needs.unwrap_or(field.about),
+            field.needs.unwrap_or(&field.about),
             Ink::of(wear.faint, wear.ground).small(),
         );
     }

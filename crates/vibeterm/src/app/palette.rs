@@ -349,7 +349,7 @@ impl App {
                 None => Choice::Set(knob.key),
             };
 
-            named(Icon::Settings, knob.label, &about, means)
+            named(Icon::Settings, &knob.label, &about, means)
         };
         let wear =
             |(name, _): &(String, _)| named(Icon::Look, name, "theme", Choice::Wear(name.clone()));

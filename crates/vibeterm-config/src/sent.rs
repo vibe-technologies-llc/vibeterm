@@ -10,6 +10,10 @@ use crate::Chord;
 pub struct Sent(BTreeMap<Chord, String>);
 
 impl Sent {
+    pub fn iter(&self) -> impl Iterator<Item = (Chord, &str)> {
+        self.0.iter().map(|(chord, text)| (*chord, text.as_str()))
+    }
+
     pub fn by(&self, event: &KeyEvent) -> Option<&str> {
         self.0
             .iter()

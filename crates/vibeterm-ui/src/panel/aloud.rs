@@ -1,4 +1,8 @@
-use super::{Around, Doing, Field, Panel, Shown, fields::Control, matching};
+use super::{
+    Around, Doing, Field, Panel, Shown,
+    fields::{self, Control},
+    matching,
+};
 use crate::{Aloud, Kind};
 
 const SETTINGS: &str = "Settings";
@@ -10,7 +14,7 @@ impl Panel {
             fields
                 .iter()
                 .find(|field| field.key == wanted)
-                .map_or("", |field| field.label)
+                .map_or("", |field| field.label.as_ref())
         };
 
         match &self.doing {
@@ -59,13 +63,13 @@ impl Panel {
         let within = field.section.name();
         let card = match &field.control {
             Control::Switch { is_on, .. } => {
-                return Aloud::of(Kind::Switch { is_on: *is_on }, within, field.label)
-                    .about(field.needs.unwrap_or(field.about));
+                return Aloud::of(Kind::Switch { is_on: *is_on }, within, field.label.as_ref())
+                    .about(field.needs.unwrap_or(&field.about));
             }
 
             Control::Items(items) if self.is_among_the_cards => {
                 if let Some((item, is_on)) = items.get(self.card) {
-                    return Aloud::of(Kind::Switch { is_on: *is_on }, field.label, item.label())
+                    return Aloud::of(Kind::Switch { is_on: *is_on }, &field.label, item.label())
                         .about(item.when().told());
                 }
 
@@ -73,8 +77,12 @@ impl Panel {
             }
 
             Control::Button(name) => {
-                return Aloud::of(Kind::Button, field.label, *name)
-                    .about(field.needs.unwrap_or(field.about));
+                return Aloud::of(Kind::Button, &field.label, *name)
+                    .about(field.needs.unwrap_or(&field.about));
+            }
+
+            Control::Remove => {
+                return Aloud::of(Kind::Button, &field.label, fields::REMOVE).about(&*field.about);
             }
 
             Control::Themes(names) if self.is_among_the_cards => names
@@ -90,13 +98,13 @@ impl Panel {
         };
 
         match card {
-            Some(card) => Aloud::of(Kind::Item, field.label, card),
+            Some(card) => Aloud::of(Kind::Item, &field.label, card),
             None => Aloud::of(
                 Kind::Item,
                 within,
                 format!("{}: {}", field.label, field.control.shown()),
             )
-            .about(field.needs.unwrap_or(field.about)),
+            .about(field.needs.unwrap_or(&field.about)),
         }
     }
 }

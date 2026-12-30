@@ -100,7 +100,8 @@ pub fn draw_control(
 
         Control::Choice(..) | Control::Items(_) => draw_choice(field, rect, hover, style, on),
 
-        Control::Button(name) => {
+        Control::Button(_) | Control::Remove => {
+            let name = field.control.shown();
             let is_pointed = matches!(hover, Some(Hit::Control(_)));
             let behind = if is_pointed {
                 on.wear.lifted
@@ -116,7 +117,7 @@ pub fn draw_control(
                 style.radius,
                 is_pointed,
             );
-            on.middle(rect, name, Ink::of(on.wear.text, behind));
+            on.middle(rect, &name, Ink::of(on.wear.text, behind));
         }
 
         Control::Number { is_slid: true, .. } => {

@@ -92,7 +92,9 @@ paths:
   Escape or their chord closes them. The sections are at the left, the open one with its groups under it, and one is shown at
   a time (`Shown`). One table (`PLACES`) says where every setting is, and a test that each is somewhere. `Changed` at the foot lists
   only what the file says otherwise, with a way to the file. What is found is headed by where it belongs, and the heading leads there. A change is seen at once and written to the settings file. There is no Apply, and each setting has a way
-  back to its default. Nothing can be set there that the file cannot say.
+  back to its default. Nothing can be set there that the file cannot say, and a number is held to what its type in
+  `vibeterm-config` takes and no narrower. What `[send]` and `[hosts]` hold is a row each (`Control::Remove`), its
+  control characters written out, with a line that opens the file to add or change one.
 - **A setting that does nothing yet says why** (`needs`) in place of what it is about, and can be set all the same.
 - **What the menu of the screen offers is chosen in the settings** (`MenuItem`), beside the menu as it would be (`Preview`). Only that menu
   is chosen: those of a tab, a pane and `+` are short and stay whole. A new item goes into `MenuItem`, or it cannot be left out.

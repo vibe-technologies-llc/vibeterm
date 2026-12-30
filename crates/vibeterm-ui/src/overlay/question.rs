@@ -199,8 +199,10 @@ impl<T> Question<T> {
             .map(|line| measure.width_in(Size::Code, line) + 2.0 * measure.of(9.0))
             .fold(0.0, f32::max)
             .min(measure.of(WIDEST_LINES));
+
         let without_lines = 2.0 * line + tall + 2.5 * padding;
         let around_the_lines = 2.0 * measure.of(6.0) + padding * 0.5;
+
         let fitting = (room.window.height - without_lines - around_the_lines) / measure.code.height;
         let shown = self.lines.len().min((fitting.max(0.0) as usize).max(1));
         let lines = if shown == 0 {
@@ -384,6 +386,7 @@ mod tests {
                 Shape::Text { text, .. } if text.starts_with("line") || text == "…" => {
                     Some(&**text)
                 }
+
                 _ => None,
             })
             .collect();

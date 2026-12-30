@@ -1,7 +1,9 @@
+use std::{borrow::Cow, iter};
+
 use vibeterm_config::{
-    Action, Chord, Config, CursorMotion, CursorShape, CursorSpeed, Dimming, FontSize, Hinting,
-    Length, Menu, MenuItem, Opacity, PasteWarning, RightClick, Said, ScrollbarShown, Spacing, TabStyle, Themes, Thickness,
-    WheelLines,
+    Action, Change, Chord, Config, CursorMotion, CursorShape, CursorSpeed, Dimming, FontSize,
+    Hinting, HostColour, HostRule, Length, Menu, MenuItem, Opacity, PasteWarning, RightClick, Said,
+    ScrollbarShown, Spacing, TabStyle, Themes, Thickness, WheelLines,
 };
 use vibeterm_theme::{Appearance, Theme};
 
@@ -16,6 +18,9 @@ const KINDS: [&str; 3] = ["All", "Dark", "Light"];
 pub const KIND: &str = "kind of themes";
 pub const FILE: &str = "the file";
 pub const CURSOR: &str = "Cursor";
+pub const REMOVE: &str = "Remove";
+const SENT: &str = "send";
+const HOSTS: &str = "hosts";
 const PLACES: &[(Section, &str, &[&str])] = &[
     (Section::Appearance, "Theme", &[THEME]),
     (
@@ -120,6 +125,8 @@ const PLACES: &[(Section, &str, &[&str])] = &[
         ],
     ),
     (Section::Shell, "Typing", &["terminal.ctrl-deletes-words"]),
+    (Section::Shell, "Sent by chords", &[SENT]),
+    (Section::Shell, "Hosts", &[HOSTS]),
     (
         Section::Shell,
         "Progress",
@@ -159,6 +166,7 @@ pub enum Control {
     Text(String, &'static str),
     Chords(Vec<Chord>),
     Button(&'static str),
+    Remove,
     Themes(Vec<usize>),
     Items(Vec<(MenuItem, bool)>),
 }
@@ -168,8 +176,8 @@ pub struct Field {
     pub section: Section,
     pub group: &'static str,
     pub key: String,
-    pub label: &'static str,
-    pub about: &'static str,
+    pub label: Cow<'static, str>,
+    pub about: Cow<'static, str>,
     pub control: Control,
     pub needs: Option<&'static str>,
     pub is_said: bool,
@@ -193,6 +201,7 @@ impl Control {
             Self::Text(text, _) => text.clone(),
             Self::Themes(_) => String::new(),
             Self::Button(name) => (*name).to_owned(),
+            Self::Remove => REMOVE.to_owned(),
 
             Self::Items(items) => {
                 let shown = items.iter().filter(|(_, is_shown)| *is_shown).count();
@@ -417,6 +426,7 @@ impl Control {
 
                 share.clamp(0.0, 1.0) as f32
             }
+
             _ => 0.0,
         }
     }
@@ -528,6 +538,8 @@ pub fn all(told: &Told<'_>) -> Vec<Field> {
         window(told.config),
         terminal(told.config),
         menu(told.config),
+        sent(told.config),
+        hosts(told.config),
     ]
     .concat();
 
@@ -536,7 +548,7 @@ pub fn all(told: &Told<'_>) -> Vec<Field> {
     for (section, group, wanted) in PLACES {
         for wanted in *wanted {
             placed.extend(
-                made.extract_if(.., |field| field.key == *wanted)
+                made.extract_if(.., |field| is_at(&field.key, wanted))
                     .map(|field| Field {
                         section: *section,
                         group,
@@ -632,8 +644,8 @@ fn field(
         group: "",
         needs: None,
         key: key.to_owned(),
-        label,
-        about,
+        label: label.into(),
+        about: about.into(),
         is_said: control != made,
         unless_said: made.shown(),
         control,
@@ -1280,6 +1292,81 @@ fn menu(config: &Config) -> Vec<Field> {
         "Each only where it can be done",
         (items(config), items(&made)),
     )]
+}
+
+fn is_at(key: &str, place: &str) -> bool {
+    key.strip_prefix(place)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(".\""))
+}
+
+fn entry(table: &str, name: &str, about: String) -> Field {
+    Field {
+        key: Change::removing_an_entry(table, name).key,
+        label: name.to_owned().into(),
+        about: about.into(),
+        control: Control::Remove,
+        is_said: true,
+        ..field(table, "", "", (Control::Remove, Control::Remove))
+    }
+}
+
+fn more_in_the_file(table: &str) -> Field {
+    field(
+        table,
+        "Add or change",
+        "Each is written in the settings file",
+        (Control::Button("Open"), Control::Button("Open")),
+    )
+}
+
+fn sent(config: &Config) -> Vec<Field> {
+    config
+        .send
+        .iter()
+        .map(|(chord, text)| {
+            let about = format!("Sends {}", written_out(text));
+
+            entry(SENT, &chord.to_string(), about)
+        })
+        .chain(iter::once(more_in_the_file(SENT)))
+        .collect()
+}
+
+fn hosts(config: &Config) -> Vec<Field> {
+    config
+        .hosts
+        .iter()
+        .map(|(pattern, rule)| entry(HOSTS, pattern, told_of(rule)))
+        .chain(iter::once(more_in_the_file(HOSTS)))
+        .collect()
+}
+
+fn written_out(text: &str) -> String {
+    text.chars()
+        .map(|letter| {
+            if letter.is_control() {
+                letter.escape_default().to_string()
+            } else {
+                letter.to_string()
+            }
+        })
+        .collect()
+}
+
+fn told_of(rule: HostRule) -> String {
+    let colour = rule.colour.map_or("colour by its name", HostColour::name);
+    let production = rule.production.map(|is_production| {
+        if is_production {
+            "production"
+        } else {
+            "not production"
+        }
+    });
+
+    iter::once(colour)
+        .chain(production)
+        .collect::<Vec<&str>>()
+        .join(", ")
 }
 
 fn keys(config: &Config) -> Vec<Field> {

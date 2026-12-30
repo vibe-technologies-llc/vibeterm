@@ -565,7 +565,11 @@ fn item_of(field: &Field, (left, top): (f32, f32), width: f32, measure: &Measure
     }
 
     let control = at_the_right(row, control_size(field, measure), (width * 0.7).floor());
-    let side = measure.of(22.0);
+    let side = if field.control == Control::Remove {
+        0.0
+    } else {
+        measure.of(22.0)
+    };
     let (cards, beside) = match &field.control {
         Control::Items(items) => items_under(row, items, measure),
         _ => (Cards::default(), Rect::default()),
@@ -639,7 +643,10 @@ pub fn control_size(field: &Field, measure: &Measure) -> (f32, f32) {
             )
         }
 
-        Control::Button(name) => (measure.width_of(name) + 2.0 * measure.of(16.0), tall),
+        Control::Button(_) | Control::Remove => (
+            measure.width_of(&field.control.shown()) + 2.0 * measure.of(16.0),
+            tall,
+        ),
 
         Control::Number { is_slid: true, .. } => {
             (measure.of(150.0) + measure.width_of("100.5 pt"), tall)

@@ -932,18 +932,26 @@ fn every_setting_has_one_place_and_every_group_one_heading() {
     keys.dedup();
 
     let written = toml::Value::try_from(&stand.config).unwrap();
-    let known = written
+    let tables = written
         .as_table()
         .unwrap()
         .iter()
-        .filter(|(table, _)| !matches!(table.as_str(), "keys" | "hosts" | "version"))
-        .flat_map(|(table, value)| match value.as_table() {
-            Some(within) => within.keys().map(|key| format!("{table}.{key}")).collect(),
-            None => vec![table.clone()],
-        });
+        .filter(|(table, _)| !matches!(table.as_str(), "keys" | "version"));
 
-    for key in known {
-        assert!(keys.contains(&key), "{key} is nowhere in the settings");
+    for (table, value) in tables {
+        let is_placed = |wanted: &str| keys.iter().any(|key| key == wanted);
+        let within = format!("{table}.");
+
+        assert!(
+            is_placed(table) || keys.iter().any(|key| key.starts_with(&within)),
+            "[{table}] is nowhere in the settings"
+        );
+
+        for key in value.as_table().into_iter().flat_map(|held| held.keys()) {
+            let key = format!("{table}.{key}");
+
+            assert!(is_placed(&key), "{key} is nowhere in the settings");
+        }
     }
 
     for section in Section::ALL {
@@ -1126,6 +1134,7 @@ fn the_card_chosen_begins_anew_when_the_kind_of_themes_changes() {
 fn the_field_that_searches_the_fonts_is_reached_by_the_arrows() {
     let stand = Stand::new();
     let mut panel = stand.panel_at(Section::Text);
+
     let family = stand.place(&panel, "font.family");
 
     panel.focused = Some(family - 1);
@@ -1170,6 +1179,7 @@ fn a_list_keeps_its_place_as_the_arrows_go_through_it() {
     let scrolled = |panel: &Panel| {
         let around = stand.around();
         let fields = panel.fields(&around);
+
         let page = panel.page(&fields, &around);
 
         panel.listed(&fields, &page, &around).unwrap().rows.scrolled
@@ -1298,9 +1308,55 @@ fn a_number_reaches_all_that_the_settings_file_can_say() {
 fn the_slider_of_the_size_gives_the_sizes_in_use_their_share_of_it() {
     let stand = Stand::new();
     let panel = stand.panel_on("font.size");
+
     let fields = panel.fields(&stand.around());
 
     let share = fields[stand.place(&panel, "font.size")].control.share();
 
     assert!((0.25..0.4).contains(&share), "{share}");
+}
+
+#[test]
+fn what_is_sent_and_the_hosts_are_listed_and_each_can_be_removed() {
+    let mut stand = Stand::new();
+
+    stand.config = Settings::parsed(
+        "[send]\n\"ctrl+alt+x\" = \"a\\u001b\\r\"\n\n[hosts.\"prod-*\"]\nproduction = true\n",
+    )
+    .unwrap()
+    .config;
+
+    let panel = stand.panel_at(Section::Shell);
+    let told: Vec<(String, String)> = panel
+        .fields(&stand.around())
+        .into_iter()
+        .filter(|field| field.control == Control::Remove)
+        .map(|field| (field.label.into_owned(), field.about.into_owned()))
+        .collect();
+
+    assert_eq!(
+        told,
+        [
+            ("ctrl+alt+x".to_owned(), "Sends a\\u{1b}\\r".to_owned()),
+            (
+                "prod-*".to_owned(),
+                "colour by its name, production".to_owned()
+            ),
+        ]
+    );
+    assert!(
+        super::knobs(&stand.around().told)
+            .iter()
+            .all(|knob| !knob.key.starts_with("send") && !knob.key.starts_with("hosts"))
+    );
+
+    for key in ["send.\"ctrl+alt+x\"", "hosts.\"prod-*\""] {
+        let mut panel = stand.panel_on(key);
+
+        let asked = stand.press(&mut panel, Key::Enter);
+
+        stand.take(&asked);
+    }
+
+    assert_eq!(stand.config, Config::default());
 }
