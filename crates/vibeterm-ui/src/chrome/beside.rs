@@ -186,14 +186,20 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
         TabStyle::Lines => foot,
     };
 
-    if let Some(settings) = chrome.settings {
+    let lies_under_the_mark = seen.look.style == TabStyle::Filled;
+
+    if let Some(settings) = chrome.settings.filter(|_| lies_under_the_mark) {
         draw_the_ground_of_the_settings(settings.rect, seen, on);
     }
 
     chrome.draw_tabs(
         seen,
         on,
-        |tab, placed, on| draw_the_ground(tab, placed.rect, seen, on),
+        |tab, placed, on| {
+            if lies_under_the_mark {
+                draw_the_ground(tab, placed.rect, seen, on);
+            }
+        },
         |placed, rect, is_held, on| {
             let stays = seen.look.style == TabStyle::Filled;
             let who = placed.map_or(Entrance::MarkOfTheSettings, |placed| {
@@ -231,6 +237,10 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
                 draw_what_parts(placed.rect, on);
             }
 
+            if !lies_under_the_mark {
+                draw_the_ground(tab, placed.rect, seen, on);
+            }
+
             draw_tab(tab, placed, seen, on);
         },
     );
@@ -243,6 +253,10 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
                 .open()
                 .last()
                 .is_some_and(|tab| seen.is_focused(tab));
+
+        if !lies_under_the_mark {
+            draw_the_ground_of_the_settings(settings.rect, seen, on);
+        }
 
         draw_the_settings(settings, is_parted, seen, on);
     }

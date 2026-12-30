@@ -979,6 +979,39 @@ mod tests {
     }
 
     #[test]
+    fn the_foot_of_the_open_tab_takes_no_bite_out_of_one_pointed_at_between_lines() {
+        let catalog = Catalog::shipped();
+        let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
+        let measure = measure();
+        let mut tabs = many(3);
+
+        let ids: Vec<TabId> = tabs.open().iter().map(|tab| tab.id).collect();
+
+        tabs.focus(ids[1]);
+
+        let look = ChromeLook {
+            has_the_settings: true,
+            style: TabStyle::Lines,
+            ..LOOK
+        };
+
+        for pointed in [Part::Tab(ids[0]), Part::Tab(ids[2]), Part::SettingsTab] {
+            let chrome = chrome(&tabs, WINDOW, look);
+            let mut sketch = Sketch::new(&wear, &measure);
+
+            chrome.draw(&tabs, Some(pointed), look, &mut sketch);
+
+            let place =
+                |is_wanted: fn(&Shape) -> bool| sketch.shapes.iter().position(is_wanted).unwrap();
+            let mark = place(|shape| matches!(shape, Shape::Moving(Moving::Joined { .. })));
+            let ground =
+                place(|shape| matches!(shape, Shape::Moving(Moving::Glow { is_on: true, .. })));
+
+            assert!(ground > mark, "{pointed:?}");
+        }
+    }
+
+    #[test]
     fn a_tab_on_a_host_says_which_in_its_colour_unless_told_not_to() {
         let catalog = Catalog::shipped();
         let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
