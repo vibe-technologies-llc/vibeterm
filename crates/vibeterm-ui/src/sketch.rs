@@ -1,4 +1,7 @@
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::{
+    any::type_name,
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 use vibeterm_core::Rgb;
 
@@ -280,9 +283,28 @@ impl<'a> Sketch<'a> {
     }
 }
 
-pub fn named(who: impl Hash) -> u64 {
+pub fn named<Who: Hash>(who: Who) -> u64 {
     let mut hasher = DefaultHasher::new();
 
+    type_name::<Who>().hash(&mut hasher);
     who.hash(&mut hasher);
     hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::named;
+
+    #[derive(Hash)]
+    struct OfATab(u64);
+
+    #[derive(Hash)]
+    struct OfAPane(u64);
+
+    #[test]
+    fn two_kinds_of_things_with_the_same_number_have_names_of_their_own() {
+        assert_eq!(named((OfATab(1), "work")), named((OfATab(1), "work")));
+        assert_ne!(named((OfATab(1), "work")), named((OfATab(2), "work")));
+        assert_ne!(named((OfATab(1), "work")), named((OfAPane(1), "work")));
+    }
 }
