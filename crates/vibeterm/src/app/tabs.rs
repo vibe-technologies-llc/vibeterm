@@ -1,4 +1,4 @@
-use std::{env, os::unix::net::UnixStream, path::PathBuf, sync::Arc, time::Instant};
+use std::{env, path::PathBuf, sync::Arc, time::Instant};
 
 use vibeterm_core::GridSize;
 use vibeterm_pty::{Program, environment_of_the_host, is_sandboxed};
@@ -11,6 +11,7 @@ use crate::{
     error::{Error, Result},
     folders::{FOLDER_WAIT, KnownFolder},
     house::Opening,
+    joining::Waiter,
     remote::Connection,
     scrollback::TempFile,
     shell::Shell,
@@ -129,12 +130,7 @@ impl App {
         }
     }
 
-    pub(super) fn keep(
-        &mut self,
-        pane: PaneId,
-        shell: Arc<Shell>,
-        waited_for_by: Option<UnixStream>,
-    ) {
+    pub(super) fn keep(&mut self, pane: PaneId, shell: Arc<Shell>, waited_for_by: Option<Waiter>) {
         self.house.has_come_home(pane, self.id);
 
         self.open.insert(

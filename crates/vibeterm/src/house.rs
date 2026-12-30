@@ -1,7 +1,6 @@
 use std::{
     collections::HashMap,
     ffi::OsString,
-    os::unix::net::UnixStream,
     path::PathBuf,
     sync::{Arc, Once, Weak},
     thread,
@@ -20,7 +19,7 @@ use crate::{
     crew,
     desktop::Desktop,
     error::{Error, Result},
-    joining,
+    joining::Waiter,
     loaded::in_a_line,
     news::{Herald, News},
     places::Places,
@@ -53,7 +52,7 @@ pub struct Opening {
     pub moved: Option<Box<Moved>>,
     pub size: Option<(u32, u32)>,
     pub hung: Option<Hung>,
-    pub waited_for_by: Option<UnixStream>,
+    pub waited_for_by: Option<Waiter>,
     pub is_measuring: bool,
     pub making: Option<Making>,
     pub restored: Option<SavedWindow>,
@@ -182,14 +181,15 @@ impl House {
         let house = Arc::clone(self);
 
         crew::set_to(move || {
-            let waiting = opening
-                .waited_for_by
-                .as_ref()
-                .and_then(|stream| stream.try_clone().ok());
+            let waiting = opening.waited_for_by.clone();
             let ended = app::run(&house, id, opening);
 
-            if let (Some(mut stream), Err(error)) = (waiting, &ended) {
-                joining::tell_why_it_ended(&mut stream, error);
+            if let (Some(waiter), Err(error)) = (&waiting, &ended) {
+                waiter.tell_why_it_ended(error);
+            }
+
+            if let Some(waiter) = waiting {
+                waiter.hang_up();
             }
 
             house.close(id, ended);

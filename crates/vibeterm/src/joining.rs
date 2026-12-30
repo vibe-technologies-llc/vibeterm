@@ -17,6 +17,7 @@ use std::{
     time::Duration,
 };
 
+use parking_lot::Mutex;
 use vibeterm_core::GridSize;
 use vibeterm_pty::Program;
 
@@ -51,6 +52,33 @@ pub struct Launch {
 pub struct Door {
     path: PathBuf,
     made: (u64, u64),
+}
+
+#[derive(Clone)]
+pub struct Waiter {
+    stream: Arc<Mutex<Option<UnixStream>>>,
+}
+
+impl Waiter {
+    pub fn of(stream: UnixStream) -> Self {
+        Self {
+            stream: Arc::new(Mutex::new(Some(stream))),
+        }
+    }
+
+    pub fn tell_why_it_ended(&self, error: &Error) {
+        if let Some(mut stream) = self.stream.lock().take() {
+            tell_why_it_ended(&mut stream, error);
+
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
+
+    pub fn hang_up(&self) {
+        if let Some(stream) = self.stream.lock().take() {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
 }
 
 impl Launch {
@@ -332,6 +360,17 @@ pub fn answer_at(path: PathBuf, house: Arc<House>) -> Option<Door> {
     door
 }
 
+fn opening_for(launch: Launch, stream: &UnixStream) -> io::Result<Opening> {
+    let waited_for_by = (!launch.execute.is_empty())
+        .then(|| stream.try_clone().map(Waiter::of))
+        .transpose()?;
+
+    Ok(Opening {
+        waited_for_by,
+        ..launch.opening()
+    })
+}
+
 fn let_in(mut stream: UnixStream, house: &Arc<House>) -> io::Result<()> {
     let mut bytes = Vec::new();
 
@@ -339,12 +378,9 @@ fn let_in(mut stream: UnixStream, house: &Arc<House>) -> io::Result<()> {
     (&mut stream).take(MOST_BYTES).read_to_end(&mut bytes)?;
 
     let launch = Launch::read(&bytes).ok_or(io::ErrorKind::InvalidData)?;
-    let waited_for_by = stream.try_clone()?;
+    let opening = opening_for(launch, &stream)?;
 
-    let opened = house.open(Opening {
-        waited_for_by: Some(waited_for_by),
-        ..launch.opening()
-    });
+    let opened = house.open(opening);
 
     if opened.is_some() {
         stream.write_all(WELCOME)?;
@@ -363,7 +399,10 @@ mod tests {
         process,
     };
 
-    use super::{Door, Launch, clear_doors_no_one_answers_at, tell_why_it_ended, until_it_ends};
+    use super::{
+        Door, Launch, Waiter, clear_doors_no_one_answers_at, opening_for, tell_why_it_ended,
+        until_it_ends,
+    };
     use crate::error::Error;
 
     #[test]
@@ -481,5 +520,49 @@ mod tests {
 
         assert_eq!(Launch::read(b""), None);
         assert_eq!(Launch::read(b"\0\0many\0"), None);
+    }
+
+    #[test]
+    fn a_waiter_writes_the_reason_once_even_when_hung_up_after() {
+        let (mut here, there) = UnixStream::pair().unwrap();
+        let waiter = Waiter::of(there);
+        let kept_by_house = waiter.clone();
+        let error = Error::WritingATheme {
+            path: PathBuf::new(),
+            source: io::Error::from_raw_os_error(2),
+        };
+
+        waiter.tell_why_it_ended(&error);
+        waiter.hang_up();
+        kept_by_house.tell_why_it_ended(&Error::NoHome);
+
+        assert!(matches!(
+            until_it_ends(&mut here, OsStr::new("nowhere")),
+            Err(Error::NotStartedThere { source, .. }) if source.kind() == io::ErrorKind::NotFound
+        ));
+
+        let mut extra = Vec::new();
+
+        std::io::Read::read_to_end(&mut here, &mut extra).unwrap();
+
+        assert!(extra.is_empty());
+    }
+
+    #[test]
+    fn a_launch_without_execute_keeps_no_socket_in_opening() {
+        let (_here, there) = UnixStream::pair().unwrap();
+
+        let plain = opening_for(Launch::default(), &there).unwrap();
+        let with_execute = opening_for(
+            Launch {
+                execute: vec!["sh".into()],
+                ..Launch::default()
+            },
+            &there,
+        )
+        .unwrap();
+
+        assert!(plain.waited_for_by.is_none());
+        assert!(with_execute.waited_for_by.is_some());
     }
 }

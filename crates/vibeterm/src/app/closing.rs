@@ -3,7 +3,10 @@ use std::time::{Duration, Instant};
 use vibeterm_ui::{PaneId, Split, TabId};
 
 use super::{App, Moved, OpenKind};
-use crate::news::{News, Queue};
+use crate::{
+    error::Error,
+    news::{News, Queue},
+};
 
 const KEPT_FOR: Duration = Duration::from_secs(10);
 
@@ -158,6 +161,26 @@ impl App {
             let shut = self.shut.remove(0);
 
             self.hang_up(&shut.moved);
+        }
+    }
+
+    pub(super) fn tell_why_it_ended(&self, error: &Error) {
+        if let Some(waiter) = &self.waited_for_by {
+            waiter.tell_why_it_ended(error);
+        }
+
+        let shut = self.shut.iter().flat_map(|shut| &shut.moved.open);
+
+        for (_, open) in shut {
+            if let Some(waiter) = &open.waited_for_by {
+                waiter.tell_why_it_ended(error);
+            }
+        }
+
+        for open in self.open.values() {
+            if let Some(waiter) = &open.waited_for_by {
+                waiter.tell_why_it_ended(error);
+            }
         }
     }
 

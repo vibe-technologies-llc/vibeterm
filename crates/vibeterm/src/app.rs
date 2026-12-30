@@ -20,8 +20,6 @@ mod watched;
 use std::{
     collections::HashMap,
     mem,
-    net::Shutdown,
-    os::unix::net::UnixStream,
     path::PathBuf,
     process,
     sync::Arc,
@@ -64,6 +62,7 @@ use crate::{
     error::Result,
     folders::Folders,
     house::{Address, Dragging, Environment, House, Opening, WindowId},
+    joining::Waiter,
     layout::{Arranged, Extent, Layout, Place},
     layouts,
     loaded::{Loaded, in_a_line},
@@ -97,7 +96,7 @@ struct Open {
     shell: Arc<Shell>,
     pointer: Option<PointerShape>,
     watched: Watched,
-    waited_for_by: Option<UnixStream>,
+    waited_for_by: Option<Waiter>,
     connection: Option<Connection>,
     connected_from: Option<PathBuf>,
     is_lost: bool,
@@ -199,7 +198,7 @@ struct App {
     program: Option<Program>,
     first_folder: Option<PathBuf>,
     environment: Option<Environment>,
-    waited_for_by: Option<UnixStream>,
+    waited_for_by: Option<Waiter>,
     restored: Option<SavedWindow>,
     has_started: bool,
     record_dirty: bool,
@@ -364,6 +363,11 @@ pub fn run(house: &Arc<House>, id: WindowId, mut opening: Opening) -> Result<()>
     house.move_out(id);
     app.leave_what_came_late();
     app.stage.end();
+
+    if let Err(error) = &ended {
+        app.tell_why_it_ended(error);
+    }
+
     app.hang_everything_up();
 
     if is_drawn.recv_timeout(LONGEST_FAREWELL).is_err() {
@@ -385,8 +389,8 @@ impl Open {
             temp.remove();
         }
 
-        if let Some(stream) = &self.waited_for_by {
-            let _ = stream.shutdown(Shutdown::Both);
+        if let Some(waiter) = &self.waited_for_by {
+            waiter.hang_up();
         }
     }
 }
