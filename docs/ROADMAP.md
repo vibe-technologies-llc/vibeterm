@@ -27,7 +27,6 @@ What is drawn:
 
 The interface, the settings and the desktop:
 
-- [S] Text fields go by grapheme and not by `char`, select with Shift, and copy and cut.
 - [S] An action nobody knows under `[keys]` takes no chord from the others, and a chord written exactly wins over one met by its
   shifted sign (`ctrl+shift+=` over `ctrl+plus`).
 
