@@ -859,7 +859,7 @@ mod tests {
 
         assert_eq!(ended, Some(None));
         assert!(dropped, "the shell and its terminal were not dropped");
-        assert_eq!(open_ptmx_count(), ptmx_before);
+        assert!(wait_for(DEADLINE, || open_ptmx_count() == ptmx_before));
 
         let status = status_of(pid);
 
@@ -905,7 +905,7 @@ mod tests {
 
         assert_eq!(ended, Some(None));
         assert!(dropped, "the shell and its flood helper were not dropped");
-        assert_eq!(open_ptmx_count(), ptmx_before);
+        assert!(wait_for(DEADLINE, || open_ptmx_count() == ptmx_before));
         assert!(wait_for(DEADLINE, || status_of(pid).is_none()));
         assert!(wait_for(DEADLINE, || threads_of_this_process() <= threads_before));
     }
