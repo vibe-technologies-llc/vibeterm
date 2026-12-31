@@ -55,7 +55,6 @@ What people coming from kitty, Ghostty, WezTerm, foot or Konsole will look for a
   refused everything, unless a setting, off by default, lets it ask.
 - [S] A bell that is seen or heard: a flash, the compositor's sound (`xdg_system_bell_v1`), or neither. Now one rung in the
   pane that has the keys does nothing at all.
-- [S] What ends a word at a double click, as a setting (`BREAKS_WORDS`).
 - [M] Searching while selecting by the keyboard: `/`, `?`, `n` and `N`.
 - [M] A tab strip that is not there while there is one tab, where asked for, or that stands at the bottom.
 - [M] Chords of several strokes, as `ctrl+a>c`.
@@ -63,7 +62,6 @@ What people coming from kitty, Ghostty, WezTerm, foot or Konsole will look for a
   prompt.
 - [S] Starting maximized or full screen, and one setting said on the command line for one window.
 - [S] The scrollback saved to a file of one's choosing. Now the editor is given a copy that goes when it is closed.
-- [S] Mouse settings: the pane under the pointer takes the keys, and the middle button does not paste.
 - [S] Text that blinks (SGR 5) blinks, by the cursor's rhythm and rest. It is kept in the cells and never drawn.
 - [S] The least contrast of text, bold in the bright colours, and the cursor's own colour, as settings.
 - [S] XTGETTCAP answers for more of what is there, as the cursor's shape and colour, struck and slanted text, once it is
