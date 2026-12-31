@@ -236,6 +236,15 @@ impl Split {
         }
     }
 
+    pub fn swap_beside(&mut self, pane: PaneId, side: Side, within: Rect) -> bool {
+        let Some(other) = self.laid_out(within, 1.0).beside(pane, side) else {
+            return false;
+        };
+
+        self.swap(pane, other);
+        true
+    }
+
     pub fn even_out(&mut self) {
         let Self::Two {
             is_across,
@@ -713,6 +722,46 @@ mod tests {
         split.swap(left, below);
 
         assert_eq!(split.panes(), [below, above, left]);
+    }
+
+    #[test]
+    fn a_pane_swaps_with_its_neighbour_in_each_direction_and_keeps_the_shares() {
+        let (mut split, [left, above, below]) = three();
+
+        split.set_share(0, 0.3);
+        split.set_share(1, 0.7);
+
+        let rects_of = |split: &Split| {
+            split
+                .laid_out(WHOLE, 1.0)
+                .panes
+                .into_iter()
+                .map(|(_, rect)| rect)
+                .collect::<Vec<Rect>>()
+        };
+        let places = rects_of(&split);
+
+        assert!(!split.swap_beside(left, Side::Left, WHOLE));
+        assert!(!split.swap_beside(above, Side::Above, WHOLE));
+        assert!(!split.swap_beside(below, Side::Below, WHOLE));
+        assert!(!split.swap_beside(above, Side::Right, WHOLE));
+        assert_eq!(split.panes(), [left, above, below]);
+
+        assert!(split.swap_beside(above, Side::Below, WHOLE));
+        assert_eq!(split.panes(), [left, below, above]);
+        assert_eq!(rects_of(&split), places);
+
+        assert!(split.swap_beside(above, Side::Above, WHOLE));
+        assert_eq!(split.panes(), [left, above, below]);
+        assert_eq!(rects_of(&split), places);
+
+        assert!(split.swap_beside(above, Side::Left, WHOLE));
+        assert_eq!(split.panes(), [above, left, below]);
+        assert_eq!(rects_of(&split), places);
+
+        assert!(split.swap_beside(above, Side::Right, WHOLE));
+        assert_eq!(split.panes(), [left, above, below]);
+        assert_eq!(rects_of(&split), places);
     }
 
     #[test]

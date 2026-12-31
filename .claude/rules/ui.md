@@ -17,7 +17,8 @@ paths:
   (`dependencies.md`).
 - **`Tabs` is never empty.** A tab opens beside the focused one and takes the focus. Closing the focused one
   focuses whichever takes its place. Closing the last says `Closed::TheLast` and changes nothing: whether
-  the window goes with it is the binary's to decide.
+  the window goes with it is the binary's to decide. `Tabs` remembers focus order by `TabId` with no duplicates
+  and drops closed or removed tabs, so `focus_the_former` steps past gone ones and does nothing when alone.
 - **A tab is a `Split` of panes**, and each `Pane` is one session, known by its `PaneId` to every thread. A tab is
   named by its own name where one was given (`Rename`), else by the pane that has the keys, and told of by the one
   that needs the person most (`the_pane_that_presses_most`). One pane may fill the tab (`is_filled_by_one`) without
@@ -113,7 +114,7 @@ paths:
   What is selected is copied, cut and pasted over by the usual keys (`edit_by_the_clipboard`), before any of them means anything else there.
 - **Typing in the settings finds them** by name, by what they say and by their key in the file, and a chord
   struck finds the action it belongs to. The chords that go to a tab do that instead (`leave_the_settings_by`): the
-  settings stand after the last tab, so the next one is the first, closing the tab closes them, and while they
+  settings stand after the last tab, so the next one is the first, `FormerTab` returns to the focused tab, closing the tab closes them, and while they
   are set aside going round comes by them.
 - **Everything is reached by the keyboard**, with the focus seen where the keys go once they lead (`is_led_by_keys`). A press
   of the pointer shows none, and the edge of the focus never glides from one setting to another.

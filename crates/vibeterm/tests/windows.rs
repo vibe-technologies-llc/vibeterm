@@ -1112,3 +1112,67 @@ fn a_new_tab_and_split_open_in_the_folder_of_the_pane_before() {
 
     assert_eq!(split_folder, format!("{}\n", there.display()));
 }
+
+#[test]
+fn former_tab_tab_like_this_and_pane_swap_work_by_the_keyboard() {
+    let settings = r#"
+[keys]
+former-tab = "ctrl+shift+`"
+tab-like-this = "alt+shift+t"
+swap-pane-left = "alt+shift+h"
+swap-pane-right = "alt+shift+l"
+"#;
+    let Some(mut hosted) = Hosted::with_settings(settings) else {
+        return;
+    };
+
+    let there = hosted.path("there");
+
+    std::fs::create_dir(&there).unwrap();
+
+    hosted
+        .hands
+        .say("tab=one; cd $OUT/there && echo $tab > $OUT/one\n");
+    hosted.wait_for("one", |text| text == "one\n");
+
+    hosted.hands.strike("alt+shift+t");
+    hosted
+        .hands
+        .say("tab=two; pwd > $OUT/like-folder; echo $tab > $OUT/two\n");
+
+    let like_folder = hosted.wait_for("like-folder", |text| text.ends_with('\n'));
+
+    assert_eq!(like_folder, format!("{}\n", there.display()));
+
+    hosted.wait_for("two", |text| text == "two\n");
+
+    hosted.hands.strike("ctrl+shift+`");
+    hosted.hands.say("echo $tab > $OUT/back-one\n");
+    hosted.wait_for("back-one", |text| text == "one\n");
+
+    hosted.hands.strike("ctrl+shift+`");
+    hosted.hands.say("echo $tab > $OUT/back-two\n");
+    hosted.wait_for("back-two", |text| text == "two\n");
+
+    hosted.hands.strike("ctrl+,");
+    hosted.hands.strike("ctrl+shift+`");
+    hosted.hands.say("echo $tab > $OUT/after-settings\n");
+    hosted.wait_for("after-settings", |text| text == "two\n");
+
+    hosted.hands.say("pane=left; echo $pane > $OUT/pane-left\n");
+    hosted.wait_for("pane-left", |text| text == "left\n");
+
+    hosted.hands.strike("ctrl+shift+d");
+    hosted
+        .hands
+        .say("pane=right; echo $pane > $OUT/pane-right\n");
+    hosted.wait_for("pane-right", |text| text == "right\n");
+
+    hosted.hands.strike("alt+shift+h");
+    hosted.hands.say("echo $pane > $OUT/still-right\n");
+    hosted.wait_for("still-right", |text| text == "right\n");
+
+    hosted.hands.strike("ctrl+alt+right");
+    hosted.hands.say("echo $pane > $OUT/now-on-right\n");
+    hosted.wait_for("now-on-right", |text| text == "left\n");
+}

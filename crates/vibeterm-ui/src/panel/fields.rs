@@ -1405,9 +1405,11 @@ pub const GROUPS: [&str; 5] = [
 const fn group_of(action: Action) -> &'static str {
     match action {
         Action::OpenTab
+        | Action::TabLikeThis
         | Action::CloseTab
         | Action::NextTab
         | Action::PreviousTab
+        | Action::FormerTab
         | Action::MoveTabRight
         | Action::MoveTabLeft
         | Action::TabOne
@@ -1433,6 +1435,10 @@ const fn group_of(action: Action) -> &'static str {
         | Action::PaneRight
         | Action::PaneUp
         | Action::PaneDown
+        | Action::SwapLeft
+        | Action::SwapRight
+        | Action::SwapUp
+        | Action::SwapDown
         | Action::GrowLeft
         | Action::GrowRight
         | Action::GrowUp

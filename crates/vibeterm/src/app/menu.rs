@@ -404,7 +404,10 @@ impl App {
                 item(Icon::Pencil, "Rename", Deed::Name(tab)),
                 Action::NameTab,
             ),
-            item(Icon::Plus, another, Deed::OpenAnother(tab)),
+            with_chord(
+                item(Icon::Plus, another, Deed::OpenAnother(tab)),
+                Action::TabLikeThis,
+            ),
         ];
         let mut close = vec![with_chord(
             item(Icon::Close, "Close", Deed::Close(tab)),
@@ -690,15 +693,7 @@ impl App {
             Deed::Connect(host) => self.connect_to(Connection::to(&host), None),
             Deed::Name(tab) => self.open_naming(tab),
 
-            Deed::OpenAnother(tab) => {
-                self.leave_the_settings();
-                self.focus(tab);
-
-                match self.connection_of(self.focused_pane()) {
-                    Ok(connection) => self.connect(connection, None),
-                    Err(_) => self.open_tab(),
-                }
-            }
+            Deed::OpenAnother(tab) => self.open_another_like(tab),
 
             Deed::GiveAWindow(tab) => {
                 if self.tabs.open().len() > 1

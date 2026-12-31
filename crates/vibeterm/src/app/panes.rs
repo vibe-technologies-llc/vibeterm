@@ -141,6 +141,14 @@ impl App {
         }
     }
 
+    pub(super) fn swap_the_pane(&mut self, side: Side) {
+        if self.tabs.focused_mut().swap_beside(side, self.layout.body) {
+            self.is_stale = true;
+            self.is_urgent = true;
+            self.record_dirty = true;
+        }
+    }
+
     pub(super) fn nudge_the_divider(&mut self, side: Side) {
         let pane = self.focused_pane();
         let split = self.tabs.focused().split();

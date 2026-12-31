@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::{Host, Name, Side, Split};
+use crate::{Host, Name, Rect, Side, Split};
 
 const LONGEST_NAME: usize = 256;
 
@@ -229,6 +229,14 @@ impl Tab {
         is_here
     }
 
+    pub fn swap_beside(&mut self, side: Side, within: Rect) -> bool {
+        if self.is_filled_by_one {
+            return false;
+        }
+
+        self.split.swap_beside(self.focused, side, within)
+    }
+
     pub fn join(&mut self, other: Self, beside: PaneId, side: Side) {
         self.split.join(beside, side, other.split);
         self.panes.extend(other.panes);
@@ -377,6 +385,7 @@ pub enum Closed {
 pub struct Tabs {
     open: Vec<Tab>,
     focused: usize,
+    visited: Vec<TabId>,
 }
 
 impl Tabs {
@@ -385,10 +394,20 @@ impl Tabs {
     }
 
     pub fn with(tab: Tab) -> Self {
+        let id = tab.id;
+
         Self {
             open: vec![tab],
             focused: 0,
+            visited: vec![id],
         }
+    }
+
+    fn note_focused(&mut self) {
+        let id = self.focused().id;
+
+        self.visited.retain(|seen| *seen != id);
+        self.visited.push(id);
     }
 
     pub fn insert(&mut self, tab: Tab, place: usize) {
@@ -415,6 +434,7 @@ impl Tabs {
 
         self.focused += 1;
         self.open.insert(self.focused, tab);
+        self.note_focused();
 
         id
     }
@@ -457,7 +477,18 @@ impl Tabs {
 
         tab.is_looked_at();
         self.focused = place;
+        self.note_focused();
         true
+    }
+
+    pub fn former(&self) -> Option<TabId> {
+        let focused = self.focused().id;
+
+        self.visited.iter().rev().copied().find(|id| *id != focused)
+    }
+
+    pub fn focus_the_former(&mut self) -> bool {
+        self.former().is_some_and(|id| self.focus(id))
     }
 
     pub fn focus_the_next(&mut self) {
@@ -529,6 +560,8 @@ impl Tabs {
             self.focused -= 1;
         }
 
+        self.visited.retain(|seen| *seen != id);
+        self.note_focused();
         Closed::OneOfSeveral
     }
 
@@ -540,7 +573,7 @@ impl Tabs {
 #[cfg(test)]
 mod tests {
     use super::{Closed, Hearing, Mark, Pane, PaneId, State, Tab, TabId, Tabs, Working, who_hears};
-    use crate::Side;
+    use crate::{Rect, Side};
 
     fn tab(title: &str) -> Tab {
         Tab::of(Pane::new(title.to_owned()))
@@ -987,5 +1020,87 @@ mod tests {
                 "{label}"
             );
         }
+    }
+
+    #[test]
+    fn going_to_the_former_tab_goes_back_and_forth_and_does_nothing_alone() {
+        let mut alone = Tabs::with_one("only".to_owned());
+
+        let only = alone.focused().id;
+
+        assert_eq!(alone.former(), None);
+        assert!(!alone.focus_the_former());
+        assert_eq!(alone.focused().id, only);
+
+        let (mut tabs, [first, second, third]) = three();
+
+        assert!(tabs.focus(first));
+        assert_eq!(tabs.former(), Some(third));
+        assert!(tabs.focus_the_former());
+        assert_eq!(tabs.focused().id, third);
+        assert!(tabs.focus_the_former());
+        assert_eq!(tabs.focused().id, first);
+        assert_eq!(tabs.visited, [second, third, first]);
+    }
+
+    #[test]
+    fn closing_or_removing_the_former_tab_steps_to_the_one_before_it_and_leaves_no_gone_ids() {
+        let (mut tabs, [first, second, third]) = three();
+
+        assert_eq!(tabs.focused().id, third);
+        assert_eq!(tabs.former(), Some(second));
+        assert_eq!(tabs.close(second), Closed::OneOfSeveral);
+        assert!(!tabs.visited.contains(&second));
+        assert_eq!(tabs.former(), Some(first));
+        assert!(tabs.focus_the_former());
+        assert_eq!(tabs.focused().id, first);
+
+        let guest = tabs.open_beside_the_focused(tab("guest"));
+
+        assert_eq!(tabs.focused().id, guest);
+        assert_eq!(tabs.former(), Some(first));
+        assert_eq!(tabs.close(guest), Closed::OneOfSeveral);
+        assert!(!tabs.visited.contains(&guest));
+        assert_eq!(tabs.focused().id, third);
+        assert_eq!(tabs.former(), Some(first));
+        assert!(tabs.focus_the_former());
+        assert_eq!(tabs.focused().id, first);
+    }
+
+    #[test]
+    fn moving_tabs_keeps_the_order_in_which_they_were_focused() {
+        let (mut tabs, [first, second, third]) = three();
+
+        assert!(tabs.focus(first));
+        assert!(tabs.focus(third));
+
+        tabs.move_to(first, 2);
+        tabs.move_to(third, 0);
+
+        assert_eq!(tabs.focused().id, third);
+        assert!(tabs.focus_the_former());
+        assert_eq!(tabs.focused().id, first);
+        assert!(tabs.focus_the_former());
+        assert_eq!(tabs.focused().id, third);
+        assert_eq!(tabs.visited, [second, first, third]);
+    }
+
+    #[test]
+    fn swapping_a_pane_keeps_its_focus_and_does_nothing_while_one_fills_the_tab() {
+        let (mut tab, [left, right]) = split();
+        let whole = Rect::new(0.0, 0.0, 800.0, 600.0);
+
+        assert_eq!(tab.focused(), right);
+
+        tab.is_filled_by_one = true;
+
+        assert!(!tab.swap_beside(Side::Left, whole));
+        assert_eq!(tab.split().panes(), [left, right]);
+
+        tab.is_filled_by_one = false;
+
+        assert!(tab.swap_beside(Side::Left, whole));
+        assert_eq!(tab.split().panes(), [right, left]);
+        assert_eq!(tab.focused(), right);
     }
 }

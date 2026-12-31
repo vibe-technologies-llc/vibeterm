@@ -249,6 +249,16 @@ impl App {
         self.open_tab_with(&program, None, None);
     }
 
+    pub(super) fn open_another_like(&mut self, tab: TabId) {
+        self.leave_the_settings();
+        self.focus(tab);
+
+        match self.connection_of(self.focused_pane()) {
+            Ok(connection) => self.connect(connection, None),
+            Err(_) => self.open_tab(),
+        }
+    }
+
     pub(super) fn open_tab_with(
         &mut self,
         program: &Program,
@@ -447,6 +457,12 @@ impl App {
         }
 
         self.after_a_change_of_tab();
+    }
+
+    pub(super) fn focus_the_former(&mut self) {
+        if self.tabs.focus_the_former() {
+            self.after_a_change_of_tab();
+        }
     }
 
     pub(super) fn move_the_tab(&mut self, is_right: bool) {
