@@ -166,6 +166,9 @@ impl App {
                 address.clone(),
             ) {
                 Ok(shell) => {
+                    shell
+                        .terminal()
+                        .break_words_at(&self.dress.config.terminal.word_breaks);
                     started.insert(*pane, shell);
                 }
 

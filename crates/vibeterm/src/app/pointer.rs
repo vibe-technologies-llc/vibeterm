@@ -507,6 +507,10 @@ impl App {
             None if self.palette.is_some() || self.menu.is_some() => {}
 
             None => {
+                if shows_pointer {
+                    self.follow_the_pointer();
+                }
+
                 self.tell_of_a_move();
                 self.look_for_a_link();
             }
@@ -519,6 +523,35 @@ impl App {
 
         if shows_pointer {
             self.point();
+        }
+    }
+
+    fn follow_the_pointer(&mut self) {
+        if !self.dress.config.terminal.focus_follows_mouse
+            || !self.is_within()
+            || self.pointer.holding.is_some()
+            || self.carrying.is_some()
+            || self.guest.is_some()
+            || self.drops_on.is_some()
+            || self.is_covered()
+            || self.panel.is_some()
+            || self.search.is_some()
+            || self.rename.is_some()
+            || self.labels.is_some()
+            || self
+                .open
+                .get(&self.focused_pane())
+                .is_some_and(|open| open.secret.is_some())
+        {
+            return;
+        }
+
+        let Some(pane) = self.layout.pane_at(self.pointer.x, self.pointer.y) else {
+            return;
+        };
+
+        if pane != self.focused_pane() && self.tabs.tab_of(pane) == Some(self.tabs.focused().id) {
+            self.focus_pane(pane);
         }
     }
 
@@ -1200,7 +1233,11 @@ impl App {
                 self.stage.touched(shell.pane);
             }
 
-            PointerButton::Middle => self.paste_from(Clipboard::Primary),
+            PointerButton::Middle => {
+                if self.dress.config.terminal.middle_click_pastes {
+                    self.paste_from(Clipboard::Primary);
+                }
+            }
 
             PointerButton::Right => match self.dress.config.terminal.right_click {
                 RightClick::Menu => self.ask_for_a_menu(),

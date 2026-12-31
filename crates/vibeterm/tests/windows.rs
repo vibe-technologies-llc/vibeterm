@@ -1176,3 +1176,64 @@ swap-pane-right = "alt+shift+l"
     hosted.hands.say("echo $pane > $OUT/now-on-right\n");
     hosted.wait_for("now-on-right", |text| text == "left\n");
 }
+
+#[test]
+fn focus_follows_the_pointer_only_when_the_setting_is_on() {
+    for follows in [false, true] {
+        let Some(mut hosted) =
+            Hosted::with_terminal_settings(&format!("focus-follows-mouse = {follows}"))
+        else {
+            return;
+        };
+
+        hosted.hands.say("pane=left; echo $pane > $OUT/left\n");
+        hosted.wait_for("left", |text| text == "left\n");
+
+        hosted.hands.strike("ctrl+shift+d");
+        hosted.hands.say("pane=right; echo $pane > $OUT/right\n");
+        hosted.wait_for("right", |text| text == "right\n");
+
+        let frame = hosted.wait_for_windows(1)[0];
+
+        hosted
+            .hands
+            .point_at(frame.x + frame.width / 4, frame.y + frame.height * 2 / 3);
+        hosted.hands.say("echo $pane > $OUT/heard\n");
+
+        let heard = hosted.wait_for("heard", |text| text.ends_with('\n'));
+        let expected = if follows { "left\n" } else { "right\n" };
+
+        assert_eq!(heard, expected, "focus-follows-mouse = {follows}");
+    }
+}
+
+#[test]
+fn the_middle_button_pastes_only_when_the_setting_is_on() {
+    let program = format!("yes abcdefg-wordy | head -c 6000 | tr '\\n' ' '; {KEEP_ALL_READ}");
+
+    for pastes in [true, false] {
+        let Some(mut hosted) = Hosted::running_with_terminal_settings(
+            &format!("middle-click-pastes = {pastes}"),
+            &program,
+        ) else {
+            return;
+        };
+
+        hosted.wait_for("ready", |text| text == "ready");
+
+        let frame = hosted.wait_for_windows(1)[0];
+
+        hosted
+            .hands
+            .point_at(frame.x + frame.width * 2 / 3, frame.y + frame.height / 2);
+        hosted.hands.click();
+        hosted.hands.click();
+        hosted.hands.click_middle();
+        hosted.hands.say("!");
+
+        let read = hosted.wait_for("read", |text| text.ends_with('!'));
+        let expected = if pastes { "abcdefg-wordy!" } else { "!" };
+
+        assert_eq!(read, expected, "middle-click-pastes = {pastes}");
+    }
+}

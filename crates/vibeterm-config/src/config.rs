@@ -15,6 +15,7 @@ use crate::{
 const DEFAULT_SCROLLBACK: usize = 10_000;
 const DEFAULT_PADDING: u16 = 8;
 const DEFAULT_WEB_SEARCH: &str = "https://duckduckgo.com/?q={}";
+const DEFAULT_WORD_BREAKS: &str = "\"'`()[]{}<>|,;│";
 const DEFAULT_NOTIFY_AFTER: u32 = 10;
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -157,6 +158,9 @@ pub struct Terminal {
     pub shell: Option<PathBuf>,
     pub editor: Option<String>,
     pub copy_on_select: bool,
+    pub word_breaks: String,
+    pub focus_follows_mouse: bool,
+    pub middle_click_pastes: bool,
     pub right_click: RightClick,
     pub web_search: String,
     pub asks_before_closing: bool,
@@ -249,6 +253,9 @@ impl Default for Terminal {
             shell: None,
             editor: None,
             copy_on_select: false,
+            word_breaks: DEFAULT_WORD_BREAKS.to_owned(),
+            focus_follows_mouse: false,
+            middle_click_pastes: true,
             right_click: RightClick::default(),
             web_search: DEFAULT_WEB_SEARCH.to_owned(),
             asks_before_closing: true,
@@ -484,5 +491,27 @@ mod tests {
         assert!(!older.window.restore);
         assert!(settings.strangers.is_empty(), "{:?}", settings.strangers);
         assert!(settings.config.window.restore);
+    }
+
+    #[test]
+    fn mouse_settings_and_word_breaks_have_their_defaults_and_are_read() {
+        let default = Config::default();
+        let settings = Settings::parsed(
+            "[terminal]\nword-breaks = \"-/\"\nfocus-follows-mouse = true\nmiddle-click-pastes = false\n",
+        )
+        .unwrap();
+        let empty = Settings::parsed("[terminal]\nword-breaks = \"\"\n").unwrap();
+
+        assert_eq!(default.terminal.word_breaks, "\"'`()[]{}<>|,;│");
+        assert!(!default.terminal.focus_follows_mouse);
+        assert!(default.terminal.middle_click_pastes);
+
+        assert!(settings.strangers.is_empty(), "{:?}", settings.strangers);
+        assert_eq!(settings.config.terminal.word_breaks, "-/");
+        assert!(settings.config.terminal.focus_follows_mouse);
+        assert!(!settings.config.terminal.middle_click_pastes);
+
+        assert!(empty.strangers.is_empty(), "{:?}", empty.strangers);
+        assert_eq!(empty.config.terminal.word_breaks, "");
     }
 }

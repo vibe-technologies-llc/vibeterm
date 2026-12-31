@@ -11,7 +11,7 @@ use std::borrow::Cow;
 
 use controls::{Style, copy_in, options_in, steps, track_of, worn_when};
 use face::Face;
-use fields::{Control, Field, KIND, is_of};
+use fields::{Control, Field, KIND, WORD_BREAKS, is_of};
 pub use items::icon_of_an_item;
 use items::{Preview, Sample};
 use list::{Choices, Listed, Open, Sought as Words, draw_choices, draw_search, draw_the_card};
@@ -1872,7 +1872,7 @@ fn text_change(key: &str, text: &str) -> Change {
 
     Change::of(
         key,
-        if text.is_empty() {
+        if text.is_empty() && key != WORD_BREAKS {
             Said::AsMade
         } else {
             Said::Text(text.to_owned())

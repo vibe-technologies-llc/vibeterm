@@ -186,6 +186,15 @@ and without either the desktop chooses.
 .BR copy\-on\-select " = false"
 Whether what is selected goes to the clipboard at once.
 .TP
+.BR word\-breaks " = \(dq\e\(dq'\`()[]{}<>|,;│\(dq"
+Letters that end a word at a double click or when selecting by words. White space always ends a word, whatever is said; an empty string means only white space does.
+.TP
+.BR focus\-follows\-mouse " = false"
+Whether moving the pointer over another pane of the shown tab gives it the keys. Does nothing while a button is held, something is dragged, an overlay or search is open or a password is typed.
+.TP
+.BR middle\-click\-pastes " = true"
+Whether the middle button on the terminal pastes the primary selection. A program that asks for the mouse is told of the button either way, and middle clicking a tab or a pane's bar is unchanged.
+.TP
 .BR right\-click " = \(dqmenu\(dq"
 What the right button does over the text:
 .B menu

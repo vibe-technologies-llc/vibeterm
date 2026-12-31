@@ -74,6 +74,7 @@ paths:
   since is counted on its twin at the bottom, which leads to the end. The one above covers no more than it needs and goes under the search or a message in
   its corner (`in_the_corner`). Both are drawn by the render thread from the view it draws, and there is neither at the end of the scrollback.
 - **Panes without the keys are dimmed** (`dim_panes`) by the ground laid over them, except those that hear what is typed. The focused pane of a window that lost the focus is not dimmed either.
+- **Focus follows the pointer** (`focus_follows_mouse`, `follow_the_pointer`) only when the pointer itself moves over another pane of the shown tab, never when panes move or tabs change under a still pointer, and never while a button is held, something is dragged, an overlay, search, rename or labels are open, or a password is typed (`secret`).
 - **The `Palette` is also answered from outside** (`Purpose`): the lines found in every tab, and what a layout would keep and run before it is
   saved. Then it shows what it is given and sorts nothing.
 - **The scroll bar hides** (`Stirred`): it is there while the scrollback is scrolled and for a moment after, and where the pointer
@@ -93,7 +94,7 @@ paths:
   Escape or their chord closes them. The sections are at the left, the open one with its groups under it, and one is shown at
   a time (`Shown`). One table (`PLACES`) says where every setting is, and a test that each is somewhere. `Changed` at the foot lists
   only what the file says otherwise, with a way to the file. What is found is headed by where it belongs, and the heading leads there. A change is seen at once and written to the settings file. There is no Apply, and each setting has a way
-  back to its default. Nothing can be set there that the file cannot say, and a number is held to what its type in
+  back to its default. Clearing `WORD_BREAKS` writes an empty string rather than resetting it, since only white space then ends a word; its undo restores the default. Nothing can be set there that the file cannot say, and a number is held to what its type in
   `vibeterm-config` takes and no narrower. What `[send]` and `[hosts]` hold is a row each (`Control::Remove`), its
   control characters written out, with a line that opens the file to add or change one.
 - **A setting that does nothing yet says why** (`needs`) in place of what it is about, and can be set all the same.

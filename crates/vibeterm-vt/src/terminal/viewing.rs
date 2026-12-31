@@ -9,7 +9,7 @@ use crate::{
     Reason, Row, RowSeen, Selection, Span, View, view::Held,
 };
 
-const BREAKS_WORDS: &str = " \t\"'`()[]{}<>|,;│";
+pub(super) const BREAKS_WORDS: &str = "\"'`()[]{}<>|,;│";
 const MOST_FAILED_SHOWN: usize = 256;
 const MOST_ROWS_JOINED: u64 = 128;
 const LONGEST_ADDRESS: usize = 4096;
@@ -561,8 +561,8 @@ impl Terminal {
             return one_cell;
         };
 
-        let kind = is_break(*letter);
-        let is_same = |(letter, _): &&(char, Edge)| is_break(*letter) == kind;
+        let kind = self.is_break(*letter);
+        let is_same = |(letter, _): &&(char, Edge)| self.is_break(*letter) == kind;
 
         if kind && *letter != ' ' {
             return one_cell;
@@ -729,10 +729,10 @@ impl Terminal {
             .map(|row| row.text_in(0..u16::MAX).trim_end().to_owned())
             .collect()
     }
-}
 
-pub(super) fn is_break(letter: char) -> bool {
-    BREAKS_WORDS.contains(letter)
+    pub(super) fn is_break(&self, letter: char) -> bool {
+        letter.is_whitespace() || self.word_breaks.contains(letter)
+    }
 }
 
 pub(super) fn push_column(on: &mut Vec<(u64, Range<u16>)>, line: u64, column: u16) {

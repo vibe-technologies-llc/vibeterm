@@ -96,7 +96,7 @@ impl App {
         program: &Program,
         folder: Option<PathBuf>,
     ) -> Result<Arc<Shell>> {
-        Shell::start(
+        let shell = Shell::start(
             pane,
             program,
             folder.as_deref(),
@@ -104,7 +104,13 @@ impl App {
             self.terminal_settings(pane),
             self.dress.colours(),
             self.address(),
-        )
+        )?;
+
+        shell
+            .terminal()
+            .break_words_at(&self.dress.config.terminal.word_breaks);
+
+        Ok(shell)
     }
 
     fn terminal_settings(&self, pane: PaneId) -> Settings {

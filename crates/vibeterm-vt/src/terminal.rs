@@ -112,6 +112,7 @@ pub struct Terminal {
     is_all_changed: bool,
     seen_in: u64,
     selection: Option<Selection>,
+    word_breaks: String,
     marker: Option<marking::Marker>,
     skimming: skimming::Skimming,
     matches: Vec<Match>,
@@ -171,6 +172,7 @@ impl Terminal {
             is_all_changed: true,
             seen_in: 0,
             selection: None,
+            word_breaks: viewing::BREAKS_WORDS.to_owned(),
             marker: None,
             skimming: skimming::Skimming::default(),
             matches: Vec::new(),
@@ -286,6 +288,10 @@ impl Terminal {
         self.offset = self.offset.min(self.history.len());
         self.settle();
         self.is_all_changed = true;
+    }
+
+    pub fn break_words_at(&mut self, letters: &str) {
+        self.word_breaks = letters.to_owned();
     }
 
     pub fn resize(&mut self, size: GridSize, cell: CellSize) {

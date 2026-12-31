@@ -19,6 +19,7 @@ pub const KIND: &str = "kind of themes";
 pub const FILE: &str = "the file";
 pub const CURSOR: &str = "Cursor";
 pub const REMOVE: &str = "Remove";
+pub(super) const WORD_BREAKS: &str = "terminal.word-breaks";
 const SENT: &str = "send";
 const HOSTS: &str = "hosts";
 const PLACES: &[(Section, &str, &[&str])] = &[
@@ -87,9 +88,18 @@ const PLACES: &[(Section, &str, &[&str])] = &[
     (
         Section::Mouse,
         "Selecting",
-        &["terminal.copy-on-select", "terminal.click-moves-cursor"],
+        &[
+            "terminal.copy-on-select",
+            WORD_BREAKS,
+            "terminal.click-moves-cursor",
+        ],
     ),
-    (Section::Mouse, "Pasting", &["terminal.paste-warning"]),
+    (
+        Section::Mouse,
+        "Pasting",
+        &["terminal.middle-click-pastes", "terminal.paste-warning"],
+    ),
+    (Section::Mouse, "Focus", &["terminal.focus-follows-mouse"]),
     (
         Section::Scrolling,
         "History",
@@ -1113,6 +1123,8 @@ fn terminal(config: &Config) -> Vec<Field> {
     };
     let web_search =
         |config: &Config| Control::Text(config.terminal.web_search.clone(), "No web search");
+    let word_breaks =
+        |config: &Config| Control::Text(config.terminal.word_breaks.clone(), "Only white space");
     let kept = |config: &Config| {
         counted(
             config.terminal.scrollback_lines as f64,
@@ -1171,6 +1183,24 @@ fn terminal(config: &Config) -> Vec<Field> {
             "Copy on select",
             "To the clipboard, not only the selection",
             switches(|config| config.terminal.copy_on_select),
+        ),
+        field(
+            WORD_BREAKS,
+            "Word breaks",
+            "Letters that end a word on a double click, beside white space",
+            (word_breaks(config), word_breaks(&made)),
+        ),
+        field(
+            "terminal.focus-follows-mouse",
+            "Focus follows the pointer",
+            "The pane under the pointer takes the keys",
+            switches(|config| config.terminal.focus_follows_mouse),
+        ),
+        field(
+            "terminal.middle-click-pastes",
+            "Middle click pastes",
+            "From the primary selection on the terminal",
+            switches(|config| config.terminal.middle_click_pastes),
         ),
         field(
             "terminal.right-click",

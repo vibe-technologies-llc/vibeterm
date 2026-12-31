@@ -882,3 +882,30 @@ fn a_line_that_fills_the_last_row_below_the_region_is_whole() {
 
     assert_eq!(terminal.selected_text().as_deref(), Some("klcdefghij"));
 }
+
+#[test]
+fn what_ends_a_word_follows_the_setting_and_always_includes_white_space() {
+    let mut terminal = fed(40, 2, "foo/bar-baz (qux)\tword");
+
+    assert_eq!(
+        selected(&mut terminal, By::Word, (0, 1), (0, 1)),
+        "foo/bar-baz"
+    );
+    assert_eq!(selected(&mut terminal, By::Word, (0, 13), (0, 13)), "qux");
+
+    terminal.break_words_at("-/");
+
+    assert_eq!(selected(&mut terminal, By::Word, (0, 1), (0, 1)), "foo");
+    assert_eq!(selected(&mut terminal, By::Word, (0, 5), (0, 5)), "bar");
+    assert_eq!(selected(&mut terminal, By::Word, (0, 9), (0, 9)), "baz");
+    assert_eq!(selected(&mut terminal, By::Word, (0, 13), (0, 13)), "(qux)");
+
+    terminal.break_words_at("");
+
+    assert_eq!(
+        selected(&mut terminal, By::Word, (0, 1), (0, 1)),
+        "foo/bar-baz"
+    );
+    assert_eq!(selected(&mut terminal, By::Word, (0, 13), (0, 13)), "(qux)");
+    assert_eq!(selected(&mut terminal, By::Word, (0, 24), (0, 24)), "word");
+}

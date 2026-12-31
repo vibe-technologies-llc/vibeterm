@@ -15,6 +15,7 @@ use wayland_protocols_plasma::{
 
 const LEFT_BUTTON: u32 = 0x110;
 const RIGHT_BUTTON: u32 = 0x111;
+const MIDDLE_BUTTON: u32 = 0x112;
 const ACTIVE: u32 = 1;
 const PLAIN: &str = "`1234567890-=[]\\;',./";
 const SHIFTED: &str = "~!@#$%^&*()_+{}|:\"<>?";
@@ -301,6 +302,21 @@ impl Hands {
     pub fn click_right(&mut self) {
         self.press_right();
         self.release_right();
+    }
+
+    pub fn press_middle(&mut self) {
+        self.input.button(MIDDLE_BUTTON, 1);
+        self.settle();
+    }
+
+    pub fn release_middle(&mut self) {
+        self.input.button(MIDDLE_BUTTON, 0);
+        self.settle();
+    }
+
+    pub fn click_middle(&mut self) {
+        self.press_middle();
+        self.release_middle();
     }
 
     pub fn wheel(&mut self, by: f64) {

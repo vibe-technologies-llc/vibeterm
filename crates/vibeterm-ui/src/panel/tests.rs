@@ -1428,3 +1428,79 @@ fn what_is_sent_and_the_hosts_are_listed_and_each_can_be_removed() {
 
     assert_eq!(stand.config, Config::default());
 }
+
+#[test]
+fn mouse_settings_and_word_breaks_are_shown_written_and_reset_in_the_panel() {
+    let mut stand = Stand::new();
+
+    let panel = stand.panel_at(Section::Mouse);
+    let mouse_fields = panel.fields(&stand.around());
+    let group_of = |key: &str| {
+        mouse_fields
+            .iter()
+            .find(|field| field.key == key)
+            .map(|field| field.group)
+    };
+
+    assert_eq!(group_of("terminal.word-breaks"), Some("Selecting"));
+    assert_eq!(group_of("terminal.middle-click-pastes"), Some("Pasting"));
+    assert_eq!(group_of("terminal.focus-follows-mouse"), Some("Focus"));
+
+    let mut panel = stand.panel_on("terminal.focus-follows-mouse");
+
+    let asked = stand.press(&mut panel, Key::Enter);
+
+    stand.take(&asked);
+
+    assert!(stand.config.terminal.focus_follows_mouse);
+
+    let mut panel = stand.panel_on("terminal.middle-click-pastes");
+
+    let asked = stand.press(&mut panel, Key::Enter);
+
+    stand.take(&asked);
+
+    assert!(!stand.config.terminal.middle_click_pastes);
+
+    let mut panel = stand.panel_on("terminal.word-breaks");
+
+    assert_eq!(stand.press(&mut panel, Key::Enter), []);
+    assert_eq!(
+        stand.press_with(&mut panel, Key::Letter('a'), Modifiers::CONTROL),
+        []
+    );
+
+    stand.write(&mut panel, "-/");
+
+    let asked = stand.press(&mut panel, Key::Enter);
+
+    stand.take(&asked);
+
+    assert_eq!(stand.config.terminal.word_breaks, "-/");
+
+    let mut panel = stand.panel_on("terminal.word-breaks");
+
+    assert_eq!(stand.press(&mut panel, Key::Enter), []);
+    assert_eq!(
+        stand.press_with(&mut panel, Key::Letter('a'), Modifiers::CONTROL),
+        []
+    );
+    assert_eq!(stand.press(&mut panel, Key::Backspace), []);
+
+    let asked = stand.press(&mut panel, Key::Enter);
+
+    stand.take(&asked);
+
+    assert_eq!(stand.config.terminal.word_breaks, "");
+
+    let mut panel = stand.panel_on("terminal.word-breaks");
+
+    let asked = stand.press(&mut panel, Key::Delete);
+
+    stand.take(&asked);
+
+    assert_eq!(
+        stand.config.terminal.word_breaks,
+        Config::default().terminal.word_breaks
+    );
+}

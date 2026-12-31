@@ -100,6 +100,30 @@ impl Hosted {
         Some(hosted)
     }
 
+    pub fn with_terminal_settings(terminal_settings: &str) -> Option<Self> {
+        let mut hosted = Self::empty()?;
+        let settings = SETTINGS.replace(
+            "shell = \"/bin/sh\"",
+            &format!("shell = \"/bin/sh\"\n{terminal_settings}"),
+        );
+
+        fs::write(hosted.path("vibeterm/config.toml"), settings).unwrap();
+        hosted.open(&[]);
+        Some(hosted)
+    }
+
+    pub fn running_with_terminal_settings(terminal_settings: &str, program: &str) -> Option<Self> {
+        let mut hosted = Self::empty()?;
+        let settings = SETTINGS.replace(
+            "shell = \"/bin/sh\"",
+            &format!("shell = \"/bin/sh\"\n{terminal_settings}"),
+        );
+
+        fs::write(hosted.path("vibeterm/config.toml"), settings).unwrap();
+        hosted.open(&["-e", "/bin/sh", "-c", program]);
+        Some(hosted)
+    }
+
     pub fn with_editor(extra_settings: &str, editor: &Path) -> Option<Self> {
         let mut hosted = Self::empty()?;
         let settings = format!("{SETTINGS}\n{extra_settings}\n");

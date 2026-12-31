@@ -1,4 +1,4 @@
-use super::{Scroll, Terminal, viewing::is_break};
+use super::{Scroll, Terminal};
 use crate::{By, Edge, Point, Selection, Span};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,7 +233,7 @@ impl Terminal {
                     continue;
                 }
 
-                if is_break(*letter) {
+                if self.is_break(*letter) {
                     is_past_a_word = true;
                 } else if is_past_a_word && *edge > at {
                     return *edge;
@@ -265,7 +265,7 @@ impl Terminal {
                     continue;
                 }
 
-                if !is_break(*letter) {
+                if !self.is_break(*letter) {
                     begins = Some(*edge);
                 } else if begins.is_some() {
                     break;

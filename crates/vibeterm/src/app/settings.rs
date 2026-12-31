@@ -158,7 +158,9 @@ impl App {
         let has_new_font = before.font != config.font;
         let has_new_cursor = before.cursor != config.cursor;
         let has_new_length = before.terminal.scrollback_lines != config.terminal.scrollback_lines;
+        let has_new_word_breaks = before.terminal.word_breaks != config.terminal.word_breaks;
         let lines = config.terminal.scrollback_lines;
+        let word_breaks = config.terminal.word_breaks.clone();
         let blinks = config.cursor.blink;
         let shape = self.cursor_shape();
 
@@ -171,6 +173,10 @@ impl App {
 
             if has_new_length {
                 terminal.keep_lines(lines);
+            }
+
+            if has_new_word_breaks {
+                terminal.break_words_at(&word_breaks);
             }
         }
 
