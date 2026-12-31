@@ -81,7 +81,9 @@ A pseudo-terminal alone carries some 590 MB a second, so nothing can come much f
   second listener thread, sleeping in `epoll` with no timer), with the same per-pane bounds and round-robin
   fairness across panes: progress gathers to the last, closes go ahead of notices and mark an in-flight notice so it is
   closed as soon as its number returns, at most one notice per pane is in flight at a time, and calls time out so a
-  flooding pane or a silent desktop holds up nothing and holds no unbounded memory. It also watches the desktop's
+  flooding pane or a silent desktop holds up nothing and holds no unbounded memory. Before a signal is understood the
+  answers that came ahead of it are taken (`let_answers_go_first`), or a press right after a notice is shown would be of
+  a number not known yet. It also watches the desktop's
   accessibility status (`News::IsReadAloud`) on the same connection, so `Voice` (`accesskit_unix`) is started only once
   a screen reader is enabled; `an_idle_window_with_the_desktop_heard_wakes_for_nothing` holds that an idle window with
   the desktop heard wakes no thread repeatedly.

@@ -645,7 +645,11 @@ async fn listen(
             return Ok(());
         };
 
-        match understood(&message?, shown) {
+        let message = message?;
+
+        let_answers_go_first().await;
+
+        match understood(&message, shown) {
             Some(Heard::News(news)) => tell(news),
 
             Some(Heard::CheckReadAloud) => {
@@ -657,6 +661,21 @@ async fn listen(
             None => {}
         }
     }
+}
+
+async fn let_answers_go_first() {
+    let mut has_waited = false;
+
+    poll_fn(|context| {
+        if has_waited {
+            return Poll::Ready(());
+        }
+
+        has_waited = true;
+        context.waker().wake_by_ref();
+        Poll::Pending
+    })
+    .await;
 }
 
 async fn read_aloud(connection: &Connection) -> Option<bool> {
