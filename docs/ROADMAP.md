@@ -50,9 +50,6 @@ built and installed in a container by hand; the workflows that do it have not ru
 
 What people coming from kitty, Ghostty, WezTerm, foot or Konsole will look for and not find, the most used first.
 
-- [L] A running vibeterm told what to do from the command line: open a tab, split, send text, go to a tab, list them.
-  The socket of `joining` takes only a launch now. What runs inside a pane is
-  refused everything, unless a setting, off by default, lets it ask.
 - [S] A bell that is seen or heard: a flash, the compositor's sound (`xdg_system_bell_v1`), or neither. Now one rung in the
   pane that has the keys does nothing at all.
 - [M] Searching while selecting by the keyboard: `/`, `?`, `n` and `N`.
