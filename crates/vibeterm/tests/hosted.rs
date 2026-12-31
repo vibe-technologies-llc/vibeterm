@@ -294,7 +294,13 @@ fn is_installed(program: &str) -> bool {
 }
 
 fn within(folder: &Path, mut command: Command) -> Command {
-    for forgotten in ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "ENV"] {
+    for forgotten in [
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "WAYLAND_SOCKET",
+        "ENV",
+        "VIBETERM_INSIDE",
+    ] {
         command.env_remove(forgotten);
     }
 

@@ -7,9 +7,6 @@ use std::{
         unix::{ffi::OsStrExt, net::UnixStream},
     },
     path::PathBuf,
-    process,
-    sync::OnceLock,
-    time::SystemTime,
 };
 
 use rustix::{
@@ -22,8 +19,7 @@ use rustix::{
 
 use crate::front::process_file;
 
-const MARKER_NAME: &str = "VIBETERM_INSIDE";
-const MARKER_BYTES: usize = 16;
+pub(crate) const INSIDE: (&str, &str) = ("VIBETERM_INSIDE", "1");
 const MOST_STAT_BYTES: u64 = 16 << 10;
 const MOST_ENVIRON_BYTES: u64 = 512 << 10;
 const MOST_FDS: usize = 4096;
@@ -54,41 +50,8 @@ pub(crate) struct ProcessStat {
     pub start_time: u64,
 }
 
-pub fn inside_marker() -> (&'static str, &'static str) {
-    static VALUE: OnceLock<String> = OnceLock::new();
-
-    let value = VALUE.get_or_init(|| {
-        let mut bytes = [0_u8; MARKER_BYTES];
-
-        if File::open("/dev/urandom")
-            .and_then(|mut file| file.read_exact(&mut bytes))
-            .is_err()
-        {
-            let pid = process::id().to_le_bytes();
-            let now = SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .map_or(0, |duration| duration.as_nanos())
-                .to_le_bytes();
-
-            bytes[..4].copy_from_slice(&pid);
-            bytes[4..].copy_from_slice(&now[..12]);
-        }
-
-        let mut hex = String::with_capacity(MARKER_BYTES * 2);
-
-        for byte in bytes {
-            hex.push(hex_digit(byte >> 4));
-            hex.push(hex_digit(byte & 0x0f));
-        }
-
-        hex
-    });
-
-    (MARKER_NAME, value.as_str())
-}
-
 pub fn origin_of_peer(stream: &UnixStream, panes: &[PaneOrigin]) -> Origin {
-    origin_of_peer_with_marker(stream, panes, inside_marker())
+    origin_of_peer_with_marker(stream, panes, INSIDE.0)
 }
 
 pub(crate) fn read_process_stat(pid: Pid) -> Option<ProcessStat> {
@@ -99,11 +62,7 @@ pub(crate) fn read_process_stat(pid: Pid) -> Option<ProcessStat> {
     parse_process_stat(&text).filter(|stat| stat.pid == pid)
 }
 
-fn origin_of_peer_with_marker(
-    stream: &UnixStream,
-    panes: &[PaneOrigin],
-    marker: (&str, &str),
-) -> Origin {
+fn origin_of_peer_with_marker(stream: &UnixStream, panes: &[PaneOrigin], marker: &str) -> Origin {
     let Ok(cred) = socket_peercred(stream) else {
         return Origin::Unknown;
     };
@@ -312,15 +271,11 @@ fn matches_any_pane(stat: &ProcessStat, panes: &[PaneOrigin]) -> bool {
     })
 }
 
-fn has_marker(environ: &[u8], (name, value): (&str, &str)) -> bool {
-    let name = name.as_bytes();
-    let value = value.as_bytes();
-
+fn has_marker(environ: &[u8], name: &str) -> bool {
     environ.split(|byte| *byte == 0).any(|entry| {
         entry
-            .strip_prefix(name)
-            .and_then(|rest| rest.strip_prefix(b"="))
-            == Some(value)
+            .strip_prefix(name.as_bytes())
+            .is_some_and(|rest| rest.starts_with(b"="))
     })
 }
 
@@ -364,14 +319,6 @@ fn parse_process_stat(text: &str) -> Option<ProcessStat> {
     })
 }
 
-fn hex_digit(nibble: u8) -> char {
-    match nibble {
-        0..=9 => (b'0' + nibble) as char,
-        10..=15 => (b'a' + (nibble - 10)) as char,
-        _ => '0',
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::{
@@ -389,7 +336,7 @@ mod tests {
     use vibeterm_core::{CellSize, GridSize};
 
     use super::{
-        Origin, PaneOrigin, has_marker, inside_marker, origin_of_peer, origin_of_peer_with_marker,
+        INSIDE, Origin, PaneOrigin, has_marker, origin_of_peer, origin_of_peer_with_marker,
         parse_process_stat,
     };
     use crate::{Program, Session};
@@ -398,6 +345,8 @@ mod tests {
         width: NonZeroU32::new(9).unwrap(),
         height: NonZeroU32::new(20).unwrap(),
     };
+
+    const NO_MARKER: &str = "NOTHING_SAYS_THIS";
 
     fn write_connector(dir: &Path, socket: &Path) -> PathBuf {
         let script = dir.join("connect.py");
@@ -436,7 +385,7 @@ mod tests {
         }
     }
 
-    fn run_in_pane_and_check(script: &str, marker: (&str, &str)) -> Origin {
+    fn run_in_pane_and_check(script: &str, marker: &str) -> Origin {
         let dir = env::temp_dir().join(format!(
             "vibeterm-origin-{}-{}",
             process::id(),
@@ -492,13 +441,58 @@ mod tests {
     }
 
     #[test]
-    fn marker_matching_checks_exact_name_and_value() {
-        let environ = b"PATH=/bin\0VIBETERM_INSIDE=abc123\0HOME=/tmp\0";
+    fn the_marker_is_known_by_its_whole_name_whatever_it_holds() {
+        for environ in [
+            b"PATH=/bin\0VIBETERM_INSIDE=1\0HOME=/tmp\0".as_slice(),
+            b"VIBETERM_INSIDE=\0",
+            b"VIBETERM_INSIDE=other",
+        ] {
+            assert!(has_marker(environ, INSIDE.0));
+        }
 
-        assert!(has_marker(environ, ("VIBETERM_INSIDE", "abc123")));
-        assert!(!has_marker(environ, ("VIBETERM_INSIDE", "abc12")));
-        assert!(!has_marker(environ, ("VIBETERM_INSIDE", "abc1234")));
-        assert!(!has_marker(environ, ("OTHER", "abc123")));
+        assert!(!has_marker(b"VIBETERM_INSIDER=1\0", INSIDE.0));
+        assert!(!has_marker(b"PATH=VIBETERM_INSIDE=1\0", INSIDE.0));
+    }
+
+    #[test]
+    fn a_process_in_a_pane_of_another_vibeterm_is_refused() {
+        let dir = env::temp_dir().join(format!("vibeterm-origin-another-{}", process::id()));
+
+        let _ = fs::remove_dir_all(&dir);
+
+        fs::create_dir_all(&dir).unwrap();
+
+        let socket = dir.join("peer.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let connector = write_connector(&dir, &socket);
+        let session = Session::start(
+            &Program {
+                path: PathBuf::from("/bin/sh"),
+                args: vec![
+                    "-c".into(),
+                    format!("exec python3 {}", connector.display()).into(),
+                ],
+                environment: Vec::new(),
+            },
+            None,
+            None,
+            GridSize::CLASSIC,
+            CELL,
+        )
+        .unwrap();
+
+        let mut stream = accept_soon(&listener);
+
+        let origin = origin_of_peer(&stream, &[]);
+
+        let _ = stream.write_all(b"x");
+
+        drop(stream);
+        session.hang_up();
+        session.bury();
+        fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(origin, Origin::Inside);
     }
 
     #[test]
@@ -528,7 +522,7 @@ mod tests {
 
         let mut outside = Command::new("python3")
             .arg(&connector)
-            .env_remove(inside_marker().0)
+            .env_remove(INSIDE.0)
             .spawn()
             .unwrap();
 
@@ -551,17 +545,15 @@ mod tests {
 
     #[test]
     fn a_direct_child_of_a_pane_is_refused() {
-        let origin = run_in_pane_and_check("exec {CONNECT}", ("VIBETERM_INSIDE", "unused"));
+        let origin = run_in_pane_and_check("exec {CONNECT}", NO_MARKER);
 
         assert_eq!(origin, Origin::Inside);
     }
 
     #[test]
     fn a_grandchild_of_a_pane_is_refused_even_without_the_marker() {
-        let origin = run_in_pane_and_check(
-            "unset VIBETERM_INSIDE; /bin/sh -c '{CONNECT}'",
-            inside_marker(),
-        );
+        let origin =
+            run_in_pane_and_check("unset VIBETERM_INSIDE; /bin/sh -c '{CONNECT}'", INSIDE.0);
 
         assert_eq!(origin, Origin::Inside);
     }
@@ -570,11 +562,11 @@ mod tests {
     fn a_process_after_setsid_is_refused() {
         let without_marker = run_in_pane_and_check(
             "unset VIBETERM_INSIDE; setsid -w /bin/sh -c '{CONNECT} </dev/null >/dev/null 2>&1'",
-            inside_marker(),
+            INSIDE.0,
         );
         let detached_with_marker = run_in_pane_and_check(
             "setsid -f /bin/sh -c '{CONNECT} </dev/null >/dev/null 2>&1'; sleep 2",
-            inside_marker(),
+            INSIDE.0,
         );
 
         assert_eq!(without_marker, Origin::Inside);
@@ -701,7 +693,7 @@ mod tests {
 
     #[test]
     fn a_child_in_a_pane_receives_the_inside_marker() {
-        let (name, expected) = inside_marker();
+        let (name, expected) = INSIDE;
         let session = Session::start(
             &Program {
                 path: PathBuf::from("/bin/sh"),
@@ -736,7 +728,7 @@ mod tests {
 
             let _ = a.read(&mut byte);
         });
-        let origin = origin_of_peer(&b, &[]);
+        let origin = origin_of_peer_with_marker(&b, &[], NO_MARKER);
 
         drop(b);
         handle.join().unwrap();

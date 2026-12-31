@@ -105,8 +105,8 @@ A pseudo-terminal alone carries some 590 MB a second, so nothing can come much f
   SO_PEERPIDFD wrapper, the peer is identified by `socket_peercred` and pinned at once with `pidfd_open` and an open
   `/proc/<pid>` directory descriptor while verifying the socket has not hung up and the process has not exited, guarding
   against pid reuse. A peer that descends from any pane's child (`PaneOrigin`), shares a pane's session or controlling
-  terminal, holds an open descriptor to a pane's pseudo-terminal, carries the per-instance `inside_marker` in its
-  environment, or whose origin cannot be determined is refused before any window is queried (so `list` reveals no titles
+  terminal, holds an open descriptor to a pane's pseudo-terminal, carries the marker every pane is started with (`INSIDE`) in its
+  environment, whichever vibeterm started it, or whose origin cannot be determined is refused before any window is queried (so `list` reveals no titles
   or folders to it). What this guard does not cover: a hostile program of the same user can escape its descent by
   combining `setsid`, double-forking, closing terminal descriptors and scrubbing its environment, or by asking an
   external daemon such as `systemd-run`, D-Bus or a multiplexer started outside vibeterm (for example `tmux` attached

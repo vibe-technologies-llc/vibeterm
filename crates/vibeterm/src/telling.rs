@@ -1217,19 +1217,24 @@ pub fn format_listing(windows: &[WindowListing]) -> String {
         for tab in &window.tabs {
             let mark = if tab.focused { "*" } else { " " };
 
-            let _ = writeln!(out, "  tab {} {mark}  {}", tab.id, tab.title);
+            let _ = writeln!(out, "  tab {} {mark}  {}", tab.id, harmless(&tab.title));
 
             for pane in &tab.panes {
                 let mark = if pane.focused { "*" } else { " " };
 
-                let _ = write!(out, "    pane {} {mark}  {}", pane.id, pane.title);
+                let _ = write!(
+                    out,
+                    "    pane {} {mark}  {}",
+                    pane.id,
+                    harmless(&pane.title)
+                );
 
                 if let Some(folder) = &pane.folder {
-                    let _ = write!(out, "  {folder}");
+                    let _ = write!(out, "  {}", harmless(folder));
                 }
 
                 if let Some(host) = &pane.host {
-                    let _ = write!(out, "  [{host}]");
+                    let _ = write!(out, "  [{}]", harmless(host));
                 }
 
                 out.push('\n');
@@ -1238,6 +1243,10 @@ pub fn format_listing(windows: &[WindowListing]) -> String {
     }
 
     out
+}
+
+fn harmless(text: &str) -> String {
+    text.replace(char::is_control, "\u{fffd}")
 }
 
 pub fn format_listing_json(windows: &[WindowListing]) -> String {
@@ -1311,7 +1320,7 @@ fn push_json_string(out: &mut String, value: &str) {
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
 
-            c if (c as u32) < 0x20 => {
+            c if c.is_control() => {
                 let _ = write!(out, "\\u{:04x}", c as u32);
             }
 
@@ -1550,6 +1559,34 @@ mod tests {
         ));
 
         peer.join().unwrap();
+    }
+
+    #[test]
+    fn what_a_folder_is_named_reaches_no_terminal_as_a_sequence() {
+        let windows = [WindowListing {
+            id: 1,
+            focused: true,
+            tabs: vec![TabListing {
+                id: 1,
+                title: "a\u{1b}]0;b\u{7}".to_owned(),
+                focused: true,
+                panes: vec![PaneListing {
+                    id: 1,
+                    title: "c\u{9b}2J".to_owned(),
+                    folder: Some("/tmp/\u{1b}[2J\nwindow 9".to_owned()),
+                    host: Some("h\u{7f}".to_owned()),
+                    focused: true,
+                }],
+            }],
+        }];
+
+        let text = format_listing(&windows);
+        let json = format_listing_json(&windows);
+
+        assert_eq!(text.lines().count(), 3);
+        assert!(!text.replace('\n', "").contains(char::is_control));
+        assert!(!json.trim_end().contains(char::is_control));
+        assert!(json.contains("c\\u009b2J"));
     }
 
     #[test]

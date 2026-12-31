@@ -30,7 +30,7 @@ use vibeterm_core::{CellSize, GridSize};
 use crate::{
     Error, Result,
     front::process_file,
-    origin::{PaneOrigin, inside_marker, read_process_stat, tty_info},
+    origin::{INSIDE, PaneOrigin, read_process_stat, tty_info},
     reap,
     sandbox::{is_sandboxed, start_on_the_host},
     signals,
@@ -122,12 +122,11 @@ impl Session {
 
         let folder = folder.filter(|folder| folder.is_dir());
         let (tty_nr, tty_path) = tty_info(terminal.as_fd());
-        let marker = inside_marker();
 
         if is_sandboxed() {
             let mut spoken = SPOKEN.to_vec();
 
-            spoken.push(marker);
+            spoken.push(INSIDE);
 
             let child =
                 start_on_the_host(program, folder, &spoken, &terminal).map_err(|source| {
@@ -148,7 +147,7 @@ impl Session {
                 .envs(environment.iter().map(|(name, value)| (name, value)));
         }
 
-        command = command.envs(SPOKEN).env(marker.0, marker.1).envs(
+        command = command.envs(SPOKEN).env(INSIDE.0, INSIDE.1).envs(
             program
                 .environment
                 .iter()
