@@ -1,6 +1,7 @@
-use std::{thread, time::Duration};
+use std::{collections::BTreeMap, fs, thread, time::Duration};
 
 use wayland_client::protocol::wl_data_device_manager::DndAction;
+use zbus::connection::Builder;
 
 use crate::{
     giver::{Giver, SIDE},
@@ -1664,5 +1665,112 @@ fn commands_fail_without_starting_vibeterm_when_none_is_running() {
         String::from_utf8_lossy(&output.stderr).contains("no running vibeterm"),
         "{}",
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn thread_switches(pid: u32) -> BTreeMap<u32, (String, u64, u64)> {
+    let mut found = BTreeMap::new();
+    let entries = fs::read_dir(format!("/proc/{pid}/task")).unwrap();
+
+    for entry in entries.flatten() {
+        let Some(tid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let Ok(status) = fs::read_to_string(entry.path().join("status")) else {
+            continue;
+        };
+        let mut name = String::new();
+        let mut voluntary = 0;
+        let mut nonvoluntary = 0;
+
+        for line in status.lines() {
+            if let Some(value) = line.strip_prefix("Name:") {
+                name = value.trim().to_owned();
+            } else if let Some(value) = line.strip_prefix("voluntary_ctxt_switches:") {
+                voluntary = value.trim().parse().unwrap_or(0);
+            } else if let Some(value) = line.strip_prefix("nonvoluntary_ctxt_switches:") {
+                nonvoluntary = value.trim().parse().unwrap_or(0);
+            }
+        }
+
+        found.insert(tid, (name, voluntary, nonvoluntary));
+    }
+
+    found
+}
+
+#[test]
+fn an_idle_window_with_the_desktop_heard_wakes_for_nothing() {
+    const REST: Duration = Duration::from_secs(6);
+    const MOST_SWITCHES: u64 = 2;
+
+    let Some(mut hosted) = Hosted::with_a_desktop() else {
+        return;
+    };
+
+    hosted.hands.say("echo up > $OUT/ready\n");
+    hosted.wait_for("ready", |text| text == "up\n");
+
+    let address = hosted.bus_address().unwrap().to_owned();
+    let connection = zbus::block_on(async { Builder::address(address.as_str()).build().await })
+        .expect("a connection to the test session bus");
+
+    soon(|| {
+        let names: Vec<String> = zbus::block_on(async {
+            let reply = connection
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus"),
+                    "ListNames",
+                    &(),
+                )
+                .await
+                .ok()?;
+
+            reply.body().deserialize().ok()
+        })?;
+
+        (names.len() >= 3).then_some(())
+    });
+
+    drop(connection);
+    thread::sleep(Duration::from_secs(2));
+
+    let pid = hosted.terminal_pid();
+    let before = thread_switches(pid);
+
+    thread::sleep(REST);
+
+    let after = thread_switches(pid);
+    let mut woke = Vec::new();
+    let mut stray = Vec::new();
+
+    for (tid, (name, voluntary, nonvoluntary)) in &after {
+        let (_, before_voluntary, before_nonvoluntary) =
+            before.get(tid).cloned().unwrap_or_default();
+        let delta_voluntary = voluntary.saturating_sub(before_voluntary);
+        let delta_nonvoluntary = nonvoluntary.saturating_sub(before_nonvoluntary);
+
+        if name == "zruntime" || name.starts_with("blocking-") {
+            stray.push(format!("{tid} ({name})"));
+        }
+
+        if delta_voluntary + delta_nonvoluntary > MOST_SWITCHES {
+            woke.push(format!(
+                "{tid} ({name}): +{delta_voluntary} voluntary, +{delta_nonvoluntary} nonvoluntary"
+            ));
+        }
+    }
+
+    assert!(stray.is_empty(), "unexpected helper threads: {stray:?}");
+    assert!(
+        woke.is_empty(),
+        "threads woke while idle:\n{}",
+        woke.join("\n")
     );
 }

@@ -1,10 +1,9 @@
 use std::{
     collections::{HashMap, VecDeque},
     future::{Future, poll_fn},
-    pin::Pin,
+    pin::{Pin, pin},
     sync::Arc,
     task::{Poll, Waker},
-    thread,
     time::Duration,
 };
 
@@ -22,6 +21,13 @@ use crate::{
     news::{News, NoticeClosed, Pressed},
 };
 
+const DBUS: &str = "org.freedesktop.DBus";
+const DBUS_AT: &str = "/org/freedesktop/DBus";
+const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+const A11Y_BUS: &str = "org.a11y.Bus";
+const A11Y_AT: &str = "/org/a11y/bus";
+const A11Y_STATUS: &str = "org.a11y.Status";
+const A11Y_ENABLED: &str = "IsEnabled";
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_AT: &str = "/org/freedesktop/Notifications";
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
@@ -214,41 +220,33 @@ impl std::fmt::Debug for Desktop {
 
 impl Desktop {
     pub fn reached(tell: impl Fn(News) + Send + 'static) -> Self {
+        Self::reached_with(Builder::session(), tell)
+    }
+
+    fn reached_with(builder: Builder<'static>, tell: impl Fn(News) + Send + 'static) -> Self {
         let outbox = Arc::new(Mutex::new(Outbox::default()));
         let asking = Arc::clone(&outbox);
 
         crew::set_to(move || {
-            let connection = match zbus::block_on(async {
-                Builder::session()
-                    .method_timeout(LONGEST_ANSWER)
-                    .build()
-                    .await
-            }) {
-                Ok(connection) => connection,
+            zbus::block_on(async {
+                let connection = match builder.method_timeout(LONGEST_ANSWER).build().await {
+                    Ok(connection) => connection,
 
-                Err(error) => {
-                    tracing::info!(
-                        error = &error as &dyn std::error::Error,
-                        "there is no desktop to talk to"
-                    );
-                    asking.lock().close();
-                    return;
-                }
-            };
-            let shown = Arc::new(Mutex::new(Shown::default()));
-            let heard = Arc::clone(&shown);
-            let listening = connection.clone();
+                    Err(error) => {
+                        tracing::info!(
+                            error = &error as &dyn std::error::Error,
+                            "there is no desktop to talk to"
+                        );
+                        asking.lock().close();
+                        return;
+                    }
+                };
+                let shown = Mutex::new(Shown::default());
 
-            thread::spawn(move || {
-                if let Err(error) = zbus::block_on(listen(&listening, &heard, &tell)) {
-                    tracing::info!(
-                        error = &error as &dyn std::error::Error,
-                        "the desktop is not listened to"
-                    );
-                }
+                serve(&connection, &asking, &shown, &tell).await;
+
+                let _ = connection.close().await;
             });
-
-            zbus::block_on(drive(&asking, &shown, &Bus(&connection)));
         });
 
         Self(Arc::new(DropHandle(outbox)))
@@ -540,6 +538,35 @@ async fn drive(outbox: &Mutex<Outbox>, shown: &Mutex<Shown>, backend: &impl Back
     .await;
 }
 
+async fn serve(
+    connection: &Connection,
+    outbox: &Mutex<Outbox>,
+    shown: &Mutex<Shown>,
+    tell: &(impl Fn(News) + Send),
+) {
+    let backend = Bus(connection);
+    let mut driving = pin!(drive(outbox, shown, &backend));
+    let mut listening = Some(pin!(listen(connection, shown, tell)));
+
+    poll_fn(|context| {
+        if let Some(running) = listening.as_mut()
+            && let Poll::Ready(result) = running.as_mut().poll(context)
+        {
+            if let Err(error) = result {
+                tracing::info!(
+                    error = &error as &dyn std::error::Error,
+                    "the desktop is not listened to"
+                );
+            }
+
+            listening = None;
+        }
+
+        driving.as_mut().poll(context)
+    })
+    .await;
+}
+
 fn log_error(result: zbus::Result<()>) {
     if let Err(error) = result {
         tracing::info!(
@@ -547,6 +574,11 @@ fn log_error(result: zbus::Result<()>) {
             "a notification was not shown"
         );
     }
+}
+
+enum Heard {
+    News(News),
+    CheckReadAloud,
 }
 
 async fn listen(
@@ -564,8 +596,25 @@ async fn listen(
         .interface(PORTAL_SETTINGS)
         .path(PORTAL_AT)
         .build()?;
+    let a11y = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .interface(PROPERTIES)
+        .member("PropertiesChanged")
+        .path(A11Y_AT)
+        .arg(0, A11Y_STATUS)
+        .build()?;
+    let a11y_owner = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .sender(DBUS)
+        .interface(DBUS)
+        .member("NameOwnerChanged")
+        .path(DBUS_AT)
+        .arg(0, A11Y_BUS)
+        .build()?;
     let mut notified = MessageStream::for_match_rule(notified, connection, None).await?;
     let mut set = MessageStream::for_match_rule(set, connection, None).await?;
+    let mut a11y = MessageStream::for_match_rule(a11y, connection, None).await?;
+    let mut a11y_owner = MessageStream::for_match_rule(a11y_owner, connection, None).await?;
 
     for key in [COLOUR_SCHEME, LESS_MOTION] {
         if let Some(news) = appearance(connection, key)
@@ -576,9 +625,13 @@ async fn listen(
         }
     }
 
+    if let Some(is_read_aloud) = read_aloud(connection).await {
+        tell(News::IsReadAloud(is_read_aloud));
+    }
+
     loop {
         let next = poll_fn(|context| {
-            for stream in [&mut notified, &mut set] {
+            for stream in [&mut notified, &mut set, &mut a11y, &mut a11y_owner] {
                 if let Poll::Ready(message) = Pin::new(stream).poll_next(context) {
                     return Poll::Ready(message);
                 }
@@ -592,10 +645,35 @@ async fn listen(
             return Ok(());
         };
 
-        if let Some(news) = understood(&message?, shown) {
-            tell(news);
+        match understood(&message?, shown) {
+            Some(Heard::News(news)) => tell(news),
+
+            Some(Heard::CheckReadAloud) => {
+                if let Some(is_read_aloud) = read_aloud(connection).await {
+                    tell(News::IsReadAloud(is_read_aloud));
+                }
+            }
+
+            None => {}
         }
     }
+}
+
+async fn read_aloud(connection: &Connection) -> Option<bool> {
+    let answer = connection
+        .call_method(
+            Some(A11Y_BUS),
+            A11Y_AT,
+            Some(PROPERTIES),
+            "Get",
+            &(A11Y_STATUS, A11Y_ENABLED),
+        )
+        .await
+        .ok()?;
+    let body = answer.body();
+    let said: OwnedVariant = body.deserialize().ok()?;
+
+    bool::try_from(said).ok()
 }
 
 async fn appearance(connection: &Connection, key: &str) -> Option<u32> {
@@ -623,7 +701,7 @@ fn news_of(key: &str, value: u32) -> Option<News> {
     }
 }
 
-fn understood(message: &Message, shown: &Mutex<Shown>) -> Option<News> {
+fn understood(message: &Message, shown: &Mutex<Shown>) -> Option<Heard> {
     let header = message.header();
     let body = message.body();
 
@@ -635,7 +713,44 @@ fn understood(message: &Message, shown: &Mutex<Shown>) -> Option<News> {
                 return None;
             }
 
-            news_of(&key, u32::try_from(value).ok()?)
+            news_of(&key, u32::try_from(value).ok()?).map(Heard::News)
+        }
+
+        "PropertiesChanged" => {
+            let (interface, changed, invalidated): (
+                String,
+                HashMap<String, OwnedVariant>,
+                Vec<String>,
+            ) = body.deserialize().ok()?;
+
+            if interface != A11Y_STATUS {
+                return None;
+            }
+
+            if let Some(value) = changed.get(A11Y_ENABLED) {
+                return bool::try_from(value)
+                    .ok()
+                    .map(|is_read_aloud| Heard::News(News::IsReadAloud(is_read_aloud)));
+            }
+
+            invalidated
+                .iter()
+                .any(|name| name == A11Y_ENABLED)
+                .then_some(Heard::CheckReadAloud)
+        }
+
+        "NameOwnerChanged" => {
+            let (name, _, new_owner): (String, String, String) = body.deserialize().ok()?;
+
+            if name != A11Y_BUS {
+                return None;
+            }
+
+            Some(if new_owner.is_empty() {
+                Heard::News(News::IsReadAloud(false))
+            } else {
+                Heard::CheckReadAloud
+            })
         }
 
         "ActivationToken" => {
@@ -652,13 +767,21 @@ fn understood(message: &Message, shown: &Mutex<Shown>) -> Option<News> {
         "ActionInvoked" => {
             let (number, _): (u32, String) = body.deserialize().ok()?;
 
-            shown.lock().pressed(number).map(News::Pressed)
+            shown
+                .lock()
+                .pressed(number)
+                .map(News::Pressed)
+                .map(Heard::News)
         }
 
         "NotificationClosed" => {
             let (number, _): (u32, u32) = body.deserialize().ok()?;
 
-            shown.lock().closed(number).map(News::NoticeClosed)
+            shown
+                .lock()
+                .closed(number)
+                .map(News::NoticeClosed)
+                .map(Heard::News)
         }
 
         _ => None,
@@ -766,19 +889,35 @@ fn escaped(text: &str) -> String {
 mod tests {
     use std::{
         collections::{HashMap, VecDeque},
+        env, fs,
         future::{Future, poll_fn},
+        os::unix::fs::DirBuilderExt,
+        path::PathBuf,
         pin::{Pin, pin},
+        process::{Child, Command, Stdio},
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+            mpsc,
+        },
         task::{Context, Poll, Waker},
+        thread,
+        time::{Duration, Instant},
     };
 
+    use futures_core::Stream;
     use parking_lot::Mutex;
     use vibeterm_ui::PaneId;
     use vibeterm_vt::Urgency;
+    use zbus::{MatchRule, Message, MessageStream, Variant, connection::Builder, message::Type};
 
     use super::{
-        Backend, MOST_SHOWS_IN_FLIGHT, MOST_WAITING_PER_PANE, Notice, Outbox, Shown, drive, escaped,
+        A11Y_AT, A11Y_BUS, A11Y_ENABLED, A11Y_STATUS, APPEARANCE, Backend, COLOUR_SCHEME, DBUS,
+        DBUS_AT, Desktop, Heard, LESS_MOTION, MOST_SHOWS_IN_FLIGHT, MOST_WAITING_PER_PANE,
+        NOTIFICATIONS, NOTIFICATIONS_AT, Notice, Outbox, PORTAL, PORTAL_AT, PORTAL_SETTINGS,
+        PROPERTIES, Shown, TASKBAR, drive, escaped, understood,
     };
-    use crate::news::NoticeClosed;
+    use crate::news::{News, NoticeClosed, Pressed};
 
     fn notice(pane: PaneId, id: Option<&str>, title: &str, is_closed_reported: bool) -> Notice {
         Notice {
@@ -1086,5 +1225,415 @@ mod tests {
                 .values()
                 .all(|queue| queue.len() <= MOST_WAITING_PER_PANE)
         );
+    }
+
+    #[test]
+    fn accessibility_signals_report_enabled_changes_or_ask_for_a_recheck() {
+        let shown = Mutex::new(Shown::default());
+
+        let enabled = Message::signal(A11Y_AT, PROPERTIES, "PropertiesChanged")
+            .build(&(
+                A11Y_STATUS,
+                HashMap::from([(A11Y_ENABLED, Variant::from(true))]),
+                Vec::<String>::new(),
+            ))
+            .unwrap();
+        let disabled = Message::signal(A11Y_AT, PROPERTIES, "PropertiesChanged")
+            .build(&(
+                A11Y_STATUS,
+                HashMap::from([(A11Y_ENABLED, Variant::from(false))]),
+                Vec::<String>::new(),
+            ))
+            .unwrap();
+        let invalidated = Message::signal(A11Y_AT, PROPERTIES, "PropertiesChanged")
+            .build(&(
+                A11Y_STATUS,
+                HashMap::<String, Variant<'_>>::new(),
+                vec![A11Y_ENABLED],
+            ))
+            .unwrap();
+        let unrelated = Message::signal(A11Y_AT, PROPERTIES, "PropertiesChanged")
+            .build(&(
+                "org.example.Other",
+                HashMap::from([(A11Y_ENABLED, Variant::from(true))]),
+                Vec::<String>::new(),
+            ))
+            .unwrap();
+        let acquired = Message::signal(DBUS_AT, DBUS, "NameOwnerChanged")
+            .build(&(A11Y_BUS, "", ":1.9"))
+            .unwrap();
+        let lost = Message::signal(DBUS_AT, DBUS, "NameOwnerChanged")
+            .build(&(A11Y_BUS, ":1.9", ""))
+            .unwrap();
+        let other_owner = Message::signal(DBUS_AT, DBUS, "NameOwnerChanged")
+            .build(&("org.example.Other", "", ":1.9"))
+            .unwrap();
+
+        assert!(matches!(
+            understood(&enabled, &shown),
+            Some(Heard::News(News::IsReadAloud(true)))
+        ));
+        assert!(matches!(
+            understood(&disabled, &shown),
+            Some(Heard::News(News::IsReadAloud(false)))
+        ));
+        assert!(matches!(
+            understood(&invalidated, &shown),
+            Some(Heard::CheckReadAloud)
+        ));
+        assert!(understood(&unrelated, &shown).is_none());
+        assert!(matches!(
+            understood(&acquired, &shown),
+            Some(Heard::CheckReadAloud)
+        ));
+        assert!(matches!(
+            understood(&lost, &shown),
+            Some(Heard::News(News::IsReadAloud(false)))
+        ));
+        assert!(understood(&other_owner, &shown).is_none());
+    }
+
+    struct PrivateBus {
+        folder: PathBuf,
+        address: String,
+        daemon: Child,
+    }
+
+    impl PrivateBus {
+        fn start() -> Option<Self> {
+            static SERIAL: AtomicUsize = AtomicUsize::new(0);
+
+            let has_daemon = env::var_os("PATH").is_some_and(|path| {
+                env::split_paths(&path).any(|folder| folder.join("dbus-daemon").is_file())
+            });
+
+            if !has_daemon {
+                return None;
+            }
+
+            let folder = env::temp_dir().join(format!(
+                "vt-bus-{}-{}",
+                std::process::id(),
+                SERIAL.fetch_add(1, Ordering::Relaxed)
+            ));
+            let mut private = fs::DirBuilder::new();
+
+            private.mode(0o700).create(&folder).unwrap();
+
+            let socket = folder.join("bus");
+            let address = format!("unix:path={}", socket.display());
+            let config_path = folder.join("bus.conf");
+            let config = format!(
+                "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\" \
+                 \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n\
+                 <busconfig>\n\
+                   <type>session</type>\n\
+                   <listen>{address}</listen>\n\
+                   <auth>EXTERNAL</auth>\n\
+                   <policy context=\"default\">\n\
+                     <allow send_destination=\"*\" eavesdrop=\"true\"/>\n\
+                     <allow eavesdrop=\"true\"/>\n\
+                     <allow own=\"*\"/>\n\
+                   </policy>\n\
+                 </busconfig>\n"
+            );
+
+            fs::write(&config_path, config).unwrap();
+
+            let daemon = Command::new("dbus-daemon")
+                .arg(format!("--config-file={}", config_path.display()))
+                .args(["--nofork", "--nopidfile"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+
+            let started = Instant::now();
+
+            while !socket.exists() {
+                assert!(started.elapsed() < Duration::from_secs(5));
+
+                thread::sleep(Duration::from_millis(10));
+            }
+
+            Some(Self {
+                folder,
+                address,
+                daemon,
+            })
+        }
+    }
+
+    impl Drop for PrivateBus {
+        fn drop(&mut self) {
+            let _ = self.daemon.kill();
+            let _ = self.daemon.wait();
+            let _ = fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    #[test]
+    fn desktop_serves_settings_accessibility_notices_and_progress_on_one_thread() {
+        let Some(bus) = PrivateBus::start() else {
+            return;
+        };
+
+        let server_address = bus.address.clone();
+        let (server_ready_tx, server_ready_rx) = mpsc::channel();
+        let progress_seen = Arc::new(Mutex::new(Vec::<f64>::new()));
+        let progress_recorded = Arc::clone(&progress_seen);
+        let closed_seen = Arc::new(Mutex::new(Vec::<u32>::new()));
+        let closed_recorded = Arc::clone(&closed_seen);
+
+        let server = thread::spawn(move || {
+            zbus::block_on(async {
+                let connection = Builder::address(server_address.as_str())
+                    .name(PORTAL)
+                    .name(NOTIFICATIONS)
+                    .name(A11Y_BUS)
+                    .build()
+                    .await
+                    .unwrap();
+                let mut stream = MessageStream::from(&connection);
+                let progress_rule = MatchRule::builder()
+                    .msg_type(Type::Signal)
+                    .interface(TASKBAR)
+                    .build()
+                    .unwrap();
+
+                let mut progress_stream =
+                    MessageStream::for_match_rule(progress_rule, &connection, None)
+                        .await
+                        .unwrap();
+
+                server_ready_tx.send(()).unwrap();
+
+                let mut notified = false;
+                let mut got_progress = false;
+                let mut got_close = false;
+
+                while !(notified && got_progress && got_close) {
+                    let Some(Ok(message)) = poll_fn(|context| {
+                        if let Poll::Ready(message) =
+                            Pin::new(&mut progress_stream).poll_next(context)
+                        {
+                            return Poll::Ready(message);
+                        }
+
+                        Pin::new(&mut stream).poll_next(context)
+                    })
+                    .await
+                    else {
+                        break;
+                    };
+                    let header = message.header();
+
+                    match header.message_type() {
+                        Type::MethodCall => {
+                            let member = header.member().map(|name| name.as_str()).unwrap_or("");
+
+                            match member {
+                                "ReadOne" => {
+                                    let (_, key): (String, String) =
+                                        message.body().deserialize().unwrap();
+                                    let value: u32 = match key.as_str() {
+                                        COLOUR_SCHEME => 2,
+                                        LESS_MOTION => 1,
+                                        _ => 0,
+                                    };
+                                    let reply = Message::method_return(&header)
+                                        .build(&Variant::from(value))
+                                        .unwrap();
+
+                                    connection.send(&reply).await.unwrap();
+                                }
+
+                                "Get" => {
+                                    let reply = Message::method_return(&header)
+                                        .build(&Variant::from(false))
+                                        .unwrap();
+
+                                    connection.send(&reply).await.unwrap();
+                                }
+
+                                "Notify" => {
+                                    let reply =
+                                        Message::method_return(&header).build(&42_u32).unwrap();
+
+                                    connection.send(&reply).await.unwrap();
+                                    notified = true;
+
+                                    let token = Message::signal(
+                                        NOTIFICATIONS_AT,
+                                        NOTIFICATIONS,
+                                        "ActivationToken",
+                                    )
+                                    .build(&(42_u32, "tok-42"))
+                                    .unwrap();
+                                    let action = Message::signal(
+                                        NOTIFICATIONS_AT,
+                                        NOTIFICATIONS,
+                                        "ActionInvoked",
+                                    )
+                                    .build(&(42_u32, "default"))
+                                    .unwrap();
+                                    let setting = Message::signal(
+                                        PORTAL_AT,
+                                        PORTAL_SETTINGS,
+                                        "SettingChanged",
+                                    )
+                                    .build(&(APPEARANCE, COLOUR_SCHEME, Variant::from(1_u32)))
+                                    .unwrap();
+                                    let a11y =
+                                        Message::signal(A11Y_AT, PROPERTIES, "PropertiesChanged")
+                                            .build(&(
+                                                A11Y_STATUS,
+                                                HashMap::from([(
+                                                    A11Y_ENABLED,
+                                                    Variant::from(true),
+                                                )]),
+                                                Vec::<String>::new(),
+                                            ))
+                                            .unwrap();
+
+                                    connection.send(&token).await.unwrap();
+                                    connection.send(&action).await.unwrap();
+                                    connection.send(&setting).await.unwrap();
+                                    connection.send(&a11y).await.unwrap();
+                                }
+
+                                "CloseNotification" => {
+                                    let (number,): (u32,) = message.body().deserialize().unwrap();
+                                    let reply = Message::method_return(&header).build(&()).unwrap();
+
+                                    closed_recorded.lock().push(number);
+                                    connection.send(&reply).await.unwrap();
+
+                                    let closed = Message::signal(
+                                        NOTIFICATIONS_AT,
+                                        NOTIFICATIONS,
+                                        "NotificationClosed",
+                                    )
+                                    .build(&(number, 2_u32))
+                                    .unwrap();
+
+                                    connection.send(&closed).await.unwrap();
+                                    got_close = true;
+                                }
+
+                                _ => {}
+                            }
+                        }
+
+                        Type::Signal
+                            if !got_progress
+                                && header.interface().is_some_and(|iface| iface == TASKBAR) =>
+                        {
+                            let (_, props): (String, HashMap<String, zbus::OwnedVariant>) =
+                                message.body().deserialize().unwrap();
+
+                            if let Some(progress) = props
+                                .get("progress")
+                                .and_then(|value| f64::try_from(value).ok())
+                            {
+                                progress_recorded.lock().push(progress);
+                                got_progress = true;
+                            }
+                        }
+
+                        _ => {}
+                    }
+                }
+
+                let _ = connection.close().await;
+            });
+        });
+
+        server_ready_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the mock desktop bus peer");
+
+        let (news_tx, news_rx) = mpsc::channel();
+        let desktop = Desktop::reached_with(Builder::address(bus.address.as_str()), move |news| {
+            let _ = news_tx.send(news);
+        });
+        let pane = PaneId::another();
+
+        let mut initial_dark = None;
+        let mut initial_still = None;
+        let mut initial_read_aloud = None;
+
+        while initial_dark.is_none() || initial_still.is_none() || initial_read_aloud.is_none() {
+            match news_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("initial desktop state")
+            {
+                News::IsDark(value) => initial_dark = Some(value),
+                News::IsStill(value) => initial_still = Some(value),
+                News::IsReadAloud(value) => initial_read_aloud = Some(value),
+                _ => {}
+            }
+        }
+
+        assert_eq!(initial_dark, Some(false));
+        assert_eq!(initial_still, Some(true));
+        assert_eq!(initial_read_aloud, Some(false));
+
+        desktop.show(notice(pane, Some("job"), "done", true));
+        desktop.show_progress(Some(50));
+
+        let mut pressed = None;
+        let mut became_dark = false;
+        let mut became_read_aloud = false;
+
+        while pressed.is_none() || !became_dark || !became_read_aloud {
+            match news_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("desktop signals")
+            {
+                News::Pressed(got) => pressed = Some(got),
+                News::IsDark(true) => became_dark = true,
+                News::IsReadAloud(true) => became_read_aloud = true,
+                _ => {}
+            }
+        }
+
+        assert_eq!(
+            pressed,
+            Some(Pressed {
+                pane,
+                id: Some("job".to_owned()),
+                is_reported: false,
+                token: Some("tok-42".to_owned()),
+            })
+        );
+
+        desktop.close(pane, "job".to_owned());
+
+        let mut closed = None;
+
+        while closed.is_none() {
+            if let News::NoticeClosed(got) = news_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("closed notification signal")
+            {
+                closed = Some(got);
+            }
+        }
+
+        assert_eq!(
+            closed,
+            Some(NoticeClosed {
+                pane,
+                id: Some("job".to_owned()),
+            })
+        );
+
+        server.join().unwrap();
+        drop(desktop);
+
+        assert_eq!(*closed_seen.lock(), [42]);
+        assert_eq!(*progress_seen.lock(), [0.5]);
     }
 }

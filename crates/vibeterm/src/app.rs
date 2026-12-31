@@ -268,6 +268,8 @@ struct App {
 
     is_hidden: bool,
     is_focused: bool,
+    is_seen: bool,
+    is_read_aloud: bool,
     is_stale: bool,
     is_urgent: bool,
     resized_at: Option<Instant>,
@@ -650,6 +652,8 @@ impl App {
             palette_is_for: Purpose::default(),
             is_hidden: false,
             is_focused: false,
+            is_seen: false,
+            is_read_aloud: false,
             is_stale: true,
             is_urgent: true,
             resized_at: None,
@@ -785,7 +789,11 @@ impl App {
             Event::Seen => {
                 self.stage.seen();
                 self.house.learn_the_fonts();
-                self.find_a_voice();
+                self.is_seen = true;
+
+                if self.is_read_aloud {
+                    self.find_a_voice();
+                }
             }
 
             Event::Presented { nanoseconds } => self.take_presented(nanoseconds),
@@ -995,6 +1003,14 @@ impl App {
             News::IsStill(is_still) => {
                 self.dress.is_still = is_still;
                 self.is_stale = true;
+            }
+
+            News::IsReadAloud(is_read_aloud) => {
+                self.is_read_aloud = is_read_aloud;
+
+                if is_read_aloud && self.is_seen {
+                    self.find_a_voice();
+                }
             }
 
             News::IsOpaque => {

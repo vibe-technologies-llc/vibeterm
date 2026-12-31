@@ -95,6 +95,7 @@ struct Kept {
     next: u64,
     is_dark: Option<bool>,
     is_still: Option<bool>,
+    is_read_aloud: Option<bool>,
     is_shut: bool,
     failure: Option<Error>,
 }
@@ -111,6 +112,7 @@ impl Default for Kept {
             next: 1,
             is_dark: None,
             is_still: None,
+            is_read_aloud: None,
             is_shut: false,
             failure: None,
         }
@@ -290,6 +292,7 @@ impl House {
         let known = [
             kept.is_dark.map(News::IsDark),
             kept.is_still.map(News::IsStill),
+            kept.is_read_aloud.map(News::IsReadAloud),
         ];
 
         if let Some(room) = kept.rooms.get_mut(&id) {
@@ -411,6 +414,11 @@ impl House {
             News::IsStill(is_still) => {
                 self.kept.lock().is_still = Some(is_still);
                 self.tell_everyone(|| News::IsStill(is_still));
+            }
+
+            News::IsReadAloud(is_read_aloud) => {
+                self.kept.lock().is_read_aloud = Some(is_read_aloud);
+                self.tell_everyone(|| News::IsReadAloud(is_read_aloud));
             }
 
             News::Pressed(pressed) => {

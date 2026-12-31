@@ -77,10 +77,14 @@ A pseudo-terminal alone carries some 590 MB a second, so nothing can come much f
   wakes it without ever waiting on it: titles, bells, progress, statuses, pointer shapes, clipboard copies, prompts and hosts gather to
   the last for each pane; notices replace a waiting one with the same pane and id and drop the oldest beyond a small
   number per pane; `Ended` is never dropped, and the order of what is kept stays as it came.
-- *The desktop thread* (`Desktop`, `Outbox`) speaks D-Bus for all windows with the same per-pane bounds and round-robin
+- *The desktop thread* (`Desktop`, `Outbox`) speaks D-Bus for all windows on one `zbus::block_on` loop (no helper or
+  second listener thread, sleeping in `epoll` with no timer), with the same per-pane bounds and round-robin
   fairness across panes: progress gathers to the last, closes go ahead of notices and mark an in-flight notice so it is
   closed as soon as its number returns, at most one notice per pane is in flight at a time, and calls time out so a
-  flooding pane or a silent desktop holds up nothing and holds no unbounded memory.
+  flooding pane or a silent desktop holds up nothing and holds no unbounded memory. It also watches the desktop's
+  accessibility status (`News::IsReadAloud`) on the same connection, so `Voice` (`accesskit_unix`) is started only once
+  a screen reader is enabled; `an_idle_window_with_the_desktop_heard_wakes_for_nothing` holds that an idle window with
+  the desktop heard wakes no thread repeatedly.
 - **Every window is in one process** (`House`), so that a tab can go from one to another, and has its own window
   and render threads: a busy or stuck window never slows a key in another. The settings are watched and the
   desktop is heard once, for all.

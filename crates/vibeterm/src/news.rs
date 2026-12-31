@@ -57,6 +57,7 @@ pub enum News {
     Saved(Box<Loaded>),
     IsDark(bool),
     IsStill(bool),
+    IsReadAloud(bool),
     Pressed(Pressed),
     NoticeClosed(NoticeClosed),
     IsOpaque,
@@ -333,7 +334,8 @@ fn is_same_singleton(waiting: &News, incoming: &News) -> bool {
 
         (News::HasChanged, News::HasChanged)
         | (News::IsDark(_), News::IsDark(_))
-        | (News::IsStill(_), News::IsStill(_)) => true,
+        | (News::IsStill(_), News::IsStill(_))
+        | (News::IsReadAloud(_), News::IsReadAloud(_)) => true,
 
         _ => false,
     }

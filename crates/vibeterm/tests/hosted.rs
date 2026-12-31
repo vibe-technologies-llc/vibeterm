@@ -12,8 +12,10 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use crate::hands::{Frame, Hands};
 
 const BUS: &str = "dbus-run-session";
+const BUS_DAEMON: &str = "dbus-daemon";
 const COMPOSITOR: &str = "kwin_wayland";
 const SOCKET: &str = "wayland-hosted";
+const BUS_SOCKET: &str = "bus";
 const PATIENCE: Duration = Duration::from_secs(40);
 const SETTINGS: &str = r#"
 [window]
@@ -30,6 +32,8 @@ blink = false
 
 struct Kept {
     folder: PathBuf,
+    bus: Option<Child>,
+    bus_address: Option<String>,
     compositor: Option<Child>,
     terminal: Option<Child>,
 }
@@ -56,6 +60,21 @@ impl Hosted {
     pub fn with_a_shell() -> Option<Self> {
         let mut hosted = Self::empty()?;
 
+        hosted.open(&[]);
+        Some(hosted)
+    }
+
+    pub fn with_a_desktop() -> Option<Self> {
+        let is_required =
+            env::var_os("VIBETERM_WINDOW_TESTS").is_some_and(|said| said == "required");
+
+        if !is_installed(BUS_DAEMON) && !is_required {
+            return None;
+        }
+
+        let mut hosted = Self::empty()?;
+
+        hosted.start_desktop_bus();
         hosted.open(&[]);
         Some(hosted)
     }
@@ -151,6 +170,8 @@ impl Hosted {
 
         let mut kept = Kept {
             folder: folder.clone(),
+            bus: None,
+            bus_address: None,
             compositor: None,
             terminal: None,
         };
@@ -178,6 +199,44 @@ impl Hosted {
         Some(Self { hands, kept })
     }
 
+    fn start_desktop_bus(&mut self) {
+        let socket = self.path(BUS_SOCKET);
+        let address = format!("unix:path={}", socket.display());
+        let config_path = self.path("bus.conf");
+        let config = format!(
+            "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\" \
+             \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n\
+             <busconfig>\n\
+               <type>session</type>\n\
+               <listen>{address}</listen>\n\
+               <auth>EXTERNAL</auth>\n\
+               <policy context=\"default\">\n\
+                 <allow send_destination=\"*\" eavesdrop=\"true\"/>\n\
+                 <allow eavesdrop=\"true\"/>\n\
+                 <allow own=\"*\"/>\n\
+               </policy>\n\
+             </busconfig>\n"
+        );
+
+        fs::write(&config_path, config).unwrap();
+
+        let bus = self.kept.bus.insert(
+            within(&self.kept.folder, Command::new(BUS_DAEMON))
+                .arg(format!("--config-file={}", config_path.display()))
+                .args(["--nofork", "--nopidfile"])
+                .stderr(fs::File::create(self.path("bus.log")).unwrap())
+                .spawn()
+                .unwrap(),
+        );
+
+        soon(|| {
+            assert!(bus.try_wait().unwrap().is_none());
+            socket.exists().then_some(())
+        });
+
+        self.kept.bus_address = Some(address);
+    }
+
     #[track_caller]
     fn open(&mut self, arguments: &[&str]) {
         self.open_with_env(arguments, &[]);
@@ -196,6 +255,10 @@ impl Hosted {
             .env("OUT", &self.kept.folder)
             .stderr(fs::File::create(self.path("terminal.log")).unwrap());
 
+        if let Some(address) = &self.kept.bus_address {
+            command.env("DBUS_SESSION_BUS_ADDRESS", address);
+        }
+
         for (name, value) in extra_env {
             command.env(name, value);
         }
@@ -204,6 +267,14 @@ impl Hosted {
 
         self.kept.terminal = Some(started);
         self.wait_for_windows(1);
+    }
+
+    pub fn terminal_pid(&self) -> u32 {
+        self.kept.terminal.as_ref().unwrap().id()
+    }
+
+    pub fn bus_address(&self) -> Option<&str> {
+        self.kept.bus_address.as_deref()
     }
 
     pub fn launched_beside(&self, arguments: &[&str]) -> Output {
@@ -270,13 +341,18 @@ impl Hosted {
 
 impl Drop for Kept {
     fn drop(&mut self) {
-        for child in self.terminal.iter_mut().chain(&mut self.compositor) {
+        for child in self
+            .terminal
+            .iter_mut()
+            .chain(&mut self.compositor)
+            .chain(&mut self.bus)
+        {
             let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
             let _ = child.wait();
         }
 
         if thread::panicking() {
-            for log in ["compositor.log", "terminal.log"] {
+            for log in ["bus.log", "compositor.log", "terminal.log"] {
                 eprintln!(
                     "{}",
                     fs::read_to_string(self.folder.join(log)).unwrap_or_default()

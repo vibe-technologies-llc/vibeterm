@@ -49,11 +49,14 @@ Choices, each with what was passed over:
 - **`kbvm`** reads keymaps and compose files in pure Rust; `xkbcommon` binds the C library.
 - **`wayland-cursor`** reads the desktop's cursor theme in pure Rust where `wp_cursor_shape_manager_v1` is
   absent, rather than linking libwayland-cursor.
-- **`accesskit`** and **`accesskit_unix`** speak to screen readers in pure Rust, and work only while one listens. They
-  bring a `zbus` of an older major version beside ours, whose helper crates the audit calls unmaintained,
-  since they went into the newer one; speaking AT-SPI ourselves would be a few thousand lines.
-- **`zbus`** for notifications, their presses and the desktop's light or dark, without its proxies: a few
-  calls and signals need none. `futures-core` names the trait its streams have.
+- **`accesskit`** and **`accesskit_unix`** speak to screen readers in pure Rust, and are started only once the desktop
+  reports accessibility enabled (`News::IsReadAloud`). They bring a `zbus` of an older major version beside ours, whose
+  helper crates the audit calls unmaintained since they went into the newer one, and whose `blocking` 1.7.0 pool wakes
+  its idle worker every 500 ms once used; deferring `Voice` keeps it off idle windows while no screen reader runs.
+  Speaking AT-SPI ourselves would be a few thousand lines.
+- **`zbus`** for notifications, their presses, the desktop's light or dark, reduced motion and accessibility status,
+  without its proxies: a few calls and signals need none, and one `zbus::block_on` drives both sending and listening
+  without spawning a helper thread. `futures-core` names the trait its streams have.
 - **`toml_edit`** changes a settings file and keeps its comments; **`serde_ignored`** says which keys nobody read.
 - **`png`**, **`zune-jpeg`**, **`flate2`** and **`base64`** for pictures.
 - **`parking_lot`** for locks, and for the fair one a reader hands over.
