@@ -22,8 +22,8 @@ What only use on real desktops shows. Done when nothing here is a guess any more
   only KWin's virtual output was measured after.
 - [S] Other compositors: Mutter, Hyprland, niri, and Sway beyond its input methods. Only KWin was tried, and so were tabs
   dragged between windows, which go another way where `xdg_toplevel_drag_manager_v1` is missing.
-- [S] An idle window that wakes for nothing: a thread of the D-Bus library looks around twice a second while the desktop is
-  heard, seen by counting the context switches of each thread.
+- [S] An idle window that wakes for nothing while a screen reader is on: a pool of the older D-Bus library `accesskit_unix`
+  brings looks around twice a second, until that is mended there. Without one, count the wakes once on a real GPU too.
 - [S] Input methods with IBus; Fcitx was tried in KWin with Pinyin and Anthy, in the terminal and in the palette.
 - [S] Orca itself, by someone who uses it. What it is told was read back over AT-SPI by a script.
 - [S] Longer harness sessions recorded, with an account: Gemini CLI, and Claude Code at work with pictures. The first
