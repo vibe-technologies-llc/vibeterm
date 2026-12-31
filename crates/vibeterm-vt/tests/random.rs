@@ -27,7 +27,7 @@ const STEPS: [Step; 16] = [
     Step::PromptBefore,
     Step::PromptAfter,
 ];
-const SAID: [&str; 49] = [
+const SAID: [&str; 60] = [
     "\x1b]133;A\x07",
     "\x1b]133;C\x07",
     " src/a.rs:3:4) 'b c' https://d.e ",
@@ -72,6 +72,17 @@ const SAID: [&str; 49] = [
     "\x1b[!p",
     "\x1b]8;id=a;http://a\x1b\\",
     "\x1b]8;;\x1b\\",
+    "\x1b]17;#102030\x07",
+    "\x1b]19;#405060\x07",
+    "\x1b]117\x07\x1b]119\x07",
+    "\x1b]21;selection_background=?;selection_foreground=?\x1b\\",
+    "\x1b]22;>pointer,wait\x1b\\",
+    "\x1b]22;<\x1b\\",
+    "\x1b]22;?__current__,pointer,bogus\x1b\\",
+    "\x1b[#P",
+    "\x1b[#Q",
+    "\x1b[#R",
+    "\x1b]30001\x1b\\\x1b]30101\x1b\\",
     "\x1b_Ga=T,f=32,s=1,v=1,i=1,c=3,r=2;AAAAAA==\x1b\\",
     "\x1b_Ga=d,d=A\x1b\\",
     "\x1b[38;5;1m\u{10eeee}\u{305}\u{305}",

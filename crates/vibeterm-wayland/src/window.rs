@@ -9,6 +9,7 @@ use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     io::Errno,
 };
+use vibeterm_core::NamedPointer;
 use wayland_client::{
     Connection, EventQueue,
     backend::WaylandError,
@@ -68,43 +69,7 @@ pub enum PointerShape {
 
 impl PointerShape {
     pub fn named(name: &str) -> Option<Self> {
-        Some(Self::Named(match name {
-            "default" | "left_ptr" => Shape::Default,
-            "context-menu" => Shape::ContextMenu,
-            "help" => Shape::Help,
-            "pointer" | "hand" => Shape::Pointer,
-            "progress" => Shape::Progress,
-            "wait" => Shape::Wait,
-            "cell" => Shape::Cell,
-            "crosshair" => Shape::Crosshair,
-            "text" | "xterm" => Shape::Text,
-            "vertical-text" => Shape::VerticalText,
-            "alias" => Shape::Alias,
-            "copy" => Shape::Copy,
-            "move" => Shape::Move,
-            "no-drop" => Shape::NoDrop,
-            "not-allowed" => Shape::NotAllowed,
-            "grab" => Shape::Grab,
-            "grabbing" => Shape::Grabbing,
-            "e-resize" => Shape::EResize,
-            "n-resize" => Shape::NResize,
-            "ne-resize" => Shape::NeResize,
-            "nw-resize" => Shape::NwResize,
-            "s-resize" => Shape::SResize,
-            "se-resize" => Shape::SeResize,
-            "sw-resize" => Shape::SwResize,
-            "w-resize" => Shape::WResize,
-            "ew-resize" => Shape::EwResize,
-            "ns-resize" => Shape::NsResize,
-            "nesw-resize" => Shape::NeswResize,
-            "nwse-resize" => Shape::NwseResize,
-            "col-resize" => Shape::ColResize,
-            "row-resize" => Shape::RowResize,
-            "all-scroll" => Shape::AllScroll,
-            "zoom-in" => Shape::ZoomIn,
-            "zoom-out" => Shape::ZoomOut,
-            _ => return None,
-        }))
+        NamedPointer::named(name).map(Self::from)
     }
 
     pub(crate) fn shape(self) -> Option<Shape> {
@@ -126,6 +91,47 @@ impl PointerShape {
                 ResizeEdge::BottomRight => Shape::SeResize,
                 _ => Shape::Default,
             },
+        })
+    }
+}
+
+impl From<NamedPointer> for PointerShape {
+    fn from(pointer: NamedPointer) -> Self {
+        Self::Named(match pointer {
+            NamedPointer::Default => Shape::Default,
+            NamedPointer::ContextMenu => Shape::ContextMenu,
+            NamedPointer::Help => Shape::Help,
+            NamedPointer::Pointer => Shape::Pointer,
+            NamedPointer::Progress => Shape::Progress,
+            NamedPointer::Wait => Shape::Wait,
+            NamedPointer::Cell => Shape::Cell,
+            NamedPointer::Crosshair => Shape::Crosshair,
+            NamedPointer::Text => Shape::Text,
+            NamedPointer::VerticalText => Shape::VerticalText,
+            NamedPointer::Alias => Shape::Alias,
+            NamedPointer::Copy => Shape::Copy,
+            NamedPointer::Move => Shape::Move,
+            NamedPointer::NoDrop => Shape::NoDrop,
+            NamedPointer::NotAllowed => Shape::NotAllowed,
+            NamedPointer::Grab => Shape::Grab,
+            NamedPointer::Grabbing => Shape::Grabbing,
+            NamedPointer::EResize => Shape::EResize,
+            NamedPointer::NResize => Shape::NResize,
+            NamedPointer::NeResize => Shape::NeResize,
+            NamedPointer::NwResize => Shape::NwResize,
+            NamedPointer::SResize => Shape::SResize,
+            NamedPointer::SeResize => Shape::SeResize,
+            NamedPointer::SwResize => Shape::SwResize,
+            NamedPointer::WResize => Shape::WResize,
+            NamedPointer::EwResize => Shape::EwResize,
+            NamedPointer::NsResize => Shape::NsResize,
+            NamedPointer::NeswResize => Shape::NeswResize,
+            NamedPointer::NwseResize => Shape::NwseResize,
+            NamedPointer::ColResize => Shape::ColResize,
+            NamedPointer::RowResize => Shape::RowResize,
+            NamedPointer::AllScroll => Shape::AllScroll,
+            NamedPointer::ZoomIn => Shape::ZoomIn,
+            NamedPointer::ZoomOut => Shape::ZoomOut,
         })
     }
 }

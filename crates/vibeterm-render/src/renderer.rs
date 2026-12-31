@@ -109,7 +109,6 @@ pub struct Scene<'a> {
     pub opacity: f32,
     pub carded: f32,
     pub wear: &'a Wear,
-    pub selection: Rgb,
     pub screens: &'a [Screen<'a>],
     pub shapes: &'a [Shape],
 }
@@ -605,7 +604,6 @@ impl Renderer {
                 y: laid.at.1 + row as f32 * height,
                 metrics,
                 wear: scene.wear,
-                selection: scene.selection,
             };
             let mut with = Setting {
                 atlas: &mut self.atlas,
@@ -1011,12 +1009,12 @@ impl Renderer {
             y,
             metrics,
             wear: scene.wear,
-            selection: scene.selection,
         };
         let (ink, _) = highlighted(
             inked(cell, &view.colours, view.is_inverse),
             cursor.at.column,
             &seen.highlights,
+            &view.colours,
             &at,
         );
         let Colours {

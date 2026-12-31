@@ -2,7 +2,9 @@ use vibeterm_core::Rgb;
 use vibeterm_font::{Manner, Metrics};
 use vibeterm_ui::{Wear, contrast, mixed};
 use vibeterm_vk::{Paint, Quad, Sheet};
-use vibeterm_vt::{Attributes, Cell, Colour, Highlight, Reason, RowSeen, Span, Underline, View};
+use vibeterm_vt::{
+    Attributes, Cell, Colour, Colours, Highlight, Reason, RowSeen, Span, Underline, View,
+};
 
 use crate::{
     atlas::Slot,
@@ -29,7 +31,6 @@ pub struct Placing<'a> {
     pub y: f32,
     pub metrics: Metrics,
     pub wear: &'a Wear,
-    pub selection: Rgb,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -107,7 +108,7 @@ impl RowQuads {
             }
 
             let (ink, is_pointed) = if is_highlighted {
-                highlighted(worn.ink, column, &seen.highlights, at)
+                highlighted(worn.ink, column, &seen.highlights, &view.colours, at)
             } else {
                 (worn.ink, false)
             };
@@ -286,6 +287,7 @@ fn run_from(first: u16, ink: Ink, seen: &RowSeen, view: &View, at: &Placing<'_>)
                     inked(cell, &view.colours, view.is_inverse),
                     *column,
                     &seen.highlights,
+                    &view.colours,
                     at,
                 )
                 .0 == ink
@@ -337,6 +339,7 @@ pub fn highlighted(
     ink: Ink,
     column: u16,
     highlights: &[Highlight],
+    colours: &Colours,
     at: &Placing<'_>,
 ) -> (Ink, bool) {
     let mut ink = ink;
@@ -349,10 +352,16 @@ pub fn highlighted(
 
         match highlight.reason {
             Reason::Selected => {
-                ink.behind = at.selection;
+                ink.behind = colours.selection_background;
 
-                if contrast(ink.letter, ink.behind) < LEAST_CONTRAST {
-                    ink.letter = at.wear.text;
+                match colours.selection_foreground {
+                    Some(letter) => ink.letter = letter,
+
+                    None if contrast(ink.letter, ink.behind) < LEAST_CONTRAST => {
+                        ink.letter = at.wear.text;
+                    }
+
+                    None => {}
                 }
             }
 

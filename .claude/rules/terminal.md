@@ -49,8 +49,18 @@ paths:
 - **A `Cell` is 16 bytes** and holds one `char`. What joins it, its link and the colour of its underline are
   in `More`, a side table of the row, which `has_more` says to look in.
 - **A `Colour` stays as the program said it** (`Default`, `Indexed`, `Direct`) and is resolved while drawing,
-  so a change of theme recolours what is already on screen. What a program set by OSC 4 or 10 to 12 lies
-  over the theme and outlives a change of it.
+  so a change of theme recolours what is already on screen. What a program set by OSC 4, 10 to 12, 17, 19 or 21 lies
+  over the theme and outlives a change of it. The colour stack (`CSI # P`, `CSI # Q`, `CSI # R`, OSC 30001 and 30101)
+  keeps what the program said (`Said`), never resolved colours, so a theme changed meanwhile still shows through; a
+  selection takes each pane's own selection colours (`Colours`) when said.
+- **Pointer shapes (`NamedPointer`) sit in `vibeterm-core`**, so `vibeterm-vt` and `vibeterm-wayland` share one list of
+  known shapes. OSC 22 keeps a bounded stack per screen, switching screens updates the pointer to that screen's, and a
+  reset clears both.
+- **XTGETTCAP (`tell_capabilities`, `CAPABILITIES`)** answers only what vibeterm truly implements. Checked on 2026-12-31
+  against sources and installed binaries: Neovim queries `Tc`, `RGB`, `setrgbf` and `setrgbb` (in `defaults.lua`); fish
+  4.9.3 queries `indn` and `query-os-name`; tmux 3.8 does not query XTGETTCAP of the outer terminal (it uses DA,
+  XTVERSION, DECRQM, OSC 10/11/7501 and `terminfo`, and exposes its own capability table for inner programs); Helix and
+  Claude Code 2.1.358 do not query XTGETTCAP.
 - **A row knows how far it was written, and whether all of it is plain** (`has_styles`, `has_other_letters`), so
   clearing, copying and packing touch no more than that. Whatever changes a cell goes through the methods of `Row`,
   which keep it so; the cells themselves are given out only to be read. A `Grid` scrolls by the order of its rows

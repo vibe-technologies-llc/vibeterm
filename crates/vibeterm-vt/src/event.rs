@@ -1,5 +1,7 @@
 use std::{path::PathBuf, time::Duration};
 
+use vibeterm_core::NamedPointer;
+
 use crate::Status;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,7 +23,7 @@ pub enum Event {
         to: Clipboard,
         text: String,
     },
-    Pointed(Option<String>),
+    Pointed(Option<NamedPointer>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

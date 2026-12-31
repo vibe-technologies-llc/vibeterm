@@ -526,7 +526,6 @@ fn panes_typing_in_all_wear_their_own_edge_colour_and_signs() {
                 opacity: 1.0,
                 carded: 1.0,
                 wear: &wear,
-                selection: stand.selection,
                 screens: &screens,
                 shapes: &sketch.shapes,
             })
@@ -964,4 +963,158 @@ fn a_picture_in_sight_is_not_let_go_of_for_one_drawn_before_it() {
     let pixels = stand.draw(&[]);
 
     assert_eq!(stand.middle_of(&pixels, 5, 5), Rgb::new(0, 255, 0));
+}
+
+#[test]
+fn a_selected_cell_uses_its_panes_own_selection_colours_and_not_anothers() {
+    use std::num::NonZeroU16;
+
+    use vibeterm_core::GridSize;
+    use vibeterm_render::{CursorLook, Scene, Screen};
+    use vibeterm_vk::Painted;
+    use vibeterm_vt::{CursorShape, Settings, Terminal, View};
+
+    let Some(mut stand) = Stand::found() else {
+        return;
+    };
+
+    let half = GridSize {
+        columns: NonZeroU16::new(16).unwrap(),
+        rows: NonZeroU16::new(6).unwrap(),
+    };
+    let settings = Settings {
+        size: half,
+        cell: stand.cell,
+        scrollback_lines: 10,
+        cursor: CursorShape::Block,
+        cursor_blinks: false,
+    };
+    let theme_colours = stand.terminal.colours().clone();
+    let theme_selection = theme_colours.selection_background;
+
+    let mut left = Terminal::new(settings, theme_colours.clone());
+    let mut right = Terminal::new(settings, theme_colours);
+    let mut left_view = View::new(half, stand.cell);
+    let mut right_view = View::new(half, stand.cell);
+
+    let custom_back = Rgb::new(0x10, 0x60, 0xb0);
+    let custom_fore = Rgb::new(0xf0, 0xe0, 0x10);
+    let updated_back = Rgb::new(0x20, 0xa0, 0x40);
+    let start = Point {
+        line: 0,
+        column: 0,
+        is_past_the_middle: false,
+    };
+    let end = Point {
+        line: 0,
+        column: 4,
+        is_past_the_middle: false,
+    };
+
+    left.read("\x1b[?25l \u{2588}  \x1b]17;#1060b0\x07\x1b]19;#f0e010\x07".as_bytes());
+    right.read("\x1b[?25l \u{2588}  ".as_bytes());
+    left.select(By::Letter, start);
+    left.select_to(end);
+    right.select(By::Letter, start);
+    right.select_to(end);
+
+    let whole = Rect::new(0.0, 0.0, stand.size.0 as f32, stand.size.1 as f32);
+    let left_on = Rect::new(
+        6.0,
+        6.0,
+        f32::from(half.columns.get()) * stand.cell.width.get() as f32,
+        f32::from(half.rows.get()) * stand.cell.height.get() as f32,
+    );
+    let right_on = Rect::new(left_on.right() + 12.0, 6.0, left_on.width, left_on.height);
+
+    let mut draw_both = |left: &mut Terminal, right: &mut Terminal| -> Vec<[u8; 4]> {
+        left.look(&mut left_view, None);
+        right.look(&mut right_view, None);
+
+        let screens = [
+            Screen {
+                view: &left_view,
+                on: left_on,
+                within: left_on,
+                shown: left_on,
+                moved: (0.0, 0.0),
+                veil: 0.0,
+                dim: 0.0,
+                lit: 1.0,
+                together: 0.0,
+                is_over: false,
+                cursor: CursorLook::Hidden,
+                cursor_path: None,
+                marks: None,
+                composing: "",
+            },
+            Screen {
+                view: &right_view,
+                on: right_on,
+                within: right_on,
+                shown: right_on,
+                moved: (0.0, 0.0),
+                veil: 0.0,
+                dim: 0.0,
+                lit: 0.0,
+                together: 0.0,
+                is_over: false,
+                cursor: CursorLook::Hidden,
+                cursor_path: None,
+                marks: None,
+                composing: "",
+            },
+        ];
+        let painted = stand
+            .renderer
+            .paint(&Scene {
+                size: stand.size,
+                window: whole,
+                radius: 0.0,
+                shadow: 0.0,
+                opacity: 1.0,
+                carded: 0.0,
+                wear: &stand.wear,
+                screens: &screens,
+                shapes: &[],
+            })
+            .unwrap();
+        let pixels = stand
+            .renderer
+            .painter()
+            .read_back()
+            .unwrap()
+            .as_chunks::<4>()
+            .0
+            .to_vec();
+
+        assert_eq!(painted, Painted::Shown);
+        assert_eq!(stand.renderer.painter().complaints(), Vec::<String>::new());
+
+        pixels
+    };
+
+    let cell_middle = |pixels: &[[u8; 4]], origin: Rect, column: u32| -> Rgb {
+        let x = origin.x as u32 + column * stand.cell.width.get() + stand.cell.width.get() / 2;
+        let y = origin.y as u32 + stand.cell.height.get() / 2;
+
+        let [red, green, blue, _] = pixels[(y * stand.size.0 + x) as usize];
+
+        Rgb::new(red, green, blue)
+    };
+
+    let first = draw_both(&mut left, &mut right);
+
+    assert_eq!(cell_middle(&first, left_on, 0), custom_back);
+    assert_eq!(cell_middle(&first, left_on, 1), custom_fore);
+    assert_eq!(cell_middle(&first, right_on, 0), theme_selection);
+    assert_ne!(cell_middle(&first, right_on, 1), custom_fore);
+
+    left.read(b"\x1b]17;#20a040\x07");
+
+    let second = draw_both(&mut left, &mut right);
+
+    assert_eq!(cell_middle(&second, left_on, 0), updated_back);
+    assert_eq!(cell_middle(&second, left_on, 1), custom_fore);
+    assert_eq!(cell_middle(&second, right_on, 0), theme_selection);
 }

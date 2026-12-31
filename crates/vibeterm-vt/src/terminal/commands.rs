@@ -1,5 +1,6 @@
 use std::{ffi::OsString, os::unix::ffi::OsStringExt, path::PathBuf, str, sync::Arc};
 
+use vibeterm_core::NamedPointer;
 use vibeterm_image::base64;
 
 use super::Terminal;
@@ -13,6 +14,7 @@ const LONGEST_NOTIFICATION: usize = 8192;
 const LONGEST_ADDRESS: usize = 4096;
 const LONGEST_NAME_SAID_BACK: usize = 64;
 const LONGEST_ID_OF_A_LINK: usize = 256;
+const MOST_POINTER_QUERIES: usize = 256;
 const CONEMU_COMMANDS: std::ops::RangeInclusive<u8> = 1..=12;
 const WHAT_NOTIFICATIONS_CAN: &str =
     "a=focus,report:c=1:o=always,unfocused,invisible:p=title,body,close,?:u=0,1,2";
@@ -42,11 +44,9 @@ impl Terminal {
             7 => self.go_to_folder(rest),
             8 => self.open_link(&text()),
             9 => self.notify_or_progress(&text()),
-            10..=12 => self.set_or_tell_named(number, &text(), ending),
+            10..=12 | 17 | 19 => self.set_or_tell_named(number, &text(), ending),
             21 => self.set_or_tell_keyed(&text(), ending),
-            22 => self.tell(Event::Pointed(
-                Some(text()).filter(|shape| !shape.is_empty() && shape != "default"),
-            )),
+            22 => self.set_or_tell_pointer(&text(), ending),
             52 => self.copy(rest),
             99 => self.notify(rest, ending),
             104 => self.forget_indexed(&text()),
@@ -66,6 +66,16 @@ impl Terminal {
                 self.colour_again();
             }
 
+            117 => {
+                self.said.selection_background = None;
+                self.colour_again();
+            }
+
+            119 => {
+                self.said.selection_foreground = None;
+                self.colour_again();
+            }
+
             133 => self.mark_the_shells_step(&text()),
             1337 => self.do_what_iterm_does(rest, ending),
             7501 => self.take_status(rest, ending),
@@ -77,6 +87,9 @@ impl Terminal {
                     self.tell_simply(title, body);
                 }
             }
+
+            30001 => self.push_colour_slot(0),
+            30101 => self.pop_colour_slot(0),
 
             _ => {}
         }
@@ -102,20 +115,27 @@ impl Terminal {
     }
 
     fn set_or_tell_named(&mut self, first: u16, text: &str, ending: &str) {
-        for (number, said) in (first..=12).zip(text.split(';')) {
+        for (number, said) in (first..=19).zip(text.split(';')) {
             let colour = match number {
-                10 => self.colours.foreground,
-                11 => self.colours.background,
-                _ => self.colours.cursor,
+                10 => Some(self.colours.foreground),
+                11 => Some(self.colours.background),
+                12 => Some(self.colours.cursor),
+                17 => Some(self.colours.selection_background),
+                19 => self.colours.selection_foreground,
+                _ => continue,
             };
 
             if said == "?" {
-                self.reply(&format!("\x1b]{number};{}{ending}", told(colour)));
+                if let Some(colour) = colour {
+                    self.reply(&format!("\x1b]{number};{}{ending}", told(colour)));
+                }
             } else if let Some(colour) = read(said) {
                 let place = match number {
                     10 => &mut self.said.foreground,
                     11 => &mut self.said.background,
-                    _ => &mut self.said.cursor,
+                    12 => &mut self.said.cursor,
+                    17 => &mut self.said.selection_background,
+                    _ => &mut self.said.selection_foreground,
                 };
 
                 *place = Some(colour);
@@ -135,15 +155,33 @@ impl Terminal {
             let index = key.parse::<u8>().ok();
 
             let known = match (key, index) {
-                ("foreground", _) => Some((&mut self.said.foreground, self.colours.foreground)),
-                ("background", _) => Some((&mut self.said.background, self.colours.background)),
-                ("cursor", _) => Some((&mut self.said.cursor, self.colours.cursor)),
+                ("foreground", _) => {
+                    Some((&mut self.said.foreground, Some(self.colours.foreground)))
+                }
+
+                ("background", _) => {
+                    Some((&mut self.said.background, Some(self.colours.background)))
+                }
+
+                ("cursor", _) => Some((&mut self.said.cursor, Some(self.colours.cursor))),
+                ("selection_background", _) => Some((
+                    &mut self.said.selection_background,
+                    Some(self.colours.selection_background),
+                )),
+                ("selection_foreground", _) => Some((
+                    &mut self.said.selection_foreground,
+                    self.colours.selection_foreground,
+                )),
                 _ => None,
             };
 
             match (said, known, index) {
-                (Some("?"), Some((_, now)), _) => {
+                (Some("?"), Some((_, Some(now))), _) => {
                     answers.push_str(&format!(";{key}={}", told(now)));
+                }
+
+                (Some("?"), Some((_, None)), _) => {
+                    answers.push_str(&format!(";{key}="));
                 }
 
                 (Some("?"), None, Some(index)) => {
@@ -156,13 +194,28 @@ impl Terminal {
                     answers.push_str(&format!(";{key}=?"));
                 }
 
-                (said, Some((place, _)), _) => *place = said.and_then(read),
+                (None | Some(""), Some((place, _)), _) => {
+                    *place = None;
+                    self.colour_again();
+                }
 
-                (said, None, Some(index)) => {
-                    match said.and_then(read) {
-                        Some(colour) => self.said.indexed.insert(index, colour),
-                        None => self.said.indexed.remove(&index),
-                    };
+                (Some(spec), Some((place, _)), _) => {
+                    if let Some(colour) = read(spec) {
+                        *place = Some(colour);
+                        self.colour_again();
+                    }
+                }
+
+                (None | Some(""), None, Some(index)) => {
+                    self.said.indexed.remove(&index);
+                    self.colour_again();
+                }
+
+                (Some(spec), None, Some(index)) => {
+                    if let Some(colour) = read(spec) {
+                        self.said.indexed.insert(index, colour);
+                        self.colour_again();
+                    }
                 }
 
                 (_, None, None) => {}
@@ -172,8 +225,60 @@ impl Terminal {
         if !answers.is_empty() {
             self.reply(&format!("\x1b]21{answers}{ending}"));
         }
+    }
 
-        self.colour_again();
+    fn set_or_tell_pointer(&mut self, text: &str, ending: &str) {
+        let before = self.screen().pointer();
+
+        if let Some(asked) = text.strip_prefix('?') {
+            let current = before.map_or("0", NamedPointer::name);
+            let mut answers = String::new();
+
+            for (place, name) in asked.split(',').take(MOST_POINTER_QUERIES).enumerate() {
+                if place > 0 {
+                    answers.push(',');
+                }
+
+                let answer = match name {
+                    "__current__" => current,
+                    "__default__" => NamedPointer::Text.name(),
+                    "__grabbed__" => NamedPointer::Default.name(),
+                    _ if NamedPointer::named(name).is_some() => "1",
+                    _ => "0",
+                };
+
+                answers.push_str(answer);
+            }
+
+            self.reply(&format!("\x1b]22;{answers}{ending}"));
+            return;
+        }
+
+        if text.starts_with('<') {
+            self.screen_mut().pop_pointer();
+        } else if let Some(pushed) = text.strip_prefix('>') {
+            for name in pushed.split(',').filter(|name| !name.is_empty()) {
+                if let Some(pointer) = NamedPointer::named(name) {
+                    self.screen_mut().push_pointer(pointer);
+                }
+            }
+        } else {
+            let set = text.strip_prefix('=').unwrap_or(text);
+
+            for name in set.split(',') {
+                if name.is_empty() {
+                    self.screen_mut().set_pointer(None);
+                } else if let Some(pointer) = NamedPointer::named(name) {
+                    self.screen_mut().set_pointer(Some(pointer));
+                }
+            }
+        }
+
+        let after = self.screen().pointer();
+
+        if after != before {
+            self.tell(Event::Pointed(after));
+        }
     }
 
     fn forget_indexed(&mut self, text: &str) {

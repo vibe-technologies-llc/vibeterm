@@ -1,8 +1,9 @@
-use vibeterm_core::{GridSize, Position};
+use vibeterm_core::{GridSize, NamedPointer, Position};
 
 use crate::{Grid, Pen, charset::Charset};
 
 const DEEPEST_KEYBOARD: usize = 32;
+const DEEPEST_POINTER: usize = 32;
 const SETS: usize = 4;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -51,6 +52,7 @@ pub struct Screen {
     pub cursor: Cursor,
     pub saved: Cursor,
     pub keyboard: Vec<u8>,
+    pub pointers: Vec<Option<NamedPointer>>,
 }
 
 impl Screen {
@@ -60,6 +62,7 @@ impl Screen {
             cursor: Cursor::default(),
             saved: Cursor::default(),
             keyboard: Vec::new(),
+            pointers: Vec::new(),
         }
     }
 
@@ -93,5 +96,28 @@ impl Screen {
             Some(last) => *last = flags,
             None => self.keyboard.push(flags),
         }
+    }
+
+    pub fn pointer(&self) -> Option<NamedPointer> {
+        self.pointers.last().copied().flatten()
+    }
+
+    pub fn set_pointer(&mut self, pointer: Option<NamedPointer>) {
+        match self.pointers.last_mut() {
+            Some(last) => *last = pointer,
+            None => self.pointers.push(pointer),
+        }
+    }
+
+    pub fn push_pointer(&mut self, pointer: NamedPointer) {
+        if self.pointers.len() == DEEPEST_POINTER {
+            self.pointers.remove(0);
+        }
+
+        self.pointers.push(Some(pointer));
+    }
+
+    pub fn pop_pointer(&mut self) {
+        self.pointers.pop();
     }
 }

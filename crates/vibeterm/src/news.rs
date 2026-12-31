@@ -478,6 +478,7 @@ impl Drop for Heard {
 
 #[cfg(test)]
 mod tests {
+    use vibeterm_core::NamedPointer;
     use vibeterm_ui::{Host, PaneId};
     use vibeterm_vt::{Clipboard, Doing, Event, Notification, Progress, Status};
 
@@ -535,9 +536,12 @@ mod tests {
                     text: format!("sel {percent}"),
                 },
             });
+
+            let shape = NamedPointer::ALL[usize::from(percent) % NamedPointer::ALL.len()];
+
             herald.tell(News::Said {
                 pane: first,
-                event: Event::Pointed(Some(format!("cursor-{percent}"))),
+                event: Event::Pointed(Some(shape)),
             });
         }
 
@@ -597,12 +601,15 @@ mod tests {
                 }
             } if *pane == first && text == "sel 100"
         ));
+
+        let last_shape = NamedPointer::ALL[100 % NamedPointer::ALL.len()];
+
         assert!(matches!(
             &got[6],
             News::Said {
                 pane,
                 event: Event::Pointed(Some(shape))
-            } if *pane == first && shape == "cursor-100"
+            } if *pane == first && *shape == last_shape
         ));
         assert!(matches!(
             &got[7],

@@ -150,6 +150,8 @@ impl Stand {
             foreground: theme.foreground,
             background: theme.background,
             cursor: theme.cursor,
+            selection_background: theme.selection,
+            selection_foreground: None,
             indexed: std::array::from_fn(|index| theme.indexed(index as u8)),
         };
         let side = |cells: NonZeroU16, cell: NonZeroU32| {
@@ -216,7 +218,6 @@ impl Stand {
                 opacity: 1.0,
                 carded: 0.0,
                 wear: &self.wear,
-                selection: self.wear.accent,
                 screens: &[Screen {
                     view: &self.view,
                     on: whole.inset(INSET),

@@ -298,6 +298,7 @@ fn buffer_layout(
 
 #[cfg(test)]
 mod tests {
+    use vibeterm_core::NamedPointer;
     use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
 
     use super::{buffer_layout, names_for, scale_factor_of};
@@ -398,6 +399,19 @@ mod tests {
         }
 
         assert_eq!(PointerShape::Hidden.shape(), None);
+
+        for (pointer, expected) in NamedPointer::ALL.into_iter().zip(ALL_SHAPES) {
+            assert_eq!(
+                PointerShape::named(pointer.name()),
+                Some(PointerShape::Named(expected)),
+                "{pointer:?}"
+            );
+            assert_eq!(
+                PointerShape::from(pointer),
+                PointerShape::Named(expected),
+                "{pointer:?}"
+            );
+        }
     }
 
     #[test]

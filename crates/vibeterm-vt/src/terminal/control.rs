@@ -16,6 +16,39 @@ const MOST_TITLES: usize = 32;
 const LEAVES_NOTHING: u16 = 2;
 const NEVER_ON: u8 = 4;
 const HIGHEST_KEYBOARD_FLAG: u16 = 0b1_1111;
+const LONGEST_CAPABILITY_NAME: usize = 128;
+const CAPABILITIES: &[(&[u8], &str)] = &[
+    (b"TN", "vibeterm"),
+    (b"name", "vibeterm"),
+    (b"Co", "256"),
+    (b"colors", "256"),
+    (b"RGB", "8/8/8"),
+    (b"Tc", ""),
+    (b"Su", ""),
+    (b"Sxl", ""),
+    (b"setrgbf", "\x1b[38;2;%p1%d;%p2%d;%p3%dm"),
+    (b"setrgbb", "\x1b[48;2;%p1%d;%p2%d;%p3%dm"),
+    (b"Ms", "\x1b]52;%p1%s;%p2%s\x07"),
+    (b"Smulx", "\x1b[4:%p1%dm"),
+    (
+        b"Setulc",
+        "\x1b[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%dm",
+    ),
+    (b"Setulc1", "\x1b[58:5:%p1%dm"),
+    (b"Smol", "\x1b[53m"),
+    (b"Ss", "\x1b[%p1%d q"),
+    (b"Se", "\x1b[2 q"),
+    (b"Cs", "\x1b]12;%p1%s\x07"),
+    (b"Cr", "\x1b]112\x07"),
+    (b"smxx", "\x1b[9m"),
+    (b"rmxx", "\x1b[29m"),
+    (b"sitm", "\x1b[3m"),
+    (b"ritm", "\x1b[23m"),
+    (b"Sync", "\x1b[?2026%?%p1%{1}%-%tl%eh%;"),
+    (b"indn", "\x1b[%p1%dS"),
+    (b"query-os-name", "Linux"),
+    (b"Spt", "\x1b]22;%p1%s\x07"),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Erased {
@@ -112,6 +145,9 @@ impl Terminal {
             (None, [], b'L') => self.insert_lines(count),
             (None, [], b'M') => self.delete_lines(count),
             (None, [], b'P') => self.delete_letters(count),
+            (None, [b'#'], b'P') => self.push_colours(sequence),
+            (None, [b'#'], b'Q') => self.pop_colours(sequence),
+            (None, [b'#'], b'R') => self.tell_colours_stack(),
             (None, [], b'S') => self.scroll_off(count),
             (Some(b'?'), [], b'S') => self.tell_graphics(sequence),
             (None, [], b'T' | b'^') if said.len() < 2 => self.scroll_down(self.margins.top, count),
@@ -732,6 +768,7 @@ impl Terminal {
             self.erase_screen(LEAVES_NOTHING, Erased::Any);
         }
 
+        let was_pointer = self.screen().pointer();
         let cursor = self.screen().cursor.clone();
 
         self.is_alternate = to_alternate;
@@ -743,6 +780,12 @@ impl Terminal {
         self.matches.clear();
         self.lines_era = self.lines_era.wrapping_add(1);
         self.is_all_changed = true;
+
+        let pointer = self.screen().pointer();
+
+        if pointer != was_pointer {
+            self.tell(Event::Pointed(pointer));
+        }
     }
 
     fn save_modes(&mut self, sequence: &Sequence) {
@@ -903,6 +946,7 @@ impl Terminal {
 
     fn reset_softly(&mut self) {
         let size = self.settings.size;
+        let was_pointer = self.screen().pointer();
 
         self.modes = Modes {
             cursor_blinks: self.settings.cursor_blinks,
@@ -914,6 +958,8 @@ impl Terminal {
         self.cursor_shape = self.settings.cursor;
         self.other_keys = 0;
         self.synchronized_since = None;
+        self.main.pointers.clear();
+        self.alternate.pointers.clear();
 
         let screen = self.screen_mut();
         let at = screen.cursor.at;
@@ -924,6 +970,42 @@ impl Terminal {
             at,
             ..Cursor::default()
         };
+
+        if was_pointer.is_some() {
+            self.tell(Event::Pointed(None));
+        }
+    }
+
+    fn push_colours(&mut self, sequence: &Sequence) {
+        let said = &sequence.parameters;
+
+        if said.is_empty() {
+            self.push_colour_slot(0);
+            return;
+        }
+
+        for slot in said.first_of_each_group() {
+            self.push_colour_slot(slot);
+        }
+    }
+
+    fn pop_colours(&mut self, sequence: &Sequence) {
+        let said = &sequence.parameters;
+
+        if said.is_empty() {
+            self.pop_colour_slot(0);
+            return;
+        }
+
+        for slot in said.first_of_each_group() {
+            self.pop_colour_slot(slot);
+        }
+    }
+
+    fn tell_colours_stack(&mut self) {
+        let (current, stored) = self.saved_colours.status();
+
+        self.reply(&format!("\x1b[?{current};{stored}#Q"));
     }
 
     pub fn forget_the_scrollback(&mut self) {
@@ -1037,19 +1119,11 @@ impl Terminal {
 
     fn tell_capabilities(&mut self, asked: &[u8]) {
         for name in asked.split(|byte| *byte == b';') {
-            let value = unhexed(name).and_then(|name| match name.as_slice() {
-                b"TN" | b"name" => Some("vibeterm"),
-                b"Co" | b"colors" => Some("256"),
-                b"RGB" => Some("8/8/8"),
-                b"Su" | b"Tc" => Some(""),
-                b"Ms" => Some("\x1b]52;%p1%s;%p2%s\x07"),
-                b"Smulx" => Some("\x1b[4:%p1%dm"),
-
-                b"Setulc" => {
-                    Some("\x1b[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%dm")
-                }
-
-                _ => None,
+            let value = unhexed(name).and_then(|decoded| {
+                CAPABILITIES
+                    .iter()
+                    .find(|(known, _)| *known == decoded.as_slice())
+                    .map(|(_, value)| *value)
             });
 
             let name = String::from_utf8_lossy(name).into_owned();
@@ -1063,7 +1137,9 @@ impl Terminal {
                     self.reply(&format!("\x1bP1+r{name}={value}\x1b\\"));
                 }
 
-                None if name.bytes().all(|byte| byte.is_ascii_hexdigit()) => {
+                None if name.len() <= LONGEST_CAPABILITY_NAME
+                    && name.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+                {
                     self.reply(&format!("\x1bP0+r{name}\x1b\\"));
                 }
 

@@ -5,7 +5,6 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex};
-use vibeterm_core::Rgb;
 use vibeterm_render::{Hand, Marks};
 use vibeterm_ui::{Label, Measure, PaneId, Reading, Rect, Scrollbar, Secret, Shape, Tiles, Wear};
 use vibeterm_vt::{Colours, LinkSeen};
@@ -61,7 +60,6 @@ pub struct Frame {
     pub opacity: f32,
     pub wear: Wear,
     pub measure: Measure,
-    pub selection: Rgb,
     pub writing: Writing,
     pub screens: Vec<OnScreen>,
     pub tiles: Tiles,

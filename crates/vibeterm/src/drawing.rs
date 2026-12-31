@@ -279,7 +279,6 @@ impl Drawing {
             opacity: frame.opacity,
             carded: self.mover.carded(),
             wear: &frame.wear,
-            selection: frame.selection,
             screens: &screens,
             shapes: self.mover.placed(),
         });

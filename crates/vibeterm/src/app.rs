@@ -458,6 +458,8 @@ impl Dress {
             foreground: self.theme.foreground,
             background: self.theme.background,
             cursor: self.theme.cursor,
+            selection_background: self.theme.selection,
+            selection_foreground: None,
             indexed: std::array::from_fn(|index| self.theme.indexed(index as u8)),
         }
     }
@@ -1064,7 +1066,7 @@ impl App {
 
             Said::Pointed(named) => {
                 if let Some(open) = self.open.get_mut(&pane) {
-                    open.pointer = named.as_deref().and_then(PointerShape::named);
+                    open.pointer = named.map(PointerShape::from);
                     self.point();
                 }
             }
@@ -1250,7 +1252,6 @@ impl App {
             opacity: self.dress.config.window.opacity.of_one(),
             wear: self.worn(now),
             measure: self.measure.clone(),
-            selection: self.dress.theme.selection,
             writing: Writing {
                 serial: self.written,
                 hand: self.dress.hand(extent.factor()),

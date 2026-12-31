@@ -42,6 +42,7 @@ use crate::{
 const TAB: u16 = 8;
 const MOST_EVENTS: usize = 1024;
 const MOST_REPLIES: usize = 1 << 20;
+const MOST_SAVED_COLOURS: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -57,7 +58,65 @@ struct Said {
     foreground: Option<Rgb>,
     background: Option<Rgb>,
     cursor: Option<Rgb>,
+    selection_background: Option<Rgb>,
+    selection_foreground: Option<Rgb>,
     indexed: BTreeMap<u8, Rgb>,
+}
+
+#[derive(Debug, Default)]
+struct ColourStack {
+    slots: Vec<Option<Said>>,
+    current: usize,
+}
+
+impl ColourStack {
+    fn push(&mut self, said: &Said) {
+        if self.current < self.slots.len() {
+            self.slots[self.current] = Some(said.clone());
+            self.current += 1;
+        } else if self.slots.len() < MOST_SAVED_COLOURS {
+            self.slots.push(Some(said.clone()));
+            self.current = self.slots.len();
+        } else {
+            self.slots.remove(0);
+            self.slots.push(Some(said.clone()));
+            self.current = MOST_SAVED_COLOURS;
+        }
+    }
+
+    fn store(&mut self, slot: u16, said: &Said) {
+        let Some(place) = usize::from(slot)
+            .checked_sub(1)
+            .filter(|place| *place < MOST_SAVED_COLOURS)
+        else {
+            return;
+        };
+
+        if self.slots.len() <= place {
+            self.slots.resize(place + 1, None);
+        }
+
+        self.slots[place] = Some(said.clone());
+    }
+
+    fn pop(&mut self) -> Option<Said> {
+        let place = self.current.checked_sub(1)?;
+
+        self.current = place;
+        self.slots.get(place).and_then(Option::clone)
+    }
+
+    fn at(&self, slot: u16) -> Option<Said> {
+        let place = usize::from(slot)
+            .checked_sub(1)
+            .filter(|place| *place < MOST_SAVED_COLOURS)?;
+
+        self.slots.get(place).and_then(Option::clone)
+    }
+
+    fn status(&self) -> (usize, usize) {
+        (self.current, self.slots.len())
+    }
 }
 
 #[derive(Debug)]
@@ -92,6 +151,7 @@ pub struct Terminal {
     file: Option<files::Awaited>,
     theme: Colours,
     said: Said,
+    saved_colours: ColourStack,
     colours: Colours,
     cursor_shape: CursorShape,
     last_letter: Option<char>,
@@ -153,6 +213,7 @@ impl Terminal {
             colours: theme.clone(),
             theme,
             said: Said::default(),
+            saved_colours: ColourStack::default(),
             cursor_shape: settings.cursor,
             last_letter: None,
             synchronized_since: None,
@@ -379,12 +440,41 @@ impl Terminal {
         self.colours.foreground = self.said.foreground.unwrap_or(self.theme.foreground);
         self.colours.background = self.said.background.unwrap_or(self.theme.background);
         self.colours.cursor = self.said.cursor.unwrap_or(self.theme.cursor);
+        self.colours.selection_background = self
+            .said
+            .selection_background
+            .unwrap_or(self.theme.selection_background);
+        self.colours.selection_foreground = self
+            .said
+            .selection_foreground
+            .or(self.theme.selection_foreground);
 
         for (index, colour) in &self.said.indexed {
             self.colours.indexed[usize::from(*index)] = *colour;
         }
 
         self.is_all_changed = true;
+    }
+
+    fn push_colour_slot(&mut self, slot: u16) {
+        if slot == 0 {
+            self.saved_colours.push(&self.said);
+        } else {
+            self.saved_colours.store(slot, &self.said);
+        }
+    }
+
+    fn pop_colour_slot(&mut self, slot: u16) {
+        let restored = if slot == 0 {
+            self.saved_colours.pop()
+        } else {
+            self.saved_colours.at(slot)
+        };
+
+        if let Some(said) = restored {
+            self.said = said;
+            self.colour_again();
+        }
     }
 
     fn tell(&mut self, event: Event) {

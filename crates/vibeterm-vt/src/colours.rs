@@ -9,6 +9,8 @@ pub struct Colours {
     pub foreground: Rgb,
     pub background: Rgb,
     pub cursor: Rgb,
+    pub selection_background: Rgb,
+    pub selection_foreground: Option<Rgb>,
     pub indexed: [Rgb; INDEXED],
 }
 
@@ -17,6 +19,12 @@ impl Colours {
         self.foreground = mix(self.foreground, other.foreground);
         self.background = mix(self.background, other.background);
         self.cursor = mix(self.cursor, other.cursor);
+        self.selection_background = mix(self.selection_background, other.selection_background);
+
+        if let (Some(colour), Some(other)) = (self.selection_foreground, other.selection_foreground)
+        {
+            self.selection_foreground = Some(mix(colour, other));
+        }
 
         for (colour, other) in self.indexed.iter_mut().zip(&other.indexed) {
             *colour = mix(*colour, *other);
@@ -44,6 +52,8 @@ impl Default for Colours {
             foreground: Rgb::new(255, 255, 255),
             background: Rgb::new(0, 0, 0),
             cursor: Rgb::new(255, 255, 255),
+            selection_background: Rgb::new(68, 68, 68),
+            selection_foreground: None,
             indexed: [Rgb::new(0, 0, 0); INDEXED],
         }
     }

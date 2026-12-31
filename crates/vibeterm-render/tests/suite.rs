@@ -89,6 +89,8 @@ impl Stand {
             foreground: theme.foreground,
             background: theme.background,
             cursor: theme.cursor,
+            selection_background: theme.selection,
+            selection_foreground: None,
             indexed: std::array::from_fn(|index| theme.indexed(index as u8)),
         };
 
@@ -147,7 +149,6 @@ impl Stand {
             opacity: self.opacity,
             carded: self.carded,
             wear: &self.wear,
-            selection: self.selection,
             screens: &[Screen {
                 view: &self.view,
                 on: whole.inset(INSET),
