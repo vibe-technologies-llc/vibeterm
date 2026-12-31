@@ -51,13 +51,12 @@ built and installed in a container by hand; the workflows that do it have not ru
 What people coming from kitty, Ghostty, WezTerm, foot or Konsole will look for and not find, the most used first.
 
 - [L] A running vibeterm told what to do from the command line: open a tab, split, send text, go to a tab, list them.
-  The socket of `joining` takes only a launch now. What a program inside the terminal may ask is to be decided first.
+  The socket of `joining` takes only a launch now. What runs inside a pane is
+  refused everything, unless a setting, off by default, lets it ask.
 - [S] A bell that is seen or heard: a flash, the compositor's sound (`xdg_system_bell_v1`), or neither. Now one rung in the
   pane that has the keys does nothing at all.
 - [S] What ends a word at a double click, as a setting (`BREAKS_WORDS`).
 - [M] Searching while selecting by the keyboard: `/`, `?`, `n` and `N`.
-- [S] Going back to the tab one came from, and another tab like this one, as actions. The second is only in a menu.
-- [S] Panes changed for each other by the keyboard. `Split::swap` is there, and only a drag calls it.
 - [M] A tab strip that is not there while there is one tab, where asked for, or that stands at the bottom.
 - [M] Chords of several strokes, as `ctrl+a>c`.
 - [M] Labels for what one's own regular expressions find, as the numbers of issues, and a way to put what was picked at the
