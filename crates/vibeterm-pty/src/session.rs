@@ -30,6 +30,7 @@ use vibeterm_core::{CellSize, GridSize};
 use crate::{
     Error, Result,
     front::process_file,
+    origin::{PaneOrigin, inside_marker, read_process_stat, tty_info},
     reap,
     sandbox::{is_sandboxed, start_on_the_host},
     signals,
@@ -89,6 +90,7 @@ enum Kept {
 pub struct Session {
     pty: Pty,
     leader: Pid,
+    origin: PaneOrigin,
     child: Mutex<Kept>,
     exited: Arc<OwnedFd>,
     woken: OwnedFd,
@@ -119,17 +121,23 @@ impl Session {
             .map_err(|source| Error::Resize { source })?;
 
         let folder = folder.filter(|folder| folder.is_dir());
+        let (tty_nr, tty_path) = tty_info(terminal.as_fd());
+        let marker = inside_marker();
 
         if is_sandboxed() {
+            let mut spoken = SPOKEN.to_vec();
+
+            spoken.push(marker);
+
             let child =
-                start_on_the_host(program, folder, &SPOKEN, &terminal).map_err(|source| {
+                start_on_the_host(program, folder, &spoken, &terminal).map_err(|source| {
                     Error::Start {
                         program: program.path.clone(),
                         source: source.into(),
                     }
                 })?;
 
-            return Self::with(pty, child);
+            return Self::with(pty, child, tty_nr, tty_path);
         }
 
         let mut command = Command::new(&program.path).args(&program.args);
@@ -140,7 +148,7 @@ impl Session {
                 .envs(environment.iter().map(|(name, value)| (name, value)));
         }
 
-        command = command.envs(SPOKEN).envs(
+        command = command.envs(SPOKEN).env(marker.0, marker.1).envs(
             program
                 .environment
                 .iter()
@@ -162,11 +170,19 @@ impl Session {
             source,
         })?;
 
-        Self::with(pty, child)
+        Self::with(pty, child, tty_nr, tty_path)
     }
 
-    fn with(pty: Pty, child: Child) -> Result<Self> {
+    fn with(pty: Pty, child: Child, tty_nr: u64, tty_path: Option<PathBuf>) -> Result<Self> {
         let leader = Pid::from_child(&child);
+        let stat = read_process_stat(leader);
+        let origin = PaneOrigin {
+            leader,
+            leader_start_time: stat.map(|stat| stat.start_time),
+            session_id: stat.map_or_else(|| leader.as_raw_nonzero().get(), |stat| stat.session_id),
+            tty_nr,
+            tty_path,
+        };
         let watch_error = |error: Errno| Error::Watch {
             source: error.into(),
         };
@@ -176,6 +192,7 @@ impl Session {
         Ok(Self {
             pty,
             leader,
+            origin,
             child: Mutex::new(Kept::Live(child)),
             exited: Arc::new(pidfd_open(leader, PidfdFlags::empty()).map_err(watch_error)?),
             woken: eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)
@@ -183,6 +200,10 @@ impl Session {
             unwritten: Mutex::new(Vec::new()),
             is_hung_up: AtomicBool::new(false),
         })
+    }
+
+    pub fn origin(&self) -> PaneOrigin {
+        self.origin.clone()
     }
 
     pub fn resize(&self, grid: GridSize, cell: CellSize) -> Result<()> {

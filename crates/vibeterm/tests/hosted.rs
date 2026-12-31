@@ -214,6 +214,7 @@ impl Hosted {
         .args(arguments)
         .env("WAYLAND_DISPLAY", SOCKET)
         .env("OUT", &self.kept.folder)
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
         .unwrap()

@@ -1,5 +1,7 @@
 use std::{io, path::PathBuf};
 
+use crate::telling::Refusal;
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
@@ -26,6 +28,32 @@ pub enum Error {
     },
     #[error("the vibeterm that is running could not run {}, as its log says", program.display())]
     NotRunThere { program: PathBuf },
+    #[error("no running vibeterm was found")]
+    NotRunning,
+    #[error("the running vibeterm speaks protocol version {theirs}, while this one speaks {ours}")]
+    WrongProtocolVersion { ours: u16, theirs: u16 },
+    #[error("could not talk to the running vibeterm")]
+    TalkFailed {
+        #[source]
+        source: io::Error,
+    },
+    #[error("the running vibeterm sent an answer this build cannot read")]
+    BadAnswer,
+    #[error("the running vibeterm sent an answer longer than allowed")]
+    AnswerTooLong,
+    #[error("the request is longer than allowed")]
+    RequestTooLong,
+    #[error("the running vibeterm did not answer in time")]
+    TimedOut,
+    #[error("could not read text from standard input")]
+    ReadInput {
+        #[source]
+        source: io::Error,
+    },
+    #[error("{} is not a folder", path.display())]
+    NotAFolder { path: PathBuf },
+    #[error(transparent)]
+    Refused(#[from] Box<Refusal>),
     #[error(transparent)]
     Config(#[from] vibeterm_config::Error),
     #[error(transparent)]

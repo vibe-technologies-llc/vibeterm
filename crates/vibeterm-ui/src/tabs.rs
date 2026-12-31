@@ -12,17 +12,33 @@ pub struct PaneId(u64);
 
 impl TabId {
     pub fn another() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
+        static NEXT: AtomicU64 = AtomicU64::new(1);
 
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+
+    pub const fn from_raw(id: u64) -> Self {
+        Self(id)
     }
 }
 
 impl PaneId {
     pub fn another() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
+        static NEXT: AtomicU64 = AtomicU64::new(1);
 
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+
+    pub const fn from_raw(id: u64) -> Self {
+        Self(id)
     }
 }
 

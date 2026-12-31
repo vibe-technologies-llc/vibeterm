@@ -1,6 +1,6 @@
 use std::{ffi::OsString, fmt, num::NonZeroU16, path::PathBuf, str::FromStr};
 
-use clap::{Parser, Subcommand};
+use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 use tracing::Level;
 
 const LEAST_COLUMNS: u16 = 2;
@@ -77,6 +77,15 @@ impl FromStr for Cells {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+pub enum SplitSide {
+    Left,
+    #[default]
+    Right,
+    Up,
+    Down,
+}
+
 #[derive(Debug, Parser)]
 #[command(name = "vibeterm", version, about = "A Vulkan terminal for Wayland")]
 pub struct Arguments {
@@ -126,7 +135,7 @@ pub struct Arguments {
     pub task: Option<Task>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Subcommand)]
+#[derive(Clone, Debug, PartialEq, Eq, Subcommand)]
 pub enum Task {
     #[command(about = "Say whether this machine can run vibeterm")]
     Doctor,
@@ -134,6 +143,103 @@ pub enum Task {
     Config,
     #[command(about = "List the themes, the one in effect marked")]
     Themes,
+    #[command(about = "List open windows, tabs and panes in a running vibeterm")]
+    List {
+        #[arg(long, help = "Print as JSON")]
+        json: bool,
+    },
+    #[command(about = "Open a tab in a running vibeterm")]
+    OpenTab {
+        #[arg(
+            long,
+            value_name = "ID",
+            conflicts_with_all = ["tab", "pane"],
+            help = "Open the tab in window ID"
+        )]
+        window: Option<u64>,
+        #[arg(
+            long,
+            value_name = "ID",
+            conflicts_with_all = ["window", "pane"],
+            help = "Open the tab in the window of tab ID"
+        )]
+        tab: Option<u64>,
+        #[arg(
+            long,
+            value_name = "ID",
+            conflicts_with_all = ["window", "tab"],
+            help = "Open the tab in the window of pane ID"
+        )]
+        pane: Option<u64>,
+        #[arg(long, value_name = "FOLDER", help = "Start in FOLDER")]
+        working_directory: Option<PathBuf>,
+        #[arg(
+            short = 'e',
+            long = "execute",
+            value_name = "PROGRAM",
+            num_args = 1..,
+            allow_hyphen_values = true,
+            trailing_var_arg = true,
+            help = "Run PROGRAM with its arguments instead of a shell; everything after this is its own"
+        )]
+        execute: Vec<OsString>,
+    },
+    #[command(about = "Split a pane in a running vibeterm")]
+    Split {
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = SplitSide::Right,
+            help = "Side on which to place the new pane"
+        )]
+        side: SplitSide,
+        #[arg(
+            long,
+            value_name = "ID",
+            help = "Split pane ID instead of the focused pane"
+        )]
+        pane: Option<u64>,
+        #[arg(long, value_name = "FOLDER", help = "Start in FOLDER")]
+        working_directory: Option<PathBuf>,
+        #[arg(
+            short = 'e',
+            long = "execute",
+            value_name = "PROGRAM",
+            num_args = 1..,
+            allow_hyphen_values = true,
+            trailing_var_arg = true,
+            help = "Run PROGRAM with its arguments instead of a shell; everything after this is its own"
+        )]
+        execute: Vec<OsString>,
+    },
+    #[command(
+        about = "Go to a window, tab or pane in a running vibeterm",
+        group = ArgGroup::new("target").required(true)
+    )]
+    Focus {
+        #[arg(long, value_name = "ID", group = "target", help = "Go to window ID")]
+        window: Option<u64>,
+        #[arg(long, value_name = "ID", group = "target", help = "Go to tab ID")]
+        tab: Option<u64>,
+        #[arg(long, value_name = "ID", group = "target", help = "Go to pane ID")]
+        pane: Option<u64>,
+    },
+    #[command(about = "Send text to a pane in a running vibeterm")]
+    Send {
+        #[arg(
+            long,
+            value_name = "ID",
+            help = "Send text to pane ID instead of the focused pane"
+        )]
+        pane: Option<u64>,
+        #[arg(long, help = "Press Enter after the text")]
+        enter: bool,
+        #[arg(
+            value_name = "TEXT",
+            help = "Text to send; reads standard input when omitted"
+        )]
+        text: Option<String>,
+    },
     #[command(
         hide = true,
         about = "Time keys to their presentation, in a window that types"
@@ -147,7 +253,7 @@ mod tests {
 
     use clap::{CommandFactory, Parser};
 
-    use super::{Arguments, BadCells, Cells};
+    use super::{Arguments, BadCells, Cells, SplitSide, Task};
 
     #[test]
     fn the_grammar_is_sound() {
@@ -192,6 +298,76 @@ mod tests {
             Some(Cells {
                 columns: NonZeroU16::new(120).unwrap(),
                 rows: NonZeroU16::new(36).unwrap(),
+            })
+        );
+    }
+
+    #[test]
+    fn remote_control_subcommands_parse_their_options() {
+        let list = Arguments::parse_from(["vibeterm", "list", "--json"]);
+
+        assert_eq!(list.task, Some(Task::List { json: true }));
+
+        let open_tab = Arguments::parse_from([
+            "vibeterm",
+            "open-tab",
+            "--window",
+            "2",
+            "--working-directory",
+            "/tmp",
+            "-e",
+            "sh",
+            "-c",
+            "echo hi",
+        ]);
+
+        assert_eq!(
+            open_tab.task,
+            Some(Task::OpenTab {
+                window: Some(2),
+                tab: None,
+                pane: None,
+                working_directory: Some("/tmp".into()),
+                execute: vec!["sh".into(), "-c".into(), "echo hi".into()],
+            })
+        );
+
+        let split = Arguments::parse_from(["vibeterm", "split", "--side", "down", "--pane", "5"]);
+
+        assert_eq!(
+            split.task,
+            Some(Task::Split {
+                side: SplitSide::Down,
+                pane: Some(5),
+                working_directory: None,
+                execute: Vec::new(),
+            })
+        );
+
+        let focus = Arguments::parse_from(["vibeterm", "focus", "--tab", "3"]);
+
+        assert_eq!(
+            focus.task,
+            Some(Task::Focus {
+                window: None,
+                tab: Some(3),
+                pane: None,
+            })
+        );
+
+        assert!(Arguments::try_parse_from(["vibeterm", "focus"]).is_err());
+        assert!(
+            Arguments::try_parse_from(["vibeterm", "focus", "--tab", "1", "--pane", "2"]).is_err()
+        );
+
+        let send = Arguments::parse_from(["vibeterm", "send", "--pane", "7", "--enter", "echo ok"]);
+
+        assert_eq!(
+            send.task,
+            Some(Task::Send {
+                pane: Some(7),
+                enter: true,
+                text: Some("echo ok".to_owned()),
             })
         );
     }

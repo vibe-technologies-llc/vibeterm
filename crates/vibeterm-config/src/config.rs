@@ -177,6 +177,7 @@ pub struct Terminal {
     pub command_marks: bool,
     pub shell_marks: bool,
     pub notify_after: u32,
+    pub obeys_programs_inside: bool,
 }
 
 impl CursorSpeed {
@@ -272,6 +273,7 @@ impl Default for Terminal {
             command_marks: true,
             shell_marks: true,
             notify_after: DEFAULT_NOTIFY_AFTER,
+            obeys_programs_inside: false,
         }
     }
 }
@@ -513,5 +515,17 @@ mod tests {
 
         assert!(empty.strangers.is_empty(), "{:?}", empty.strangers);
         assert_eq!(empty.config.terminal.word_breaks, "");
+    }
+
+    #[test]
+    fn obeys_programs_inside_defaults_to_off_and_is_read() {
+        let default = Config::default();
+        let older = parsed("[terminal]\nscrollback-lines = 500\n").unwrap();
+        let settings = Settings::parsed("[terminal]\nobeys-programs-inside = true\n").unwrap();
+
+        assert!(!default.terminal.obeys_programs_inside);
+        assert!(!older.terminal.obeys_programs_inside);
+        assert!(settings.strangers.is_empty(), "{:?}", settings.strangers);
+        assert!(settings.config.terminal.obeys_programs_inside);
     }
 }

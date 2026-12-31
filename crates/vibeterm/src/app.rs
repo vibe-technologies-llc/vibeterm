@@ -14,6 +14,7 @@ mod restoring;
 mod settings;
 mod speaking;
 mod tabs;
+mod telling;
 mod touch;
 mod watched;
 
@@ -75,6 +76,7 @@ use crate::{
     seeking::{Seeker, Sought, Thing, Wanted as Sees},
     shell::Shell,
     stage::{Fade, Frame, OnScreen, Stage, Writing},
+    telling::ToldOrder,
     transfer::Transfer,
 };
 
@@ -255,6 +257,7 @@ struct App {
     seeker: Seeker,
     folders: Folders,
     awaited_opens: Vec<AwaitedOpen>,
+    pending_told: Vec<ToldOrder>,
     next_open_serial: u64,
     hosts: Vec<String>,
     layouts: Vec<layouts::Layout>,
@@ -329,6 +332,7 @@ pub fn run(house: &Arc<House>, id: WindowId, mut opening: Opening) -> Result<()>
 
     app.pointer.is_at_the_chrome = is_carried;
     house.move_in(id, app.address());
+    app.sync_tabs();
 
     let moved: Vec<Arc<Shell>> = app
         .open
@@ -586,6 +590,7 @@ impl App {
             seeker,
             folders,
             awaited_opens: Vec::new(),
+            pending_told: Vec::new(),
             next_open_serial: 0,
             hosts: Vec::new(),
             message: (!faults.is_empty()).then(|| Message::new(&faults.join("\n"), Instant::now())),
@@ -681,6 +686,9 @@ impl App {
                 } else {
                     self.start_the_first()?;
                 }
+
+                self.sync_tabs();
+                self.flush_pending_told();
             }
 
             if self.has_started && !self.is_over {
@@ -888,6 +896,7 @@ impl App {
             let focused = self.tabs.focused().id;
 
             self.tabs.focus(focused);
+            self.house.focused_window(self.id);
         }
 
         self.tell_the_focus();
@@ -998,6 +1007,8 @@ impl App {
                 self.failure = Some(error);
                 self.is_over = true;
             }
+
+            News::Told(order) => self.take_told(*order),
         }
     }
 

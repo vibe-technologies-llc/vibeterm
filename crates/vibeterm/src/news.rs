@@ -9,12 +9,13 @@ use vibeterm_wayland::Waker;
 
 use crate::{
     app::Moved, error::Error, house::WindowId, loaded::Loaded, scrollback::ScrollbackReady,
-    searching::Everywhere, seeking::Sought,
+    searching::Everywhere, seeking::Sought, telling::ToldOrder,
 };
 
 const MOST_NOTICES_PER_PANE: usize = 8;
 const MOST_CLOSES_PER_PANE: usize = 32;
 const MOST_COMMANDS_PER_PANE: usize = 8;
+const MOST_TOLD: usize = 32;
 
 #[derive(Debug)]
 pub enum News {
@@ -73,6 +74,7 @@ pub enum News {
     HandedOver {
         at: Instant,
     },
+    Told(Box<ToldOrder>),
 }
 
 impl News {
@@ -217,6 +219,10 @@ impl Queue {
                         } if *waiting_pane == pane
                     )
                 });
+            }
+
+            News::Told(_) => {
+                self.drop_oldest_beyond(MOST_TOLD - 1, |waiting| matches!(waiting, News::Told(_)));
             }
 
             _ => {}

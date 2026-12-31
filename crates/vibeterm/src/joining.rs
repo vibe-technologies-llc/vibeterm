@@ -12,7 +12,10 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
     time::Duration,
 };
@@ -28,15 +31,19 @@ use crate::{
     house::{House, Opening},
     places::Places,
     scrollback::{DirRefusal, open_closed_dir},
+    telling::{
+        FrameError, KIND_ASK, KIND_LAUNCH, KIND_WELCOME, KIND_WRONG_VERSION, MOST_CONTROL_BYTES,
+        MOST_PEERS, PROTOCOL_VERSION, handle_ask, read_body, read_header, write_frame,
+        write_too_many_peers, write_wrong_version,
+    },
 };
 
 const ITSELF: &str = "/proc/self/exe";
 const DOOR: &str = "vibeterm-";
 const OF_A_DOOR: &str = ".sock";
 const TOKEN: &str = "XDG_ACTIVATION_TOKEN";
-const WELCOME: &[u8] = b"welcome";
 const LONGEST_SILENCE: Duration = Duration::from_secs(2);
-const MOST_BYTES: u64 = 8 << 20;
+const MOST_BYTES: usize = 8 << 20;
 const END: u8 = 0;
 const UNTOLD: i32 = 0;
 
@@ -222,7 +229,7 @@ pub fn door(places: &Places) -> Option<PathBuf> {
         .then(|| folder.join(format!("{DOOR}{:016x}{OF_A_DOOR}", hasher.finish())))
 }
 
-fn is_door_folder_trusted(door: &Path) -> bool {
+pub(crate) fn is_door_folder_trusted(door: &Path) -> bool {
     let Some(folder) = door.parent() else {
         return false;
     };
@@ -258,7 +265,7 @@ fn is_door_folder_trusted(door: &Path) -> bool {
     }
 }
 
-fn is_peer_ours(stream: &UnixStream) -> bool {
+pub(crate) fn is_peer_ours(stream: &UnixStream) -> bool {
     match socket_peercred(stream) {
         Ok(cred) if cred.uid == getuid() => true,
 
@@ -338,13 +345,27 @@ pub fn tell_why_it_ended(stream: &mut UnixStream, error: &Error) {
 }
 
 fn asked(stream: &mut UnixStream, launch: &Launch) -> io::Result<()> {
-    let mut answer = [0; WELCOME.len()];
-
     stream.set_read_timeout(Some(LONGEST_SILENCE))?;
     stream.set_write_timeout(Some(LONGEST_SILENCE))?;
-    stream.write_all(&launch.written())?;
-    stream.shutdown(Shutdown::Write)?;
-    stream.read_exact(&mut answer)
+    write_frame(stream, KIND_LAUNCH, &launch.written())?;
+
+    let header = read_header(stream).map_err(frame_to_io)?;
+
+    if header.version != PROTOCOL_VERSION
+        || header.kind == KIND_WRONG_VERSION
+        || header.kind != KIND_WELCOME
+    {
+        return Err(io::Error::from(io::ErrorKind::InvalidData));
+    }
+
+    Ok(())
+}
+
+fn frame_to_io(error: FrameError) -> io::Error {
+    match error {
+        FrameError::Io(source) => source,
+        FrameError::BadMagic | FrameError::TooLong => io::Error::from(io::ErrorKind::InvalidData),
+    }
 }
 
 impl Door {
@@ -391,6 +412,16 @@ fn clear_doors_no_one_answers_at(folder: &Path) {
     }
 }
 
+struct PeerGuard {
+    in_flight: Arc<AtomicUsize>,
+}
+
+impl Drop for PeerGuard {
+    fn drop(&mut self) {
+        self.in_flight.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 pub fn answer_at(path: PathBuf, house: Arc<House>) -> Option<Door> {
     if !is_door_folder_trusted(&path) {
         return None;
@@ -412,16 +443,32 @@ pub fn answer_at(path: PathBuf, house: Arc<House>) -> Option<Door> {
         }
     };
     let door = Door::at(path);
+    let in_flight = Arc::new(AtomicUsize::new(0));
 
     thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
+        for mut stream in listener.incoming().flatten() {
+            let previous = in_flight.fetch_add(1, Ordering::AcqRel);
+
+            if previous >= MOST_PEERS {
+                in_flight.fetch_sub(1, Ordering::AcqRel);
+
+                let _ = write_too_many_peers(&mut stream);
+
+                continue;
+            }
+
             let house = Arc::clone(&house);
+            let guard = PeerGuard {
+                in_flight: Arc::clone(&in_flight),
+            };
 
             thread::spawn(move || {
+                let _guard = guard;
+
                 if let Err(error) = let_in(stream, &house) {
                     tracing::info!(
                         error = &error as &dyn std::error::Error,
-                        "a launch could not be heard"
+                        "a peer could not be heard"
                     );
                 }
             });
@@ -447,21 +494,40 @@ fn let_in(mut stream: UnixStream, house: &Arc<House>) -> io::Result<()> {
         return Err(io::Error::from(io::ErrorKind::PermissionDenied));
     }
 
-    let mut bytes = Vec::new();
-
     stream.set_read_timeout(Some(LONGEST_SILENCE))?;
-    (&mut stream).take(MOST_BYTES).read_to_end(&mut bytes)?;
+    stream.set_write_timeout(Some(LONGEST_SILENCE))?;
 
-    let launch = Launch::read(&bytes).ok_or(io::ErrorKind::InvalidData)?;
-    let opening = opening_for(launch, &stream)?;
+    let header = read_header(&mut stream).map_err(frame_to_io)?;
 
-    let opened = house.open(opening);
+    if header.version != PROTOCOL_VERSION {
+        let _ = write_wrong_version(&mut stream);
 
-    if opened.is_some() {
-        stream.write_all(WELCOME)?;
+        return Ok(());
     }
 
-    Ok(())
+    match header.kind {
+        KIND_LAUNCH => {
+            let bytes = read_body(&mut stream, header.length, MOST_BYTES).map_err(frame_to_io)?;
+            let launch = Launch::read(&bytes).ok_or(io::ErrorKind::InvalidData)?;
+            let opening = opening_for(launch, &stream)?;
+            let opened = house.open(opening);
+
+            if opened.is_some() {
+                write_frame(&mut stream, KIND_WELCOME, &[])?;
+            }
+
+            Ok(())
+        }
+
+        KIND_ASK => {
+            let bytes =
+                read_body(&mut stream, header.length, MOST_CONTROL_BYTES).map_err(frame_to_io)?;
+
+            handle_ask(&mut stream, &bytes, house)
+        }
+
+        _ => Err(io::Error::from(io::ErrorKind::InvalidData)),
+    }
 }
 
 #[cfg(test)]

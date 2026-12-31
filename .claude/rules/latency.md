@@ -95,6 +95,22 @@ A pseudo-terminal alone carries some 590 MB a second, so nothing can come much f
   launched why that could not be started (`tell_why_it_ended`), and one
   that found no process to join takes in no others. The socket is used only in a folder that is ours and closed to others
   (`open_closed_dir`), and only with a peer of the same user; else each runs by itself.
+- **A running vibeterm is told what to do over the same socket** (`telling`, `ToldOrder`): `list`, `open-tab`, `split`,
+  `focus` and `send`. Every message on the socket carries a magic and `PROTOCOL_VERSION` header with a bounded length
+  (`MOST_CONTROL_BYTES`), concurrent peers are capped (`MOST_PEERS`), reads and writes time out (`LONGEST_ANSWER`),
+  and work for a window is sent through `News::Told` with a one-shot `Reply` so no peer ever holds up a window thread.
+  An older or newer build that answers with another version or an unframed reply is met with a clear error.
+- **Programs inside a pane are refused by default** (`origin_of_peer`), unless `obeys_programs_inside` is set; plain
+  launches remain allowed. Because `unsafe` is forbidden outside `vibeterm-vk` and `rustix` exposes no safe
+  SO_PEERPIDFD wrapper, the peer is identified by `socket_peercred` and pinned at once with `pidfd_open` and an open
+  `/proc/<pid>` directory descriptor while verifying the socket has not hung up and the process has not exited, guarding
+  against pid reuse. A peer that descends from any pane's child (`PaneOrigin`), shares a pane's session or controlling
+  terminal, holds an open descriptor to a pane's pseudo-terminal, carries the per-instance `inside_marker` in its
+  environment, or whose origin cannot be determined is refused before any window is queried (so `list` reveals no titles
+  or folders to it). What this guard does not cover: a hostile program of the same user can escape its descent by
+  combining `setsid`, double-forking, closing terminal descriptors and scrubbing its environment, or by asking an
+  external daemon such as `systemd-run`, D-Bus or a multiplexer started outside vibeterm (for example `tmux` attached
+  from a pane) to run the command; this is a guard and no sandbox.
 
 ## How a window comes up
 

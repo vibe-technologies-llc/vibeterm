@@ -12,7 +12,7 @@ use std::{
 
 use parking_lot::{Condvar, Mutex, MutexGuard};
 use vibeterm_core::{CellSize, GridSize, Key, KeyEvent, Modifiers, Stroke};
-use vibeterm_pty::{InFront, Program, Session};
+use vibeterm_pty::{InFront, PaneOrigin, Program, Session};
 use vibeterm_ui::{Host, PaneId};
 use vibeterm_vt::{Colours, Event, Hidden, LinkSeen, Read, Settings, Terminal, View, pasted};
 
@@ -277,6 +277,10 @@ impl Shell {
 
     pub fn running(&self) -> Option<String> {
         self.session.running()
+    }
+
+    pub fn origin(&self) -> PaneOrigin {
+        self.session.origin()
     }
 
     pub fn connection(&self) -> Option<Vec<OsString>> {

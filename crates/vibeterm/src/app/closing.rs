@@ -76,6 +76,7 @@ impl App {
             news: Queue::default(),
             until,
         });
+        self.sync_tabs();
     }
 
     pub(super) fn bring_back(&mut self) {
@@ -111,6 +112,7 @@ impl App {
             self.hear(news);
         }
 
+        self.sync_tabs();
         self.is_stale = true;
         self.record_dirty = true;
     }

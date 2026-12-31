@@ -123,7 +123,11 @@ const PLACES: &[(Section, &str, &[&str])] = &[
     (
         Section::Shell,
         "Programs",
-        &["terminal.shell", "terminal.editor"],
+        &[
+            "terminal.shell",
+            "terminal.editor",
+            "terminal.obeys-programs-inside",
+        ],
     ),
     (
         Section::Shell,
@@ -1301,6 +1305,12 @@ fn terminal(config: &Config) -> Vec<Field> {
             "Notify after",
             "When a command took at least this long",
             (after(config), after(&made)),
+        ),
+        field(
+            "terminal.obeys-programs-inside",
+            "Obey programs inside",
+            "Let programs inside a pane list tabs, open and split panes, move focus and send text",
+            switches(|config| config.terminal.obeys_programs_inside),
         ),
     ]
 }

@@ -181,6 +181,7 @@ impl App {
         }
 
         let restore = config.window.restore;
+        let obeys = config.terminal.obeys_programs_inside;
 
         if has_new_font {
             self.write_anew();
@@ -196,6 +197,10 @@ impl App {
             if restore {
                 self.record_dirty = true;
             }
+        }
+
+        if before.terminal.obeys_programs_inside != obeys {
+            self.house.set_obeys_programs_inside(obeys);
         }
 
         self.dress_in_the_theme(faults);

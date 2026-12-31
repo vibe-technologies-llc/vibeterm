@@ -137,7 +137,7 @@ impl App {
     }
 
     pub(super) fn keep(&mut self, pane: PaneId, shell: Arc<Shell>, waited_for_by: Option<Waiter>) {
-        self.house.has_come_home(pane, self.id);
+        self.house.has_come_home(pane, self.id, shell.origin());
 
         self.open.insert(
             pane,
@@ -156,6 +156,7 @@ impl App {
         );
         self.name(pane, String::new());
         self.ask_for_a_folder(pane);
+        self.sync_tabs();
         self.is_stale = true;
     }
 
@@ -399,6 +400,22 @@ impl App {
         connection: Option<Connection>,
         folder: Option<PathBuf>,
     ) -> Option<PaneId> {
+        match self.open_tab_now_result(program, connection, folder) {
+            Ok((_, pane)) => Some(pane),
+
+            Err(error) => {
+                self.say_what_failed(&error);
+                None
+            }
+        }
+    }
+
+    pub(super) fn open_tab_now_result(
+        &mut self,
+        program: &Program,
+        connection: Option<Connection>,
+        folder: Option<PathBuf>,
+    ) -> Result<(TabId, PaneId)> {
         let before = self.tabs.focused().id;
         let opened = Tab::of(Pane::new(NAME.to_owned()));
         let pane = opened.focused();
@@ -420,14 +437,13 @@ impl App {
 
                 self.keep_connected(pane, shell, connection, folder);
                 self.after_a_change_of_tab();
-                Some(pane)
+                Ok((tab, pane))
             }
 
             Err(error) => {
                 self.tabs.close(tab);
                 self.tabs.focus(before);
-                self.say_what_failed(&error);
-                None
+                Err(error)
             }
         }
     }
@@ -742,6 +758,7 @@ impl App {
             Closed::NotOpen => {}
 
             Closed::OneOfSeveral => {
+                self.sync_tabs();
                 self.is_stale = true;
                 self.record_dirty = true;
 

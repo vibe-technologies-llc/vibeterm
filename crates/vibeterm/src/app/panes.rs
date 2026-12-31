@@ -7,7 +7,7 @@ use vibeterm_ui::{
 };
 
 use super::{App, Moved, NAME, OpenKind, carrying::Grip, pointer::Pull};
-use crate::{folders::KnownFolder, remote::Connection};
+use crate::{error::Result as AppResult, folders::KnownFolder, remote::Connection};
 
 const A_NUDGE: f32 = 0.04;
 const MOVES_AFTER: f32 = 4.0;
@@ -63,6 +63,19 @@ impl App {
             return;
         }
 
+        if let Err(error) = self.split_now_result(program, connection, side, folder) {
+            self.say_what_failed(&error);
+        }
+    }
+
+    pub(super) fn split_now_result(
+        &mut self,
+        program: &Program,
+        connection: Option<Connection>,
+        side: Side,
+        folder: Option<PathBuf>,
+    ) -> AppResult<(TabId, PaneId)> {
+        let beside = self.focused_pane();
         let before = self.tabs.focused().clone();
         let tab = Tab::of(Pane::new(NAME.to_owned()));
         let pane = tab.focused();
@@ -84,11 +97,12 @@ impl App {
 
                 self.keep_connected(pane, shell, connection, folder);
                 self.after_a_change_of_tab();
+                Ok((self.tabs.focused().id, pane))
             }
 
             Err(error) => {
                 *self.tabs.focused_mut() = before;
-                self.say_what_failed(&error);
+                Err(error)
             }
         }
     }
@@ -251,6 +265,7 @@ impl App {
 
         self.tabs.insert(tab, place);
         self.tabs.focus(id);
+        self.sync_tabs();
         self.after_a_change_of_tab();
         true
     }

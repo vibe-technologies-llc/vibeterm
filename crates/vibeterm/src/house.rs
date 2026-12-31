@@ -2,15 +2,19 @@ use std::{
     collections::HashMap,
     ffi::OsString,
     path::PathBuf,
-    sync::{Arc, Once, Weak},
+    sync::{
+        Arc, Once, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
 };
 
 use parking_lot::{Condvar, Mutex};
+use vibeterm_config::Settings;
 use vibeterm_core::GridSize;
 use vibeterm_font::Fonts;
-use vibeterm_pty::Program;
-use vibeterm_ui::{PaneId, Tab};
+use vibeterm_pty::{PaneOrigin, Program};
+use vibeterm_ui::{PaneId, Tab, TabId};
 use vibeterm_wayland::{Hung, Wire};
 
 use crate::{
@@ -25,15 +29,19 @@ use crate::{
     places::Places,
     record::{Recorder, SavedWindow},
     stage::Stage,
+    telling::{Refusal, Target},
     watching,
 };
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct WindowId(u64);
 
-#[cfg(test)]
 impl WindowId {
-    pub fn from_raw(id: u64) -> Self {
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+
+    pub const fn from_raw(id: u64) -> Self {
         Self(id)
     }
 }
@@ -77,10 +85,12 @@ struct Room {
     waiting: Vec<News>,
 }
 
-#[derive(Default)]
 struct Kept {
     rooms: HashMap<WindowId, Room>,
+    used_order: Vec<WindowId>,
     homes: HashMap<PaneId, WindowId>,
+    tab_homes: HashMap<TabId, WindowId>,
+    origins: HashMap<PaneId, PaneOrigin>,
     dragging: Option<Dragging>,
     next: u64,
     is_dark: Option<bool>,
@@ -89,12 +99,31 @@ struct Kept {
     failure: Option<Error>,
 }
 
+impl Default for Kept {
+    fn default() -> Self {
+        Self {
+            rooms: HashMap::new(),
+            used_order: Vec::new(),
+            homes: HashMap::new(),
+            tab_homes: HashMap::new(),
+            origins: HashMap::new(),
+            dragging: None,
+            next: 1,
+            is_dark: None,
+            is_still: None,
+            is_shut: false,
+            failure: None,
+        }
+    }
+}
+
 pub struct House {
     pub wire: Wire,
     pub fonts: Arc<Fonts>,
     pub places: Places,
     pub desktop: Desktop,
     recorder: Option<Recorder>,
+    obeys_programs_inside: AtomicBool,
     kept: Mutex<Kept>,
     emptied: Condvar,
     has_learned: Once,
@@ -107,6 +136,9 @@ impl House {
         places: Places,
         recorder: Option<Recorder>,
     ) -> Arc<Self> {
+        let obeys = Settings::read(&places.config)
+            .ok()
+            .is_some_and(|settings| settings.config.terminal.obeys_programs_inside);
         let house = Arc::new_cyclic(|house: &Weak<Self>| {
             let house = Weak::clone(house);
 
@@ -120,6 +152,7 @@ impl House {
                 fonts,
                 places,
                 recorder,
+                obeys_programs_inside: AtomicBool::new(obeys),
                 kept: Mutex::default(),
                 emptied: Condvar::new(),
                 has_learned: Once::new(),
@@ -130,11 +163,20 @@ impl House {
         watching::tell_of_changes(house.places.clone(), move |loaded| {
             if let Some(config) = &loaded.config {
                 told.set_restore(config.window.restore);
+                told.set_obeys_programs_inside(config.terminal.obeys_programs_inside);
             }
 
             told.tell_everyone(|| News::Saved(Box::new(loaded.clone())));
         });
         house
+    }
+
+    pub fn obeys_programs_inside(&self) -> bool {
+        self.obeys_programs_inside.load(Ordering::Acquire)
+    }
+
+    pub fn set_obeys_programs_inside(&self, obeys: bool) {
+        self.obeys_programs_inside.store(obeys, Ordering::Release);
     }
 
     pub fn is_recording(&self) -> bool {
@@ -171,6 +213,7 @@ impl House {
 
             kept.next += 1;
             kept.rooms.insert(id, Room::default());
+            kept.touch_window(id);
 
             if let Some(moved) = &opening.moved {
                 kept.settle(&moved.tab, id);
@@ -195,10 +238,15 @@ impl House {
     }
 
     fn close(&self, id: WindowId, ended: Result<()>) {
-        let mut kept = self.kept.lock();
+        let mut guard = self.kept.lock();
+
+        let kept = &mut *guard;
 
         kept.rooms.remove(&id);
+        kept.used_order.retain(|used| *used != id);
         kept.homes.retain(|_, home| *home != id);
+        kept.tab_homes.retain(|_, home| *home != id);
+        kept.origins.retain(|pane, _| kept.homes.contains_key(pane));
 
         if let Err(error) = ended {
             if kept.rooms.is_empty() {
@@ -261,6 +309,38 @@ impl House {
         }
     }
 
+    pub fn focused_window(&self, id: WindowId) {
+        self.kept.lock().touch_window(id);
+    }
+
+    pub fn set_window_tabs(&self, id: WindowId, tabs: impl IntoIterator<Item = TabId>) {
+        let mut kept = self.kept.lock();
+
+        kept.tab_homes.retain(|_, home| *home != id);
+
+        for tab in tabs {
+            kept.tab_homes.insert(tab, id);
+        }
+    }
+
+    pub fn open_windows(&self) -> Vec<WindowId> {
+        self.kept
+            .lock()
+            .rooms
+            .iter()
+            .filter(|(_, room)| !room.is_left)
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    pub fn window_for(&self, target: Target) -> std::result::Result<WindowId, Refusal> {
+        self.kept.lock().window_for(target)
+    }
+
+    pub fn pane_origins(&self) -> Vec<PaneOrigin> {
+        self.kept.lock().origins.values().cloned().collect()
+    }
+
     pub fn hand_over(
         &self,
         moved: Box<Moved>,
@@ -280,12 +360,18 @@ impl House {
             .clone()
     }
 
-    pub fn has_come_home(&self, pane: PaneId, id: WindowId) {
-        self.kept.lock().homes.insert(pane, id);
+    pub fn has_come_home(&self, pane: PaneId, id: WindowId, origin: PaneOrigin) {
+        let mut kept = self.kept.lock();
+
+        kept.homes.insert(pane, id);
+        kept.origins.insert(pane, origin);
     }
 
     pub fn has_gone(&self, pane: PaneId) {
-        self.kept.lock().homes.remove(&pane);
+        let mut kept = self.kept.lock();
+
+        kept.homes.remove(&pane);
+        kept.origins.remove(&pane);
     }
 
     pub fn pass_on(&self, from: WindowId, pane: PaneId, news: News) {
@@ -365,6 +451,49 @@ impl House {
 }
 
 impl Kept {
+    fn touch_window(&mut self, id: WindowId) {
+        if self.rooms.get(&id).is_some_and(|room| !room.is_left) {
+            self.used_order.retain(|used| *used != id);
+            self.used_order.push(id);
+        }
+    }
+
+    fn window_for(&self, target: Target) -> std::result::Result<WindowId, Refusal> {
+        let is_live = |id: WindowId| self.rooms.get(&id).is_some_and(|room| !room.is_left);
+
+        match target {
+            Target::Default => self
+                .used_order
+                .iter()
+                .rev()
+                .copied()
+                .find(|id| is_live(*id))
+                .ok_or(Refusal::NoWindowOpen),
+
+            Target::Window(raw) => {
+                let id = WindowId::from_raw(raw);
+
+                is_live(id)
+                    .then_some(id)
+                    .ok_or(Refusal::NoSuchWindow { id: raw })
+            }
+
+            Target::Tab(raw) => self
+                .tab_homes
+                .get(&TabId::from_raw(raw))
+                .copied()
+                .filter(|id| is_live(*id))
+                .ok_or(Refusal::NoSuchTab { id: raw }),
+
+            Target::Pane(raw) => self
+                .homes
+                .get(&PaneId::from_raw(raw))
+                .copied()
+                .filter(|id| is_live(*id))
+                .ok_or(Refusal::NoSuchPane { id: raw }),
+        }
+    }
+
     fn hand_over(
         &mut self,
         moved: Box<Moved>,
@@ -388,6 +517,8 @@ impl Kept {
     }
 
     fn settle(&mut self, tab: &Tab, home: WindowId) {
+        self.tab_homes.insert(tab.id, home);
+
         for pane in tab.panes() {
             self.homes.insert(pane.id, home);
         }
@@ -408,7 +539,11 @@ mod tests {
     use vibeterm_ui::{Pane, Tab};
 
     use super::{Kept, Room, WindowId};
-    use crate::{app::Moved, news::News};
+    use crate::{
+        app::Moved,
+        news::News,
+        telling::{Refusal, Target},
+    };
 
     #[test]
     fn a_refused_hand_over_gives_back_the_moved_tab_and_its_news_in_order() {
@@ -470,6 +605,7 @@ mod tests {
 
         assert!(kept.hand_over(moved, to, its).is_none());
         assert_eq!(kept.homes.get(&pane), Some(&to));
+        assert_eq!(kept.tab_homes.get(&tab.id), Some(&to));
 
         let waiting = &kept.rooms[&to].waiting;
 
@@ -483,5 +619,61 @@ mod tests {
                 code: Some(7),
             } if id == pane
         ));
+    }
+
+    #[test]
+    fn finding_a_target_follows_the_last_used_window_and_refuses_closed_or_unknown_ids() {
+        let first = WindowId::from_raw(1);
+        let second = WindowId::from_raw(2);
+        let tab_one = Tab::of(Pane::new("one".to_owned()));
+        let tab_two = Tab::of(Pane::new("two".to_owned()));
+        let pane_one = tab_one.focused();
+        let pane_two = tab_two.focused();
+
+        let mut kept = Kept::default();
+
+        assert_eq!(kept.window_for(Target::Default), Err(Refusal::NoWindowOpen));
+
+        kept.rooms.insert(first, Room::default());
+        kept.touch_window(first);
+        kept.settle(&tab_one, first);
+
+        kept.rooms.insert(second, Room::default());
+        kept.touch_window(second);
+        kept.settle(&tab_two, second);
+
+        assert_eq!(kept.window_for(Target::Default), Ok(second));
+
+        kept.touch_window(first);
+
+        assert_eq!(kept.window_for(Target::Default), Ok(first));
+        assert_eq!(kept.window_for(Target::Window(first.raw())), Ok(first));
+        assert_eq!(kept.window_for(Target::Window(second.raw())), Ok(second));
+        assert_eq!(kept.window_for(Target::Tab(tab_one.id.raw())), Ok(first));
+        assert_eq!(kept.window_for(Target::Tab(tab_two.id.raw())), Ok(second));
+        assert_eq!(kept.window_for(Target::Pane(pane_one.raw())), Ok(first));
+        assert_eq!(kept.window_for(Target::Pane(pane_two.raw())), Ok(second));
+
+        kept.rooms.get_mut(&first).unwrap().is_left = true;
+
+        assert_eq!(kept.window_for(Target::Default), Ok(second));
+        assert_eq!(
+            kept.window_for(Target::Window(first.raw())),
+            Err(Refusal::NoSuchWindow { id: first.raw() })
+        );
+        assert_eq!(
+            kept.window_for(Target::Tab(tab_one.id.raw())),
+            Err(Refusal::NoSuchTab {
+                id: tab_one.id.raw()
+            })
+        );
+        assert_eq!(
+            kept.window_for(Target::Pane(pane_one.raw())),
+            Err(Refusal::NoSuchPane { id: pane_one.raw() })
+        );
+        assert_eq!(
+            kept.window_for(Target::Pane(999_999)),
+            Err(Refusal::NoSuchPane { id: 999_999 })
+        );
     }
 }

@@ -29,12 +29,14 @@ mod searching;
 mod seeking;
 mod shell;
 mod stage;
+mod telling;
 mod transfer;
 mod watching;
 
 use std::{
     env,
     error::Error as _,
+    io::{self, Read},
     path::PathBuf,
     process::ExitCode,
     sync::{Arc, OnceLock},
@@ -49,11 +51,12 @@ use vibeterm_wayland::Wire;
 use crate::{
     beginning::Making,
     cli::{Arguments, Task},
-    error::Result,
+    error::{Error, Result},
     house::{House, Opening},
     joining::Launch,
     places::Places,
     record::Recorder,
+    telling::{Answer, Ask, MOST_CONTROL_BYTES, Target, format_listing, format_listing_json},
 };
 
 fn main() -> ExitCode {
@@ -98,49 +101,197 @@ fn done(arguments: Arguments) -> Result<()> {
         return open(arguments, places);
     };
 
-    let Settings { config, strangers } = Settings::read(&places.config)?;
-
-    for stranger in strangers {
-        tracing::warn!("{stranger}");
-    }
-
     match task {
-        Task::Config => {
-            print!("{}", toml::to_string(&config)?);
-            Ok(())
+        Task::List { json } => {
+            let door = joining::door(&places).ok_or(Error::NotRunning)?;
+
+            match telling::ask(&door, &Ask::List)? {
+                Answer::Listed(windows) => {
+                    if json {
+                        print!("{}", format_listing_json(&windows));
+                    } else {
+                        print!("{}", format_listing(&windows));
+                    }
+
+                    Ok(())
+                }
+
+                _ => Err(Error::BadAnswer),
+            }
         }
 
-        Task::Themes => {
-            let themes = Catalog::with_those_in(&places.themes)?;
+        Task::OpenTab {
+            window,
+            tab,
+            pane,
+            working_directory,
+            execute,
+        } => {
+            let folder = resolved_folder(working_directory)?;
+            let target = match (window, tab, pane) {
+                (Some(id), _, _) => Target::Window(id),
+                (_, Some(id), _) => Target::Tab(id),
+                (_, _, Some(id)) => Target::Pane(id),
+                (None, None, None) => Target::Default,
+            };
+            let door = joining::door(&places).ok_or(Error::NotRunning)?;
 
-            for refused in &themes.refused {
-                tracing::warn!(
-                    error = refused as &dyn std::error::Error,
-                    "a theme was passed over"
-                );
+            match telling::ask(
+                &door,
+                &Ask::OpenTab {
+                    target,
+                    folder,
+                    execute,
+                },
+            )? {
+                Answer::Opened(opened) => {
+                    println!("{}", opened.pane);
+                    Ok(())
+                }
+
+                _ => Err(Error::BadAnswer),
             }
-
-            for name in themes.names() {
-                let is_in_effect = name == config.theme.named(true);
-
-                println!("{} {name}", if is_in_effect { '*' } else { ' ' });
-            }
-
-            Ok(())
         }
 
-        Task::Doctor => doctor::report(&config),
-        Task::Latency => live(
-            places,
-            None,
-            false,
-            false,
-            Opening {
-                is_measuring: true,
-                ..Opening::default()
-            },
-        ),
+        Task::Split {
+            side,
+            pane,
+            working_directory,
+            execute,
+        } => {
+            let folder = resolved_folder(working_directory)?;
+            let door = joining::door(&places).ok_or(Error::NotRunning)?;
+
+            match telling::ask(
+                &door,
+                &Ask::Split {
+                    pane,
+                    side,
+                    folder,
+                    execute,
+                },
+            )? {
+                Answer::Opened(opened) => {
+                    println!("{}", opened.pane);
+                    Ok(())
+                }
+
+                _ => Err(Error::BadAnswer),
+            }
+        }
+
+        Task::Focus { window, tab, pane } => {
+            let target = match (window, tab, pane) {
+                (Some(id), _, _) => Target::Window(id),
+                (_, Some(id), _) => Target::Tab(id),
+                (_, _, Some(id)) => Target::Pane(id),
+                (None, None, None) => Target::Default,
+            };
+            let token = env::var("XDG_ACTIVATION_TOKEN").ok();
+            let door = joining::door(&places).ok_or(Error::NotRunning)?;
+
+            match telling::ask(&door, &Ask::Focus { target, token })? {
+                Answer::Done => Ok(()),
+                _ => Err(Error::BadAnswer),
+            }
+        }
+
+        Task::Send { pane, enter, text } => {
+            let text = match text {
+                Some(text) => text,
+                None => read_stdin_bounded()?,
+            };
+            let door = joining::door(&places).ok_or(Error::NotRunning)?;
+
+            match telling::ask(&door, &Ask::Send { pane, text, enter })? {
+                Answer::Done => Ok(()),
+                _ => Err(Error::BadAnswer),
+            }
+        }
+
+        other => {
+            let Settings { config, strangers } = Settings::read(&places.config)?;
+
+            for stranger in strangers {
+                tracing::warn!("{stranger}");
+            }
+
+            match other {
+                Task::Config => {
+                    print!("{}", toml::to_string(&config)?);
+                    Ok(())
+                }
+
+                Task::Themes => {
+                    let themes = Catalog::with_those_in(&places.themes)?;
+
+                    for refused in &themes.refused {
+                        tracing::warn!(
+                            error = refused as &dyn std::error::Error,
+                            "a theme was passed over"
+                        );
+                    }
+
+                    for name in themes.names() {
+                        let is_in_effect = name == config.theme.named(true);
+
+                        println!("{} {name}", if is_in_effect { '*' } else { ' ' });
+                    }
+
+                    Ok(())
+                }
+
+                Task::Doctor => doctor::report(&config),
+                Task::Latency => live(
+                    places,
+                    None,
+                    false,
+                    false,
+                    Opening {
+                        is_measuring: true,
+                        ..Opening::default()
+                    },
+                ),
+
+                Task::List { .. }
+                | Task::OpenTab { .. }
+                | Task::Split { .. }
+                | Task::Focus { .. }
+                | Task::Send { .. } => unreachable!(),
+            }
+        }
     }
+}
+
+fn resolved_folder(folder: Option<PathBuf>) -> Result<Option<PathBuf>> {
+    let Some(folder) = folder else {
+        return Ok(None);
+    };
+    let path = std::path::absolute(&folder).unwrap_or(folder);
+
+    if !path.is_dir() {
+        return Err(Error::NotAFolder { path });
+    }
+
+    Ok(Some(path))
+}
+
+fn read_stdin_bounded() -> Result<String> {
+    let mut bytes = Vec::new();
+    let limit = (MOST_CONTROL_BYTES as u64) + 1;
+
+    io::stdin()
+        .take(limit)
+        .read_to_end(&mut bytes)
+        .map_err(|source| Error::ReadInput { source })?;
+
+    if bytes.len() > MOST_CONTROL_BYTES {
+        return Err(Error::RequestTooLong);
+    }
+
+    String::from_utf8(bytes).map_err(|_| Error::ReadInput {
+        source: io::Error::new(io::ErrorKind::InvalidData, "input is not UTF-8"),
+    })
 }
 
 fn open(arguments: Arguments, places: Places) -> Result<()> {

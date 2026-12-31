@@ -249,6 +249,9 @@ Whether bash and zsh are taught to say so as they start. Their own start\-up fil
 .TP
 .BR notify\-after " = 10"
 How many seconds a command or a coding agent has to work for its end to be told of by a notification, where its tab is not looked at. 0 is never.
+.TP
+.BR obeys\-programs\-inside " = false"
+Whether programs running inside a pane of vibeterm may tell it what to do from the command line: list windows, tabs and panes, open a tab, split a pane, move focus and send text to panes. Off by default, so only processes of the same user started outside vibeterm's panes are obeyed.
 .SS [menu]
 .TP
 .BR hides " = []"

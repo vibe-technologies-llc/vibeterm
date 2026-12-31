@@ -73,6 +73,21 @@ single tab, onto the tabs of another window and it joins them. Whatever runs in 
 windows share one process, and a second launch opens a window in the first; `--alone` starts one apart.
 `vibeterm themes` and `vibeterm config` print the themes and the settings in effect.
 
+### From the command line
+
+A running vibeterm can be told what to do by another process of the same user started outside its panes:
+
+- `vibeterm list` (and `--json`): list open windows, tabs and panes with ids that are never reused.
+- `vibeterm open-tab` (`--window`, `--tab` or `--pane`, `--working-directory`, `-e PROGRAM ARGS`): open a tab and print its pane id.
+- `vibeterm split` (`--side left|right|up|down`, `--pane`, `--working-directory`, `-e PROGRAM ARGS`): split a pane and print the new pane id.
+- `vibeterm focus` (`--window`, `--tab` or `--pane`): go to a window, tab or pane.
+- `vibeterm send` (`--pane`, `--enter`, `TEXT` or stdin): send text stripped of control characters as a paste is, never pressing Enter without `--enter`, and refused on panes that hide input, ask for a password or sit on a production host.
+
+Without a target id, commands act on the focused pane of the window last used. Programs running inside a
+pane are refused by default so nothing printed or run in a terminal can drive another pane;
+`obeys-programs-inside = true` under `[terminal]` opens these commands to them. Plain launches
+(`vibeterm` and `vibeterm -e`) from inside a pane work as ever.
+
 | Keys | What they do |
 |---|---|
 | `Ctrl+Shift+P` | find anything to do: an action, a tab, a setting, a theme |

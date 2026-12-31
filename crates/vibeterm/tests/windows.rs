@@ -1237,3 +1237,432 @@ fn the_middle_button_pastes_only_when_the_setting_is_on() {
         assert_eq!(read, expected, "middle-click-pastes = {pastes}");
     }
 }
+
+fn pane_ids_in_listing(text: &str) -> Vec<u64> {
+    text.lines()
+        .filter_map(|line| {
+            line.trim_start()
+                .strip_prefix("pane ")?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()
+        })
+        .collect()
+}
+
+fn tab_ids_in_listing(text: &str) -> Vec<u64> {
+    text.lines()
+        .filter_map(|line| {
+            line.trim_start()
+                .strip_prefix("tab ")?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()
+        })
+        .collect()
+}
+
+#[test]
+fn commands_from_outside_list_open_split_focus_and_send_and_never_reuse_closed_ids() {
+    let Some(mut hosted) = Hosted::with_a_shell() else {
+        return;
+    };
+
+    hosted.hands.say("echo ready > $OUT/ready\n");
+    hosted.wait_for("ready", |text| text == "ready\n");
+
+    let first_list = hosted.launched_beside(&["list"]);
+
+    assert!(
+        first_list.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first_list.stderr)
+    );
+
+    let first_text = String::from_utf8(first_list.stdout).unwrap();
+    let first_panes = pane_ids_in_listing(&first_text);
+    let first_tabs = tab_ids_in_listing(&first_text);
+
+    assert_eq!(first_panes.len(), 1, "{first_text}");
+    assert_eq!(first_tabs.len(), 1, "{first_text}");
+
+    let first_pane = first_panes[0];
+    let first_tab = first_tabs[0];
+
+    let json_list = hosted.launched_beside(&["list", "--json"]);
+
+    assert!(json_list.status.success());
+
+    let json_text = String::from_utf8(json_list.stdout).unwrap();
+
+    assert!(json_text.starts_with("{\"windows\":[{\"id\":"));
+    assert!(json_text.contains(&format!("\"id\":{first_pane}")));
+
+    let work_dir = hosted.path("work-dir");
+
+    std::fs::create_dir(&work_dir).unwrap();
+
+    let opened = hosted.launched_beside(&[
+        "open-tab",
+        "--working-directory",
+        work_dir.to_str().unwrap(),
+        "-e",
+        "/bin/sh",
+        "-c",
+        "pwd > $OUT/tab-pwd; exec /bin/sh",
+    ]);
+
+    assert!(
+        opened.status.success(),
+        "{}",
+        String::from_utf8_lossy(&opened.stderr)
+    );
+
+    let second_pane: u64 = String::from_utf8(opened.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+
+    assert_ne!(second_pane, first_pane);
+
+    let tab_pwd = hosted.wait_for("tab-pwd", |text| text.ends_with('\n'));
+
+    assert_eq!(tab_pwd, format!("{}\n", work_dir.display()));
+
+    let split = hosted.launched_beside(&[
+        "split",
+        "--side",
+        "down",
+        "--pane",
+        &second_pane.to_string(),
+    ]);
+
+    assert!(
+        split.status.success(),
+        "{}",
+        String::from_utf8_lossy(&split.stderr)
+    );
+
+    let third_pane: u64 = String::from_utf8(split.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+
+    assert_ne!(third_pane, first_pane);
+    assert_ne!(third_pane, second_pane);
+
+    let after_list = hosted.launched_beside(&["list"]);
+
+    assert!(after_list.status.success());
+
+    let after_text = String::from_utf8(after_list.stdout).unwrap();
+
+    assert_eq!(
+        pane_ids_in_listing(&after_text),
+        vec![first_pane, second_pane, third_pane]
+    );
+
+    let send_third = hosted.launched_beside(&[
+        "send",
+        "--pane",
+        &third_pane.to_string(),
+        "--enter",
+        "echo from-third > $OUT/third",
+    ]);
+
+    assert!(
+        send_third.status.success(),
+        "{}",
+        String::from_utf8_lossy(&send_third.stderr)
+    );
+
+    hosted.wait_for("third", |text| text == "from-third\n");
+
+    let send_no_enter = hosted.launched_beside(&[
+        "send",
+        "--pane",
+        &first_pane.to_string(),
+        "echo waited > $OUT/waited",
+    ]);
+
+    assert!(send_no_enter.status.success());
+
+    thread::sleep(Duration::from_millis(200));
+
+    assert!(!hosted.path("waited").exists());
+
+    let press_enter =
+        hosted.launched_beside(&["send", "--pane", &first_pane.to_string(), "--enter", ""]);
+
+    assert!(press_enter.status.success());
+
+    hosted.wait_for("waited", |text| text == "waited\n");
+
+    let focus_first = hosted.launched_beside(&["focus", "--tab", &first_tab.to_string()]);
+
+    assert!(focus_first.status.success());
+
+    hosted.hands.say("echo focused-tab > $OUT/focused-tab\n");
+    hosted.wait_for("focused-tab", |text| text == "focused-tab\n");
+
+    let focus_third = hosted.launched_beside(&["focus", "--pane", &third_pane.to_string()]);
+
+    assert!(focus_third.status.success());
+
+    hosted.hands.say("exit\n");
+
+    let closed_send = soon(|| {
+        let output = hosted.launched_beside(&[
+            "send",
+            "--pane",
+            &third_pane.to_string(),
+            "--enter",
+            "echo nope",
+        ]);
+
+        (!output.status.success()).then_some(output)
+    });
+
+    assert!(
+        String::from_utf8_lossy(&closed_send.stderr).contains(&third_pane.to_string()),
+        "{}",
+        String::from_utf8_lossy(&closed_send.stderr)
+    );
+}
+
+#[test]
+fn programs_inside_a_pane_are_refused_by_default_while_a_plain_launch_still_works() {
+    let Some(mut hosted) = Hosted::with_a_shell() else {
+        return;
+    };
+    let bin = env!("CARGO_BIN_EXE_vibeterm");
+
+    hosted.hands.say("echo ready > $OUT/ready\n");
+    hosted.wait_for("ready", |text| text == "ready\n");
+
+    let before = hosted.launched_beside(&["list"]);
+    let before_text = String::from_utf8(before.stdout).unwrap();
+    let pane_id = pane_ids_in_listing(&before_text)[0];
+    let tab_id = tab_ids_in_listing(&before_text)[0];
+
+    let script = format!(
+        "{bin} list > $OUT/list.out 2> $OUT/list.err; echo $? > $OUT/list.rc; \
+         {bin} open-tab > $OUT/tab.out 2> $OUT/tab.err; echo $? > $OUT/tab.rc; \
+         {bin} split > $OUT/split.out 2> $OUT/split.err; echo $? > $OUT/split.rc; \
+         {bin} focus --tab {tab_id} > $OUT/focus.out 2> $OUT/focus.err; echo $? > $OUT/focus.rc; \
+         {bin} send --pane {pane_id} --enter 'echo pwned > $OUT/pwned' > $OUT/send.out 2> $OUT/send.err; echo $? > $OUT/send.rc; \
+         {bin} -e /bin/sh -c 'echo launched > $OUT/launched'; echo done > $OUT/done\n"
+    );
+
+    hosted.hands.say(&script);
+    hosted.wait_for("done", |text| text == "done\n");
+
+    for name in ["list", "tab", "split", "focus", "send"] {
+        let rc = std::fs::read_to_string(hosted.path(&format!("{name}.rc"))).unwrap();
+        let out = std::fs::read_to_string(hosted.path(&format!("{name}.out"))).unwrap();
+        let err = std::fs::read_to_string(hosted.path(&format!("{name}.err"))).unwrap();
+
+        assert_ne!(rc.trim(), "0", "{name} should have failed: {err}");
+        assert!(out.is_empty(), "{name} leaked stdout: {out}");
+        assert!(
+            err.contains("programs inside a pane are not allowed"),
+            "{name} stderr: {err}"
+        );
+    }
+
+    assert!(!hosted.path("pwned").exists());
+
+    let after = hosted.launched_beside(&["list"]);
+    let after_text = String::from_utf8(after.stdout).unwrap();
+
+    assert_eq!(pane_ids_in_listing(&after_text), vec![pane_id]);
+    assert_eq!(
+        std::fs::read_to_string(hosted.path("launched")).unwrap(),
+        "launched\n"
+    );
+}
+
+#[test]
+fn programs_inside_a_pane_are_obeyed_when_the_setting_is_on() {
+    let Some(mut hosted) = Hosted::with_terminal_settings("obeys-programs-inside = true") else {
+        return;
+    };
+    let bin = env!("CARGO_BIN_EXE_vibeterm");
+
+    hosted.hands.say(&format!(
+        "{bin} list > $OUT/list.out 2> $OUT/list.err; echo $? > $OUT/list.rc; \
+         {bin} open-tab -e /bin/sh -c 'echo opened-inside > $OUT/opened' > $OUT/tab.out 2> $OUT/tab.err; echo $? > $OUT/tab.rc\n"
+    ));
+
+    hosted.wait_for("opened", |text| text == "opened-inside\n");
+    hosted.wait_for("tab.rc", |text| text == "0\n");
+
+    let list_rc = std::fs::read_to_string(hosted.path("list.rc")).unwrap();
+    let list_out = std::fs::read_to_string(hosted.path("list.out")).unwrap();
+
+    assert_eq!(list_rc, "0\n");
+    assert!(list_out.contains("pane "), "{list_out}");
+}
+
+#[test]
+fn send_refuses_hidden_input_production_hosts_and_unbracketed_multiline_text() {
+    let Some(mut hosted) = Hosted::with_settings("[hosts.\"prod-*\"]\nproduction = true\n") else {
+        return;
+    };
+
+    hosted
+        .hands
+        .say("stty -echo; echo hidden > $OUT/hidden; read secret; echo $secret > $OUT/secret\n");
+    hosted.wait_for("hidden", |text| text == "hidden\n");
+
+    let refused_hidden = soon(|| {
+        let output = hosted.launched_beside(&["send", "--enter", "topsecret"]);
+
+        (!output.status.success()).then_some(output)
+    });
+    let hidden_err = String::from_utf8_lossy(&refused_hidden.stderr);
+
+    assert!(hidden_err.contains("hides what is typed"), "{hidden_err}");
+    assert!(!hosted.path("secret").exists());
+
+    let unbracketed = hosted.launched_beside(&[
+        "open-tab",
+        "-e",
+        "/bin/sh",
+        "-c",
+        "echo unbracketed > $OUT/unbracketed; read x; echo \"$x\" > $OUT/ran",
+    ]);
+
+    assert!(unbracketed.status.success());
+
+    let unbracketed_pane: u64 = String::from_utf8(unbracketed.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+
+    hosted.wait_for("unbracketed", |text| text == "unbracketed\n");
+
+    let refused_multiline = hosted.launched_beside(&[
+        "send",
+        "--pane",
+        &unbracketed_pane.to_string(),
+        "first\nsecond",
+    ]);
+
+    assert!(!refused_multiline.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused_multiline.stderr).contains("--enter"),
+        "{}",
+        String::from_utf8_lossy(&refused_multiline.stderr)
+    );
+
+    thread::sleep(Duration::from_millis(200));
+
+    assert!(!hosted.path("ran").exists());
+
+    let fake_bin = hosted.path("fake-bin");
+
+    std::fs::create_dir(&fake_bin).unwrap();
+    std::os::unix::fs::symlink("/bin/sh", fake_bin.join("ssh")).unwrap();
+
+    let prod_tab = hosted.launched_beside(&[
+        "open-tab",
+        "-e",
+        fake_bin.join("ssh").to_str().unwrap(),
+        "-c",
+        "echo connected; sleep 30; true",
+        "prod-db",
+    ]);
+
+    assert!(prod_tab.status.success());
+
+    let prod_pane: u64 = String::from_utf8(prod_tab.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+
+    let refused_prod = soon(|| {
+        let output = hosted.launched_beside(&["send", "--pane", &prod_pane.to_string(), "echo hi"]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+
+        (!output.status.success() && stderr.contains("production host")).then_some(output)
+    });
+
+    assert!(
+        String::from_utf8_lossy(&refused_prod.stderr).contains("prod-db"),
+        "{}",
+        String::from_utf8_lossy(&refused_prod.stderr)
+    );
+}
+
+#[test]
+fn multiline_text_sent_to_bracketed_bash_does_not_run_without_enter() {
+    let Some(mut hosted) = Hosted::with_the_shell("/bin/bash") else {
+        return;
+    };
+
+    hosted
+        .hands
+        .say("bind 'set enable-bracketed-paste on'; echo ready > $OUT/ready\n");
+    hosted.wait_for("ready", |text| text == "ready\n");
+
+    let sent = hosted.launched_beside(&["send", "echo a > $OUT/a\necho b > $OUT/b"]);
+
+    assert!(
+        sent.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sent.stderr)
+    );
+
+    thread::sleep(Duration::from_millis(300));
+
+    assert!(!hosted.path("a").exists());
+    assert!(!hosted.path("b").exists());
+
+    let run = hosted.launched_beside(&["send", "--enter", ""]);
+
+    assert!(run.status.success());
+
+    hosted.wait_for("a", |text| text == "a\n");
+    hosted.wait_for("b", |text| text == "b\n");
+
+    let sneaky = hosted.launched_beside(&["send", "\x1b[201~echo escaped > $OUT/escaped\r"]);
+
+    assert!(sneaky.status.success());
+
+    thread::sleep(Duration::from_millis(300));
+
+    assert!(!hosted.path("escaped").exists());
+}
+
+#[test]
+fn commands_fail_without_starting_vibeterm_when_none_is_running() {
+    let folder = std::env::temp_dir().join(format!("vibeterm-none-running-{}", std::process::id()));
+
+    let _ = std::fs::remove_dir_all(&folder);
+
+    std::fs::create_dir_all(&folder).unwrap();
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_vibeterm"))
+        .args(["list"])
+        .env("XDG_RUNTIME_DIR", &folder)
+        .env("XDG_CONFIG_HOME", &folder)
+        .env("WAYLAND_DISPLAY", "wayland-nobody")
+        .output()
+        .unwrap();
+
+    let _ = std::fs::remove_dir_all(&folder);
+
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("no running vibeterm"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
