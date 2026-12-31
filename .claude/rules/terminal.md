@@ -54,7 +54,7 @@ paths:
   keeps what the program said (`Said`), never resolved colours, so a theme changed meanwhile still shows through; a
   selection takes each pane's own selection colours (`Colours`) when said.
 - **Pointer shapes (`NamedPointer`) sit in `vibeterm-core`**, so `vibeterm-vt` and `vibeterm-wayland` share one list of
-  known shapes. OSC 22 keeps a bounded stack per screen, switching screens updates the pointer to that screen's, and a
+  known shapes. A plain `OSC 22 ; default` gives the pointer back, as programs mean by it, and `=default` is the arrow. OSC 22 keeps a bounded stack per screen, switching screens updates the pointer to that screen's, and a
   reset clears both.
 - **XTGETTCAP (`tell_capabilities`, `CAPABILITIES`)** answers only what vibeterm truly implements. Checked on 2026-12-31
   against sources and installed binaries: Neovim queries `Tc`, `RGB`, `setrgbf` and `setrgbb` (in `defaults.lua`); fish

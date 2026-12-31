@@ -341,6 +341,14 @@ fn osc_22_sets_pushes_pops_asks_and_keeps_a_stack_per_screen() {
 
     feed(&mut terminal, "\x1b]22;default\x1b\\");
 
+    assert_eq!(terminal.take_events(), [Event::Pointed(None)]);
+    assert_eq!(
+        answered(&mut terminal, "\x1b]22;?__current__\x1b\\"),
+        "\x1b]22;0\x1b\\"
+    );
+
+    feed(&mut terminal, "\x1b]22;=default\x1b\\");
+
     assert_eq!(
         terminal.take_events(),
         [Event::Pointed(Some(NamedPointer::Default))]

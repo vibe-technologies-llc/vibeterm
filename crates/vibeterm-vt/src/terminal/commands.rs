@@ -15,6 +15,7 @@ const LONGEST_ADDRESS: usize = 4096;
 const LONGEST_NAME_SAID_BACK: usize = 64;
 const LONGEST_ID_OF_A_LINK: usize = 256;
 const MOST_POINTER_QUERIES: usize = 256;
+const GIVES_THE_POINTER_BACK: &str = "default";
 const CONEMU_COMMANDS: std::ops::RangeInclusive<u8> = 1..=12;
 const WHAT_NOTIFICATIONS_CAN: &str =
     "a=focus,report:c=1:o=always,unfocused,invisible:p=title,body,close,?:u=0,1,2";
@@ -262,6 +263,8 @@ impl Terminal {
                     self.screen_mut().push_pointer(pointer);
                 }
             }
+        } else if text == GIVES_THE_POINTER_BACK {
+            self.screen_mut().set_pointer(None);
         } else {
             let set = text.strip_prefix('=').unwrap_or(text);
 
