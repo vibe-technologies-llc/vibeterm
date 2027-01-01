@@ -50,8 +50,6 @@ built and installed in a container by hand; the workflows that do it have not ru
 
 What people coming from kitty, Ghostty, WezTerm, foot or Konsole will look for and not find, the most used first.
 
-- [S] A bell that is seen or heard: a flash, the compositor's sound (`xdg_system_bell_v1`), or neither. Now one rung in the
-  pane that has the keys does nothing at all.
 - [M] A tab strip that is not there while there is one tab, where asked for, or that stands at the bottom.
 - [M] Chords of several strokes, as `ctrl+a>c`.
 - [M] Labels for what one's own regular expressions find, as the numbers of issues, and a way to put what was picked at the
