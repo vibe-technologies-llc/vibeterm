@@ -50,7 +50,6 @@ built and installed in a container by hand; the workflows that do it have not ru
 
 What people coming from kitty, Ghostty, WezTerm, foot or Konsole will look for and not find, the most used first.
 
-- [S] Starting maximized or full screen, and one setting said on the command line for one window.
 - [S] The scrollback saved to a file of one's choosing. Now the editor is given a copy that goes when it is closed.
 - [S] Text that blinks (SGR 5) blinks, by the cursor's rhythm and rest. It is kept in the cells and never drawn.
 - [S] The least contrast of text, bold in the bright colours, and the cursor's own colour, as settings.
@@ -69,6 +68,7 @@ What people coming from kitty, Ghostty, WezTerm, foot or Konsole will look for a
 - [L] Colours managed by the compositor, for wide-gamut displays.
 - [S] A tab closed last brought back too; now the window goes with it.
 - [S] The settings read to a screen reader as a whole page; now only what has the keys is.
+- [S] A default chord that a sequence under `[send]` begins with is still listed for its action, which it no longer does.
 - [M] Two fingers that pinch change the size of the text, on a touchpad (`zwp_pointer_gestures_v1`) and a touchscreen.
 - [M] A font for a range of letters, as for the icons of a Nerd Font.
 - [S] Settings taken in from a second file, for what differs between machines.
