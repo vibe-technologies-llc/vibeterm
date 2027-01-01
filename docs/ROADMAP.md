@@ -50,8 +50,6 @@ built and installed in a container by hand; the workflows that do it have not ru
 
 What people coming from kitty, Ghostty, WezTerm, foot or Konsole will look for and not find, the most used first.
 
-- [M] Labels for what one's own regular expressions find, as the numbers of issues, and a way to put what was picked at the
-  prompt.
 - [S] Starting maximized or full screen, and one setting said on the command line for one window.
 - [S] The scrollback saved to a file of one's choosing. Now the editor is given a copy that goes when it is closed.
 - [S] Text that blinks (SGR 5) blinks, by the cursor's rhythm and rest. It is kept in the cells and never drawn.
