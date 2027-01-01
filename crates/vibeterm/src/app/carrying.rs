@@ -263,7 +263,7 @@ impl App {
         let rect = alone
             .chrome
             .and_then(|chrome| chrome.tab_rect(grip.tab))
-            .unwrap_or_default();
+            .unwrap_or(alone.band);
 
         self.in_the_window(
             rect.x + grip.within.0.clamp(0.0, rect.width),
@@ -411,12 +411,7 @@ impl App {
     fn look_at_what_is_dragged(&mut self, x: f64, y: f64) {
         let (x, y) = self.extent.within(x, y);
 
-        let is_at_the_chrome = self.question.is_none()
-            && self
-                .layout
-                .chrome
-                .as_ref()
-                .is_some_and(|chrome| chrome.whole.holds(x, y));
+        let is_at_the_chrome = self.question.is_none() && self.layout.is_held_over_the_strip(x, y);
 
         let dragging = self
             .house

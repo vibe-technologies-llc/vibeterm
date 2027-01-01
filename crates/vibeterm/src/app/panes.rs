@@ -294,7 +294,7 @@ impl App {
         let window = self.layout.window;
         let chrome = self.layout.chrome.as_ref();
 
-        let is_at_the_chrome = chrome.is_some_and(|chrome| chrome.whole.holds(x, y));
+        let is_at_the_chrome = self.layout.is_held_over_the_strip(x, y);
         let has_left = !window.inset(-LEAVES_AFTER * scale).holds(x, y);
 
         if is_at_the_chrome || has_left {

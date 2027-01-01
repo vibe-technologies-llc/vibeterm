@@ -267,7 +267,12 @@ impl App {
         let program = self.usual_program();
         let arranged = self.dress.arranged(false);
 
-        let Some(restored) = self.restore_tab(saved, &program, &arranged) else {
+        let Some(restored) = self.restore_tab(
+            saved,
+            &program,
+            &arranged,
+            self.body_with_one_tab_more(&arranged),
+        ) else {
             return;
         };
 

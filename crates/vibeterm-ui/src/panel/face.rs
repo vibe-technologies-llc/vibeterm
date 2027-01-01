@@ -42,6 +42,7 @@ impl Face<'_> {
             fades: false,
             ..Coming::from(Entrance::Settings, (on.of(26.0), 0.0))
         });
+        on.clip_to(Some(page.whole));
         self.draw_the_nav(on);
         on.left(
             page.title,

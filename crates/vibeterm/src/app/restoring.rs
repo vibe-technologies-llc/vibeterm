@@ -7,7 +7,7 @@ use std::{
 
 use vibeterm_core::GridSize;
 use vibeterm_pty::Program;
-use vibeterm_ui::{Pane, PaneId, Side, Split, Tab, Tabs};
+use vibeterm_ui::{Pane, PaneId, Rect, Side, Split, Tab, Tabs};
 use vibeterm_vt::Settings;
 
 use super::{App, NAME};
@@ -31,6 +31,8 @@ impl App {
         let program = self.usual_program();
         let arranged = self.dress.arranged(false);
         let tab_count = saved.tabs.len();
+
+        let body = self.body_with(tab_count, &arranged);
         let wanted_tab = saved.focused.min(tab_count.saturating_sub(1));
 
         let mut order: Vec<usize> = Vec::with_capacity(tab_count);
@@ -50,7 +52,7 @@ impl App {
 
         for index in order {
             if let Some(saved_tab) = saved_tabs[index].take() {
-                slots[index] = self.restore_tab(saved_tab, &program, &arranged);
+                slots[index] = self.restore_tab(saved_tab, &program, &arranged, body);
             }
         }
 
@@ -95,11 +97,27 @@ impl App {
         Ok(())
     }
 
+    pub(super) fn body_with(&self, tabs: usize, arranged: &Arranged) -> Rect {
+        self.layout.body_with(
+            tabs,
+            self.extent.states.is_full_screen,
+            arranged,
+            &self.measure,
+        )
+    }
+
+    pub(super) fn body_with_one_tab_more(&self, arranged: &Arranged) -> Rect {
+        let aside = self.panel_aside.is_some() && !self.extent.states.is_full_screen;
+
+        self.body_with(self.tabs.open().len() + 1 + usize::from(aside), arranged)
+    }
+
     pub(super) fn restore_tab(
         &self,
         saved_tab: SavedTab,
         program: &Program,
         arranged: &Arranged,
+        body: Rect,
     ) -> Option<RestoredTab> {
         let shape = saved_tab.split.into_shape();
         let mut leaves: Vec<(PaneId, Option<PathBuf>)> = Vec::new();
@@ -125,7 +143,7 @@ impl App {
         )?;
         let grids: HashMap<PaneId, GridSize> = self
             .layout
-            .grids_of(&provisional_tab, &self.measure, arranged)
+            .grids_of(&provisional_tab, body, &self.measure, arranged)
             .into_iter()
             .collect();
 
@@ -226,6 +244,7 @@ impl App {
         let arranged = self.dress.arranged(false);
         let cells = Layout::cells_for(
             self.floating,
+            visible.len(),
             &self.extent,
             self.cell,
             &arranged,

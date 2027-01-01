@@ -3,7 +3,8 @@ use std::{borrow::Cow, iter};
 use vibeterm_config::{
     Action, Bell, Change, Chord, Config, CursorMotion, CursorShape, CursorSpeed, Dimming, FontSize,
     Hinting, HostColour, HostRule, Length, Menu, MenuItem, Opacity, PasteWarning, RightClick, Said,
-    ScrollbarShown, Spacing, Strokes, TabStyle, Themes, Thickness, WheelLines,
+    ScrollbarShown, Spacing, Strokes, TabStripShown, TabStyle, TabsAt, Themes, Thickness,
+    WheelLines,
 };
 use vibeterm_theme::{Appearance, Theme};
 
@@ -34,6 +35,8 @@ const PLACES: &[(Section, &str, &[&str])] = &[
         "Tabs and panes",
         &[
             "window.tabs",
+            "window.tab-strip",
+            "window.tabs-at",
             "window.host-colours",
             "window.dim-panes",
             "font.interface",
@@ -1021,6 +1024,24 @@ fn window(config: &Config) -> Vec<Field> {
             },
         )
     };
+    let tab_strip = |config: &Config| {
+        named(
+            &["Always", "Several"],
+            match config.window.tab_strip {
+                TabStripShown::Always => 0,
+                TabStripShown::Several => 1,
+            },
+        )
+    };
+    let tabs_at = |config: &Config| {
+        named(
+            &["Top", "Bottom"],
+            match config.window.tabs_at {
+                TabsAt::Top => 0,
+                TabsAt::Bottom => 1,
+            },
+        )
+    };
 
     vec![
         field(
@@ -1055,6 +1076,18 @@ fn window(config: &Config) -> Vec<Field> {
             "Tab style",
             "The tabs you are not on: each on a background, or parted by lines",
             (tabs(config), tabs(&made)),
+        ),
+        field(
+            "window.tab-strip",
+            "Tab strip",
+            "Several: only with two tabs, and else no window buttons or bar to move by",
+            (tab_strip(config), tab_strip(&made)),
+        ),
+        field(
+            "window.tabs-at",
+            "Tabs at",
+            "The edge the tabs and the window buttons stand at",
+            (tabs_at(config), tabs_at(&made)),
         ),
         field(
             "window.host-colours",

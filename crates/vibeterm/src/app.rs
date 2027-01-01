@@ -453,6 +453,8 @@ impl Dress {
             padding: self.config.window.padding,
             has_marks: self.config.terminal.command_marks,
             has_the_panel,
+            tab_strip: self.config.window.tab_strip,
+            tabs_at: self.config.window.tabs_at,
         }
     }
 
@@ -540,6 +542,7 @@ impl App {
         let floating = size.unwrap_or_else(|| {
             Layout::size_for(
                 asked_size.unwrap_or_else(|| dress.first_size()),
+                tabs_to_begin_with(restored.as_ref()),
                 cell,
                 &arranged,
                 &measure,
@@ -892,7 +895,9 @@ impl App {
                 let first = self.asked_size.unwrap_or_else(|| self.dress.first_size());
                 let arranged = self.dress.arranged(false);
 
-                self.floating = Layout::size_for(first, self.cell, &arranged, &self.measure);
+                let tabs = tabs_to_begin_with(self.restored.as_ref());
+
+                self.floating = Layout::size_for(first, tabs, self.cell, &arranged, &self.measure);
             }
         }
     }
@@ -1677,6 +1682,10 @@ impl App {
             .get(&self.focused_pane())
             .map(|open| Arc::clone(&open.shell))
     }
+}
+
+fn tabs_to_begin_with(restored: Option<&SavedWindow>) -> usize {
+    restored.map_or(1, |saved| saved.tabs.len())
 }
 
 pub fn lettering(

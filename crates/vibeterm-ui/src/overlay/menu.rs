@@ -416,6 +416,17 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn a_menu_opened_in_a_strip_at_the_bottom_opens_upwards_within_the_window() {
+        let measure = measure();
+        let at = (40.0, WINDOW.bottom() - 10.0);
+
+        let card = menu(at).laid_out(WINDOW, &measure).card;
+
+        assert!(card.bottom() <= at.1);
+        assert!(card.y >= WINDOW.y && card.bottom() <= WINDOW.bottom());
+    }
+
     fn typed(menu: &mut Menu<&'static str>, key: Key) -> Picked<&'static str> {
         let event = KeyEvent::pressed(key, Modifiers::NONE);
 

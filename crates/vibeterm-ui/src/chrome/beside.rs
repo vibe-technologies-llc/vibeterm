@@ -1,4 +1,4 @@
-use vibeterm_config::TabStyle;
+use vibeterm_config::{TabStyle, TabsAt};
 
 use super::{
     Chrome, ChromeLook, ICON, Part, Placed, STATE, Seen, SettingsPlaced, draw_closing, draw_host,
@@ -41,10 +41,14 @@ pub fn height(measure: &Measure) -> f32 {
 }
 
 pub fn laid_out(tabs: &Tabs, window: Rect, measure: &Measure, look: ChromeLook) -> Chrome {
-    let height = height(measure);
+    let band = Chrome::band(window, measure, look.tabs_at);
+    let height = band.height;
     let tall = measure.of(TALL).max(measure.plain.height + measure.of(4.0));
 
-    let top = height - tall;
+    let top = match look.tabs_at {
+        TabsAt::Top => band.y + height - tall,
+        TabsAt::Bottom => band.y,
+    };
 
     let button = (
         measure.of(BUTTON),
@@ -52,7 +56,7 @@ pub fn laid_out(tabs: &Tabs, window: Rect, measure: &Measure, look: ChromeLook) 
             .of(BUTTON_TALL)
             .max(measure.plain.height + measure.of(2.0)),
     );
-    let button_top = ((height - button.1) / 2.0).round();
+    let button_top = band.y + ((height - button.1) / 2.0).round();
     let gap = measure.of(GAP);
     let left = measure.of(ASIDE);
 
@@ -110,15 +114,12 @@ pub fn laid_out(tabs: &Tabs, window: Rect, measure: &Measure, look: ChromeLook) 
     ));
 
     Chrome {
-        whole: Rect { height, ..window },
-        body: Rect {
-            y: height,
-            height: (window.height - height).max(1.0),
-            ..window
-        },
+        whole: band,
+        body: Chrome::body_beside(window, measure, look.tabs_at),
         settings,
         held: None,
-        strip: Rect::new(left, 0.0, shown, height),
+        tabs_at: look.tabs_at,
+        strip: Rect::new(left, band.y, shown, height),
         tabs: placed,
         parts,
     }
@@ -220,6 +221,7 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
                 behind: wear.bar,
                 radius: on.of(FOOT),
                 foot,
+                tabs_at: seen.look.tabs_at,
                 is_held: is_held || stays,
             });
 
@@ -265,11 +267,18 @@ pub fn draw(chrome: &Chrome, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     chrome.draw_buttons(on.of(7.0), wear.bar, seen, on);
 }
 
-fn ground_within(tab: Rect, on: &Sketch<'_>) -> Rect {
+fn ground_within(tab: Rect, tabs_at: TabsAt, on: &Sketch<'_>) -> Rect {
     let within = tab.inset(on.of(INSET));
+    let toward_the_terminal = on.of(1.0);
+
+    let y = match tabs_at {
+        TabsAt::Top => within.y,
+        TabsAt::Bottom => within.y + toward_the_terminal,
+    };
 
     Rect {
-        height: within.height - on.of(1.0),
+        y,
+        height: within.height - toward_the_terminal,
         ..within
     }
 }
@@ -279,7 +288,7 @@ fn draw_the_ground(tab: &Tab, rect: Rect, seen: &Seen<'_>, on: &mut Sketch<'_>) 
     let is_pointed = seen.is_pointed(tab);
     let host = host_told(tab, seen.look);
 
-    let within = ground_within(rect, on);
+    let within = ground_within(rect, seen.look.tabs_at, on);
     let colour = seen.ground_at_rest(is_pointed, on.wear);
     let colour = host.map_or(colour, |host| {
         mixed(colour, on.wear.colour_of_a_host(host.colour), TINTED)
@@ -296,7 +305,7 @@ fn draw_the_ground(tab: &Tab, rect: Rect, seen: &Seen<'_>, on: &mut Sketch<'_>) 
 
 fn draw_the_ground_of_the_settings(rect: Rect, seen: &Seen<'_>, on: &mut Sketch<'_>) {
     let is_pointed = seen.is_at_the_settings();
-    let within = ground_within(rect, on);
+    let within = ground_within(rect, seen.look.tabs_at, on);
 
     on.come(
         Coming::from(Entrance::GroundOfTheSettings, (0.0, 0.0))
@@ -410,7 +419,7 @@ fn draw_tab(tab: &Tab, placed: &Placed, seen: &Seen<'_>, on: &mut Sketch<'_>) {
         _ => wear.faint,
     };
 
-    let marked = ground_within(rect, on);
+    let marked = ground_within(rect, seen.look.tabs_at, on);
 
     on.glow(
         (Part::Tab(tab.id), "on a host"),

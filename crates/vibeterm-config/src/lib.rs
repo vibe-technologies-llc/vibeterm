@@ -25,7 +25,7 @@ pub use crate::{
     chord::{Chord, Meeting},
     config::{
         Bell, Config, Cursor, CursorMotion, CursorShape, CursorSpeed, Font, Hinting, PasteWarning,
-        RightClick, ScrollbarShown, Settings, TabStyle, Terminal, Window,
+        RightClick, ScrollbarShown, Settings, TabStripShown, TabStyle, TabsAt, Terminal, Window,
     },
     dimming::Dimming,
     error::{Error, Result},

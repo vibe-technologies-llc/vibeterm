@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use vibeterm_config::{CursorMotion, CursorSpeed};
+use vibeterm_config::{CursorMotion, CursorSpeed, TabsAt};
 use vibeterm_core::Rgb;
 
 use crate::{PaneId, Rect, Size, TabId};
@@ -218,6 +218,7 @@ pub enum Moving {
         behind: Rgb,
         radius: f32,
         foot: f32,
+        tabs_at: TabsAt,
         is_held: bool,
     },
     Ring {

@@ -1,4 +1,4 @@
-use vibeterm_config::{Action, Bell, Change, Config, Menu, MenuItem, Said, Settings};
+use vibeterm_config::{Action, Bell, Change, Config, Menu, MenuItem, Said, Settings, TabsAt};
 use vibeterm_core::{Key, KeyEvent, Modifiers};
 use vibeterm_theme::{Catalog, Theme};
 
@@ -48,7 +48,7 @@ impl Stand {
         let chrome = Chrome::laid_out(&tabs, window, &self.measure, look);
 
         Around {
-            room: Room::within(Some(&chrome), window, chrome.body),
+            room: Room::within(Some(&chrome), window, chrome.body, TabsAt::Top),
             told: Told {
                 config: &self.config,
                 themes: &self.themes,
@@ -268,6 +268,34 @@ fn an_action_is_found_by_striking_its_keys() {
     stand.press(&mut panel, Key::Escape);
 
     assert!(!panel.is_seeking());
+}
+
+#[test]
+fn nothing_of_the_settings_is_drawn_outside_their_room() {
+    let stand = Stand::new();
+    let around = stand.around_in(Rect::new(0.0, 0.0, 580.0, 260.0));
+    let wear = Wear::of(&stand.themes[0].1);
+
+    let mut sketch = Sketch::new(&wear, &stand.measure);
+
+    stand.panel().draw(&around, &mut sketch);
+
+    let body = around.room.body;
+    let mut clip = None;
+
+    for shape in &sketch.shapes {
+        match shape {
+            Shape::ClipTo(to) => clip = *to,
+
+            Shape::Fill { .. } | Shape::Text { .. } => {
+                let within = clip.expect("drawn with no bounds");
+
+                assert!(within.y >= body.y && within.bottom() <= body.bottom());
+            }
+
+            _ => {}
+        }
+    }
 }
 
 #[test]

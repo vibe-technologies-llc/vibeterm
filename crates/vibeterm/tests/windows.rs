@@ -428,6 +428,38 @@ fn tabs_have_shells_of_their_own_and_the_window_goes_with_the_last() {
 }
 
 #[test]
+fn a_strip_that_is_there_only_for_several_tabs_takes_its_rows_and_gives_them_back() {
+    for tabs_at in ["top", "bottom"] {
+        let Some(mut hosted) = Hosted::with_window_settings(&format!(
+            "tab-strip = \"several\"\ntabs-at = \"{tabs_at}\""
+        )) else {
+            return;
+        };
+        let told = |hosted: &mut Hosted, name: &str| -> (u32, u32) {
+            hosted.hands.say(&format!("stty size > $OUT/{name}\n"));
+
+            let size = hosted.wait_for(name, |text| text.ends_with('\n'));
+
+            last_size(size.trim_end()).unwrap()
+        };
+
+        let alone = told(&mut hosted, "alone");
+
+        hosted.hands.strike("ctrl+shift+t");
+
+        let beside = told(&mut hosted, "beside");
+
+        hosted.hands.say("exit\n");
+
+        let after = told(&mut hosted, "after");
+
+        assert!(beside.0 < alone.0, "{tabs_at}: {alone:?} {beside:?}");
+        assert_eq!(beside.1, alone.1, "{tabs_at}");
+        assert_eq!(after, alone, "{tabs_at}");
+    }
+}
+
+#[test]
 fn control_deletes_a_piece_of_a_path_in_the_shell() {
     let Some(mut hosted) = Hosted::with_the_shell("/bin/bash") else {
         return;

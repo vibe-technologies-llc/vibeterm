@@ -73,6 +73,8 @@ pub struct Window {
     pub blur: bool,
     pub restore: bool,
     pub tabs: TabStyle,
+    pub tab_strip: TabStripShown,
+    pub tabs_at: TabsAt,
     pub host_colours: bool,
     pub dim_panes: Dimming,
     pub gpu: Option<String>,
@@ -130,6 +132,22 @@ pub enum TabStyle {
     #[default]
     Filled,
     Lines,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TabStripShown {
+    #[default]
+    Always,
+    Several,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TabsAt {
+    #[default]
+    Top,
+    Bottom,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -250,6 +268,8 @@ impl Default for Window {
             blur: false,
             restore: false,
             tabs: TabStyle::default(),
+            tab_strip: TabStripShown::default(),
+            tabs_at: TabsAt::default(),
             host_colours: true,
             dim_panes: Dimming::default(),
             gpu: None,

@@ -73,9 +73,7 @@ impl Rename {
 
         on.enter(Entrance::Rename, (0.0, -6.0));
 
-        if let Some(from) = room.from {
-            draw_the_hook(from, laid.card, on);
-        }
+        room.draw_the_hook(laid.card, wear.accent, on);
 
         on.card(laid.card, wear.raised, on.of(10.0));
         on.left(
@@ -107,9 +105,8 @@ impl Rename {
             .min(room.window.width - gap - width)
             .max(gap)
             .round();
-        let top = room.from.map_or(room.body.y, |from| from.bottom());
 
-        let card = Rect::new(left, top.max(room.body.y) + measure.of(6.0), width, height);
+        let card = Rect::new(left, room.hung(height, measure.of(6.0)), width, height);
         let inner = card.x + padding;
         let across = (width - 2.0 * padding).max(0.0);
 
@@ -133,24 +130,6 @@ impl Rename {
     }
 }
 
-fn draw_the_hook(from: Rect, card: Rect, on: &mut Sketch<'_>) {
-    let width = on.of(16.0);
-    let tall = on.of(5.0);
-    let radius = on.of(3.0);
-
-    let hook = Rect::new(
-        (from.x + (from.width - width) / 2.0)
-            .min(card.right() - width - on.of(8.0))
-            .max(card.x + on.of(8.0))
-            .round(),
-        card.y - tall,
-        width,
-        tall + radius,
-    );
-
-    on.fill(hook, on.wear.accent, radius);
-}
-
 #[cfg(test)]
 mod tests {
     use vibeterm_core::{Key, KeyEvent, Modifiers};
@@ -159,11 +138,28 @@ mod tests {
     use super::{Rename, Renamed};
     use crate::{
         Kind, Shape, Sketch, TabId, Tabs, Wear,
-        overlay::tests::{WINDOW, measure, room},
+        overlay::tests::{WINDOW, measure, room, room_below},
     };
 
     fn press(key: Key) -> KeyEvent {
         KeyEvent::pressed(key, Modifiers::NONE)
+    }
+
+    #[test]
+    fn what_hangs_from_a_strip_at_the_bottom_stands_above_it_or_above_the_edge() {
+        let measure = measure();
+        let tabs = Tabs::with_one("one".to_owned());
+        let tab = tabs.focused().id;
+        let rename = Rename::of(tab, "current");
+
+        let with = rename.laid_out(&room_below(&tabs, Some(tab), true), &measure);
+        let without = rename.laid_out(&room_below(&tabs, Some(tab), false), &measure);
+        let strip = room_below(&tabs, Some(tab), true).chrome;
+
+        assert!(with.card.bottom() < strip.y);
+        assert!(with.card.bottom() > strip.y - 12.0);
+        assert!(without.card.bottom() < WINDOW.bottom());
+        assert!(without.card.bottom() > WINDOW.bottom() - 12.0);
     }
 
     #[test]

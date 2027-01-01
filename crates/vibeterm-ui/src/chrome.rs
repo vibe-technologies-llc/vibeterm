@@ -1,7 +1,7 @@
 mod beside;
 
 pub(crate) use beside::draw_name;
-use vibeterm_config::TabStyle;
+use vibeterm_config::{TabStyle, TabsAt};
 use vibeterm_core::Rgb;
 
 use crate::{
@@ -43,6 +43,7 @@ pub struct ChromeLook {
     pub tells_hosts: bool,
     pub tells_progress: bool,
     pub style: TabStyle,
+    pub tabs_at: TabsAt,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,6 +68,7 @@ pub struct Chrome {
     parts: Vec<(Part, Rect)>,
     settings: Option<SettingsPlaced>,
     held: Option<TabId>,
+    tabs_at: TabsAt,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -112,12 +114,40 @@ impl Seen<'_> {
 }
 
 impl Chrome {
+    pub fn body_beside(window: Rect, measure: &Measure, tabs_at: TabsAt) -> Rect {
+        let height = Self::height(measure);
+        let y = match tabs_at {
+            TabsAt::Top => window.y + height,
+            TabsAt::Bottom => window.y,
+        };
+
+        Rect {
+            y,
+            height: (window.height - height).max(1.0),
+            ..window
+        }
+    }
+
     pub fn laid_out(tabs: &Tabs, window: Rect, measure: &Measure, look: ChromeLook) -> Self {
         beside::laid_out(tabs, window, measure, look)
     }
 
     pub fn height(measure: &Measure) -> f32 {
         beside::height(measure)
+    }
+
+    pub fn band(window: Rect, measure: &Measure, tabs_at: TabsAt) -> Rect {
+        let height = Self::height(measure);
+        let y = match tabs_at {
+            TabsAt::Top => window.y,
+            TabsAt::Bottom => window.bottom() - height,
+        };
+
+        Rect {
+            y,
+            height,
+            ..window
+        }
     }
 
     pub fn part_at(&self, x: f32, y: f32) -> Option<Part> {
@@ -256,7 +286,10 @@ impl Chrome {
         let seen = Seen {
             tabs,
             pointed,
-            look,
+            look: ChromeLook {
+                tabs_at: self.tabs_at,
+                ..look
+            },
             held: self.held,
         };
 
@@ -456,7 +489,7 @@ fn scrolled_to_show(focused: (f32, f32), shown: f32, whole: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use vibeterm_config::{HostColour, TabStyle};
+    use vibeterm_config::{HostColour, TabStyle, TabsAt};
     use vibeterm_theme::Catalog;
 
     use super::{Chrome, ChromeLook, Part};
@@ -477,6 +510,7 @@ mod tests {
         tells_hosts: true,
         tells_progress: true,
         style: TabStyle::Filled,
+        tabs_at: TabsAt::Top,
     };
 
     fn measure() -> Measure {
@@ -794,6 +828,75 @@ mod tests {
 
         assert!(held.right() <= chrome.strip.right() + 1.0);
         assert!(held.bottom() <= chrome.strip.bottom() + 1.0);
+    }
+
+    #[test]
+    fn a_strip_at_the_bottom_holds_every_part_and_none_of_the_terminal() {
+        let tabs = many(3);
+        let below = ChromeLook {
+            tabs_at: TabsAt::Bottom,
+            ..LOOK
+        };
+
+        let top = chrome(&tabs, WINDOW, LOOK);
+        let bottom = chrome(&tabs, WINDOW, below);
+
+        assert_eq!(bottom.whole.bottom(), WINDOW.bottom());
+        assert_eq!(bottom.body.y, WINDOW.y);
+        assert_eq!(bottom.body.bottom(), bottom.whole.y);
+        assert_eq!(bottom.body.height, top.body.height);
+        assert_eq!(bottom.part_at(400.0, 300.0), None);
+        assert_eq!(bottom.part_at(400.0, 3.0), None);
+
+        for wanted in [
+            Part::OpenTab,
+            Part::Settings,
+            Part::Minimize,
+            Part::Maximize,
+            Part::Close,
+        ] {
+            let rect = bottom.part_rect(wanted).unwrap();
+            let (x, y) = middle_of(rect);
+
+            assert!(rect.y >= bottom.whole.y && rect.bottom() <= bottom.whole.bottom());
+            assert_eq!(bottom.part_at(x, y), Some(wanted));
+        }
+
+        for tab in tabs.open() {
+            let rect = bottom.tab_rect(tab.id).unwrap();
+
+            assert_eq!(rect.y, bottom.whole.y);
+            assert!(rect.bottom() < bottom.whole.bottom());
+            assert_eq!(
+                bottom.part_at(rect.x + 3.0, rect.y + rect.height / 2.0),
+                Some(Part::Tab(tab.id))
+            );
+        }
+    }
+
+    #[test]
+    fn a_strip_is_drawn_for_the_edge_it_was_laid_out_at() {
+        let catalog = Catalog::shipped();
+        let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
+        let measure = measure();
+        let tabs = many(2);
+        let below = ChromeLook {
+            tabs_at: TabsAt::Bottom,
+            ..LOOK
+        };
+
+        let chrome = chrome(&tabs, WINDOW, below);
+        let mut sketch = Sketch::new(&wear, &measure);
+
+        chrome.draw(&tabs, None, LOOK, &mut sketch);
+
+        assert!(sketch.shapes.iter().any(|shape| matches!(
+            shape,
+            Shape::Moving(Moving::Joined {
+                tabs_at: TabsAt::Bottom,
+                ..
+            })
+        )));
     }
 
     #[test]

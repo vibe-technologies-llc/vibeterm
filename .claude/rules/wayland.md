@@ -8,7 +8,7 @@ paths:
 - **`Protocol::SPOKEN` is every protocol vibeterm speaks**, each `Required` or `Welcome`; `vibeterm doctor`
   prints it. A protocol is added there before it is used, and one that is `Welcome` has something said of
   how vibeterm goes without it.
-- **Decorations are always ours.** `xdg-decoration` is never asked for. The title bar is the tab strip,
+- **Decorations are always ours.** `xdg-decoration` is never asked for. The title bar is the tab strip, where the settings keep one (`ui.md`),
   drawn by the renderer in the one surface with the cells, so a resize never shows the two apart.
 - **The shadow and the edges one resizes by lie outside the window's geometry**, in the `Margins`. They go
   where the window is maximized, tiled on that side or full screen, as do the rounded corners.

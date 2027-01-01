@@ -7,6 +7,7 @@ mod rename;
 mod search;
 mod secret;
 
+use vibeterm_config::TabsAt;
 use vibeterm_core::Rgb;
 
 pub use self::{
@@ -28,15 +29,17 @@ pub struct Room {
     pub window: Rect,
     pub body: Rect,
     pub chrome: Rect,
+    tabs_at: TabsAt,
     from: Option<Rect>,
 }
 
 impl Room {
-    pub fn within(chrome: Option<&Chrome>, window: Rect, body: Rect) -> Self {
+    pub fn within(chrome: Option<&Chrome>, window: Rect, body: Rect, tabs_at: TabsAt) -> Self {
         Self {
             window,
             body,
             chrome: chrome.map_or(Rect::default(), |chrome| chrome.whole),
+            tabs_at,
             from: None,
         }
     }
@@ -48,6 +51,42 @@ impl Room {
         });
 
         Self { from, ..self }
+    }
+
+    pub(crate) fn hung(&self, height: f32, away: f32) -> f32 {
+        match self.tabs_at {
+            TabsAt::Top => {
+                let from = self.from.map_or(self.body.y, |from| from.bottom());
+
+                from.max(self.body.y) + away
+            }
+
+            TabsAt::Bottom => {
+                let from = self.from.map_or(self.body.bottom(), |from| from.y);
+
+                from.min(self.body.bottom()) - away - height
+            }
+        }
+    }
+
+    pub(crate) fn draw_the_hook(&self, card: Rect, colour: Rgb, on: &mut Sketch<'_>) {
+        let Some(from) = self.from else {
+            return;
+        };
+        let width = on.of(16.0);
+        let tall = on.of(5.0);
+        let radius = on.of(3.0);
+
+        let x = (from.x + (from.width - width) / 2.0)
+            .min(card.right() - width - on.of(8.0))
+            .max(card.x + on.of(8.0))
+            .round();
+        let y = match self.tabs_at {
+            TabsAt::Top => card.y - tall,
+            TabsAt::Bottom => card.bottom() - radius,
+        };
+
+        on.fill(Rect::new(x, y, width, tall + radius), colour, radius);
     }
 
     pub(crate) fn palette(&self, width: f32, height: f32, measure: &Measure) -> Rect {
@@ -176,13 +215,28 @@ fn draw_choice(
 
 #[cfg(test)]
 pub mod tests {
+    use vibeterm_config::TabsAt;
+    use vibeterm_theme::Catalog;
+
     use super::Room;
-    use crate::{Chrome, ChromeLook, Measure, Rect, TabId, Tabs};
+    use crate::{Chrome, ChromeLook, Measure, Rect, Shape, Sketch, TabId, Tabs, Wear};
 
     pub const WINDOW: Rect = Rect::new(0.0, 0.0, 1000.0, 600.0);
 
     pub fn measure() -> Measure {
         Measure::like(1.0, 8.0, 17.0)
+    }
+
+    pub fn room_below(tabs: &Tabs, about: Option<TabId>, has_a_strip: bool) -> Room {
+        let look = ChromeLook {
+            tabs_at: TabsAt::Bottom,
+            ..ChromeLook::default()
+        };
+        let chrome = has_a_strip.then(|| Chrome::laid_out(tabs, WINDOW, &measure(), look));
+        let body = chrome.as_ref().map_or(WINDOW, |chrome| chrome.body);
+
+        Room::within(chrome.as_ref(), WINDOW, body, TabsAt::Bottom)
+            .hung_from(chrome.as_ref(), about)
     }
 
     pub fn room(tabs: &Tabs, about: Option<TabId>) -> Room {
@@ -192,6 +246,36 @@ pub mod tests {
             ..ChromeLook::default()
         };
         let chrome = Chrome::laid_out(tabs, WINDOW, &measure(), look);
-        Room::within(Some(&chrome), WINDOW, chrome.body).hung_from(Some(&chrome), about)
+        Room::within(Some(&chrome), WINDOW, chrome.body, TabsAt::Top)
+            .hung_from(Some(&chrome), about)
+    }
+
+    #[test]
+    fn the_hook_of_a_card_reaches_toward_the_tab_it_hangs_from() {
+        let catalog = Catalog::shipped();
+        let wear = Wear::of(catalog.theme(vibeterm_theme::DEFAULT).unwrap());
+        let measure = measure();
+        let tabs = Tabs::with_one("one".to_owned());
+        let tab = Some(tabs.focused().id);
+
+        let hook_of = |room: Room| {
+            let card = Rect::new(20.0, room.hung(80.0, 6.0), 300.0, 80.0);
+            let mut sketch = Sketch::new(&wear, &measure);
+
+            room.draw_the_hook(card, wear.accent, &mut sketch);
+
+            match sketch.shapes.as_slice() {
+                [Shape::Fill { rect, .. }] => (card, *rect),
+                other => panic!("{other:?}"),
+            }
+        };
+
+        let (card, hook) = hook_of(room(&tabs, tab));
+
+        assert!(hook.y < card.y && hook.bottom() < card.bottom());
+
+        let (card, hook) = hook_of(room_below(&tabs, tab, true));
+
+        assert!(hook.y > card.y && hook.bottom() > card.bottom());
     }
 }

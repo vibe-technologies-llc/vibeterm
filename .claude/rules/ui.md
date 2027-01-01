@@ -44,8 +44,14 @@ paths:
 - **The interface wears the theme.** `Wear` works its colours out from the theme's background, foreground
   and accent, and moves each toward black or white until it can be read. So a theme of one's own needs
   nothing more to look whole, and a palette shipped is never changed for our sake.
-- **`Chrome`** is the strip above: the tabs and the window's buttons. It says which `Part` is under a point. Nothing
+- **`Chrome`** is the strip: the tabs and the window's buttons, at the top or the bottom (`TabsAt`). It says which `Part` is under a point. Nothing
   that opens for a while changes the size of the terminal.
+- **The strip may be gone** (`TabStripShown`): with `several` there only for two tabs or more, the settings' tab counted, and in full screen with one
+  tab whatever is said (`has_a_strip_for`). Without it there are no window buttons and nothing to move the window by, and the
+  band where it would stand (`Layout::band`) still takes what is carried over it as a tab (`is_held_over_the_strip`). The settings opened
+  over one tab show the strip and leave the terminal its size.
+- **At the bottom everything of the strip is turned over**: the focused tab joins the terminal above it, and what hangs from the strip
+  (`Room::hung`) hangs above it, or above the window's edge where there is none. Messages and the search stay at the top right.
 - **A tab is one `State`**, worked out from its mark and its work, and its sign shows it. A title
   has its middle cut, since a path differs at its end. Every tab is as wide as any other, whatever it says, so that
   a title or a share that changes moves none of them. Together they narrow where there is no room, and the focused one always shows what closes it. A tab dragged is under the pointer (`Chrome::hold`) and the others make way.

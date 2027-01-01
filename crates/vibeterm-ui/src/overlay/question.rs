@@ -127,9 +127,7 @@ impl<T> Question<T> {
 
         on.enter(Entrance::Question, (0.0, -6.0));
 
-        if let Some(from) = room.from {
-            draw_the_hook(from, laid.card, on);
-        }
+        room.draw_the_hook(laid.card, wear.warning, on);
 
         on.card(laid.card, wear.raised, on.of(10.0));
         on.left(laid.asked, &self.asked, Ink::of(wear.text, wear.raised));
@@ -231,9 +229,8 @@ impl<T> Question<T> {
             .min(room.window.width - gap - width)
             .max(gap)
             .round();
-        let top = room.from.map_or(room.body.y, |from| from.bottom());
-
-        let top = (top.max(room.body.y) + measure.of(5.0))
+        let top = room
+            .hung(height.round(), measure.of(5.0))
             .min(room.window.height - height.round())
             .max(0.0);
 
@@ -257,24 +254,6 @@ impl<T> Question<T> {
     }
 }
 
-fn draw_the_hook(from: Rect, card: Rect, on: &mut Sketch<'_>) {
-    let width = on.of(16.0);
-    let tall = on.of(5.0);
-    let radius = on.of(3.0);
-
-    let hook = Rect::new(
-        (from.x + (from.width - width) / 2.0)
-            .min(card.right() - width - on.of(8.0))
-            .max(card.x + on.of(8.0))
-            .round(),
-        card.y - tall,
-        width,
-        tall + radius,
-    );
-
-    on.fill(hook, on.wear.warning, radius);
-}
-
 #[cfg(test)]
 mod tests {
     use vibeterm_core::{Key, KeyEvent, Modifiers};
@@ -283,11 +262,37 @@ mod tests {
     use super::{Answer, Question};
     use crate::{
         Pane, Rect, Room, Shape, Sketch, Tab, Tabs, Wear,
-        overlay::tests::{WINDOW, measure, room},
+        overlay::tests::{WINDOW, measure, room, room_below},
     };
 
     fn press(key: Key) -> KeyEvent {
         KeyEvent::pressed(key, Modifiers::NONE)
+    }
+
+    #[test]
+    fn a_question_about_a_tab_of_a_strip_at_the_bottom_stands_above_it() {
+        let measure = measure();
+        let tabs = Tabs::with_one("one".to_owned());
+        let question = Question::new(
+            "Close?".to_owned(),
+            "cargo is still running.".to_owned(),
+            "Close",
+            (),
+        );
+
+        for has_a_strip in [true, false] {
+            let room = room_below(&tabs, Some(tabs.focused().id), has_a_strip);
+            let laid = question.laid_out(&room, &measure);
+            let floor = if has_a_strip {
+                room.chrome.y
+            } else {
+                WINDOW.bottom()
+            };
+
+            assert!(laid.card.bottom() < floor, "{has_a_strip}");
+            assert!(laid.card.bottom() > floor - 12.0, "{has_a_strip}");
+            assert!(laid.card.y >= WINDOW.y, "{has_a_strip}");
+        }
     }
 
     #[test]

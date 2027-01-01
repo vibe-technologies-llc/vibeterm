@@ -12,7 +12,7 @@ use spring::GOES;
 pub use spring::{COMES, Spring};
 use tiling::Tiling;
 pub use tiling::{Seen, Tile, Tiled, Tiles};
-use vibeterm_config::CursorMotion;
+use vibeterm_config::{CursorMotion, TabsAt};
 use vibeterm_core::Rgb;
 
 use crate::{Along, Coming, Entrance, Glider, Icon, Moving, PaneId, Rect, Shape, Tint};
@@ -601,11 +601,13 @@ impl Mover {
                 behind,
                 radius,
                 foot,
+                tabs_at,
                 is_held,
             } => {
                 let shown = self.stretched(*who, *rect, *is_held, level, now);
 
-                self.join_to_what_is_below(
+                self.join_to_the_terminal(
+                    *tabs_at,
                     shown,
                     by.tint(*tint),
                     by.tint(Tint::solid(*behind)),
@@ -728,22 +730,28 @@ impl Mover {
         }
     }
 
-    fn join_to_what_is_below(
+    fn join_to_the_terminal(
         &mut self,
+        tabs_at: TabsAt,
         rect: Rect,
         tint: Tint,
         behind: Tint,
         radius: f32,
         reach: f32,
     ) {
+        let (foot_top, rounded_top, whole_top) = match tabs_at {
+            TabsAt::Top => (rect.bottom() - reach, rect.bottom() - 2.0 * reach, rect.y),
+            TabsAt::Bottom => (rect.y, rect.y, rect.y - radius),
+        };
+
         let foot = Rect {
-            y: rect.bottom() - reach,
+            y: foot_top,
             width: reach,
             height: reach,
             ..rect
         };
         let rounded = Rect {
-            y: rect.bottom() - 2.0 * reach,
+            y: rounded_top,
             width: 2.0 * reach,
             height: 2.0 * reach,
             ..rect
@@ -771,6 +779,7 @@ impl Mover {
 
         self.placed.push(Shape::Fill {
             rect: Rect {
+                y: whole_top,
                 height: rect.height + radius,
                 ..rect
             },
@@ -1010,6 +1019,7 @@ fn narrowed(rect: Option<Rect>, outer: Option<Rect>) -> Option<Rect> {
 mod tests {
     use std::time::{Duration, Instant};
 
+    use vibeterm_config::TabsAt;
     use vibeterm_core::Rgb;
 
     use super::{Moment, Mover, Seen, Stand, Tiles};
@@ -1072,6 +1082,41 @@ mod tests {
                 .collect();
 
             (fills, wakes.is_some())
+        }
+    }
+
+    #[test]
+    fn the_focused_tab_reaches_into_the_terminal_on_whichever_side_that_is() {
+        let tab = Rect::new(100.0, 40.0, 60.0, 30.0);
+        let joined = |tabs_at: TabsAt| {
+            Shape::Moving(Moving::Joined {
+                who: Glider::Lens,
+                rect: tab,
+                tint: TINT,
+                behind: Rgb::new(0, 0, 0),
+                radius: 9.0,
+                foot: 9.0,
+                tabs_at,
+                is_held: true,
+            })
+        };
+
+        for (tabs_at, above, below, feet_at) in [
+            (TabsAt::Top, 40.0, 79.0, 61.0),
+            (TabsAt::Bottom, 31.0, 70.0, 40.0),
+        ] {
+            let (fills, _) = Watched::new().at(1, &[joined(tabs_at)]);
+
+            let (body, _) = *fills.last().unwrap();
+            let feet: Vec<f32> = fills
+                .iter()
+                .map(|(rect, _)| *rect)
+                .filter(|rect| rect.width == 9.0)
+                .map(|rect| rect.y)
+                .collect();
+
+            assert_eq!((body.y, body.bottom()), (above, below), "{tabs_at:?}");
+            assert_eq!(feet, [feet_at, feet_at], "{tabs_at:?}");
         }
     }
 
