@@ -13,6 +13,7 @@ mod keys;
 mod menu;
 mod migration;
 mod opacity;
+mod overrides;
 mod patterns;
 mod sent;
 mod stranger;
@@ -26,7 +27,8 @@ pub use crate::{
     chord::{Chord, Meeting},
     config::{
         Bell, Config, Cursor, CursorMotion, CursorShape, CursorSpeed, Font, Hinting, PasteWarning,
-        RightClick, ScrollbarShown, Settings, TabStripShown, TabStyle, TabsAt, Terminal, Window,
+        RightClick, ScrollbarShown, Settings, Start, TabStripShown, TabStyle, TabsAt, Terminal,
+        Window,
     },
     dimming::Dimming,
     error::{Error, Result},
@@ -36,6 +38,7 @@ pub use crate::{
     keys::{Action, Bound, Chords, Keys},
     menu::{Menu, MenuItem, When},
     opacity::Opacity,
+    overrides::Overrides,
     patterns::{Pattern, Patterns},
     sent::Sent,
     stranger::Stranger,

@@ -24,7 +24,7 @@ use crate::{
 };
 
 pub const MAGIC: [u8; 4] = *b"VBTM";
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 pub const HEADER_LEN: usize = 12;
 pub const MOST_CONTROL_BYTES: usize = 1 << 20;
 pub const LONGEST_ANSWER: Duration = Duration::from_secs(5);

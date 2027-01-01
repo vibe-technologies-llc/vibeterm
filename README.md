@@ -56,6 +56,8 @@ fetches the crates listed beside the manifest, then builds without a network and
 
 `vibeterm -e PROGRAM ARGS` runs a program instead of a shell, `--working-directory FOLDER` says where, and
 `--app-id ID`, `--title TITLE` and `--size COLUMNSxROWS` name and size the window for compositor rules.
+`--maximized` or `--full-screen` opens it so, as `start` under `[window]` does for every new window.
+`-o SECTION.KEY=VALUE`, as `-o theme=nord -o font.size=14`, sets something for that window alone.
 
 Drag a tab, or a window with a single tab, near an edge of a terminal and it splits there; where it will land is
 shown first. A pane is dragged by its title in the same way: to another edge, onto another pane to change places,

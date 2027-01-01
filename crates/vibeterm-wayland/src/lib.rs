@@ -22,5 +22,5 @@ pub use crate::{
     state::{LINES_A_NOTCH, PIXELS_A_LINE},
     transfer::{Arrived, Source, quoted},
     wake::Waker,
-    window::{Opening, PointerShape, SCALE_ONE, Window, Wire},
+    window::{Begins, Opening, PointerShape, SCALE_ONE, Window, Wire},
 };

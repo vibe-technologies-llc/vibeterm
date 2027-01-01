@@ -16,6 +16,7 @@ use crate::{
     opening::Spot,
     own_labels,
     seeking::Wanted,
+    shell::Shell,
 };
 
 impl App {
@@ -27,6 +28,7 @@ impl App {
             families: &self.families,
             interface_families: &self.interface_families,
             is_dark: self.dress.is_dark,
+            held: &self.dress.held,
         }
     }
 
@@ -110,6 +112,7 @@ impl App {
     }
 
     pub(super) fn take_settings(&mut self, loaded: Loaded) {
+        let loaded = loaded.under(&self.house.places.config, &self.dress.options);
         let mut faults = loaded.faults;
 
         self.dress.themes = loaded.themes;
@@ -163,29 +166,6 @@ impl App {
 
         let has_new_hosts = before.hosts != config.hosts;
         let has_new_font = before.font != config.font;
-        let has_new_cursor = before.cursor != config.cursor;
-        let has_new_length = before.terminal.scrollback_lines != config.terminal.scrollback_lines;
-        let has_new_word_breaks = before.terminal.word_breaks != config.terminal.word_breaks;
-        let lines = config.terminal.scrollback_lines;
-        let word_breaks = config.terminal.word_breaks.clone();
-        let blinks = config.cursor.blink;
-        let shape = self.cursor_shape();
-
-        for open in self.open.values() {
-            let mut terminal = open.shell.terminal();
-
-            if has_new_cursor {
-                terminal.use_cursor(shape, blinks);
-            }
-
-            if has_new_length {
-                terminal.keep_lines(lines);
-            }
-
-            if has_new_word_breaks {
-                terminal.break_words_at(&word_breaks);
-            }
-        }
 
         let restore = config.window.restore;
         let obeys = config.terminal.obeys_programs_inside;
@@ -214,8 +194,38 @@ impl App {
             self.house.set_obeys_programs_inside(obeys);
         }
 
+        self.set_the_terminals(self.open.values().map(|open| &open.shell), &before);
+
         self.dress_in_the_theme(faults);
         self.is_stale = true;
+    }
+
+    pub(super) fn set_the_terminals<'a>(
+        &self,
+        shells: impl Iterator<Item = &'a Arc<Shell>>,
+        before: &Config,
+    ) {
+        let config = &self.dress.config;
+        let has_new_cursor = before.cursor != config.cursor;
+        let has_new_length = before.terminal.scrollback_lines != config.terminal.scrollback_lines;
+        let has_new_word_breaks = before.terminal.word_breaks != config.terminal.word_breaks;
+        let shape = self.cursor_shape();
+
+        for shell in shells {
+            let mut terminal = shell.terminal();
+
+            if has_new_cursor {
+                terminal.use_cursor(shape, config.cursor.blink);
+            }
+
+            if has_new_length {
+                terminal.keep_lines(config.terminal.scrollback_lines);
+            }
+
+            if has_new_word_breaks {
+                terminal.break_words_at(&config.terminal.word_breaks);
+            }
+        }
     }
 
     pub(super) fn wear_the_theme(&mut self) {
@@ -307,7 +317,7 @@ impl App {
     pub(super) fn make(&mut self, change: &Change) {
         let read = change
             .written_to(&self.house.places.config)
-            .and_then(|()| Settings::read(&self.house.places.config));
+            .and_then(|()| Settings::read_under(&self.house.places.config, &self.dress.options));
 
         match read {
             Ok(Settings {

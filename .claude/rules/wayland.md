@@ -18,6 +18,8 @@ paths:
   (its 6.8 branch and master do not, and no release has that yet), and none says its version: under KWin, known by
   `org_kde_kwin_server_decoration_palette_manager`, the body is also sent at the surface's corner.
 - **The buttons are the ones the compositor says it can do** (`wm_capabilities`).
+- **A window to be maximized or full screen asks before its first commit** (`Begins`), so that its first configure has
+  the size it is to have and nothing is drawn, nor any program started, at another.
 - **Scale is fractional**: the buffer is in whole pixels and a viewport fits it to the surface. Without
   the protocol, the whole number the compositor prefers.
 - **A size is taken when it is drawn.** `Canvas::prepare`, on the render thread, acknowledges a configure with

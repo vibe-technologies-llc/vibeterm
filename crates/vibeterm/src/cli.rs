@@ -118,6 +118,21 @@ pub struct Arguments {
     pub size: Option<Cells>,
     #[arg(
         long,
+        conflicts_with = "full_screen",
+        help = "Open the window maximized"
+    )]
+    pub maximized: bool,
+    #[arg(long, help = "Open the window full screen")]
+    pub full_screen: bool,
+    #[arg(
+        short = 'o',
+        long = "option",
+        value_name = "SECTION.KEY=VALUE",
+        help = "Set one setting for this window alone; may be given several times"
+    )]
+    pub options: Vec<String>,
+    #[arg(
+        long,
         help = "Run in a process of its own, whose windows share no tabs with others"
     )]
     pub alone: bool,
@@ -300,6 +315,37 @@ mod tests {
                 rows: NonZeroU16::new(36).unwrap(),
             })
         );
+    }
+
+    #[test]
+    fn a_window_starts_maximized_or_full_screen_and_not_both() {
+        let said = |arguments: &[&str]| {
+            Arguments::try_parse_from(["vibeterm"].iter().chain(arguments))
+                .map(|arguments| (arguments.maximized, arguments.full_screen))
+        };
+
+        assert_eq!(said(&[]).unwrap(), (false, false));
+        assert_eq!(said(&["--maximized"]).unwrap(), (true, false));
+        assert_eq!(said(&["--full-screen"]).unwrap(), (false, true));
+        assert!(said(&["--maximized", "--full-screen"]).is_err());
+    }
+
+    #[test]
+    fn options_are_taken_one_by_one_and_not_from_what_a_program_is_given() {
+        let arguments = Arguments::parse_from([
+            "vibeterm",
+            "-o",
+            "theme=nord",
+            "--option",
+            "font.size=14",
+            "-e",
+            "cc",
+            "-o",
+            "out",
+        ]);
+
+        assert_eq!(arguments.options, ["theme=nord", "font.size=14"]);
+        assert_eq!(arguments.execute, ["cc", "-o", "out"]);
     }
 
     #[test]

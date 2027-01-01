@@ -122,6 +122,8 @@ paths:
   `vibeterm-config` takes and no narrower. What `[send]`, `[hosts]` and `[labels]` hold is a row each (`Control::Remove`), its
   control characters written out, with a line that opens the file to add or change one.
 - **A setting that does nothing yet says why** (`needs`) in place of what it is about, and can be set all the same.
+- **What an option of the command line holds for a window says so there** by the same means (`held`). The panel shows what is in
+  effect, that included, and `Changed` lists it; what is set there goes to the file, and the option still holds.
 - **What the menu of the screen offers is chosen in the settings** (`MenuItem`), beside the menu as it would be (`Preview`). Only that menu
   is chosen: those of a tab, a pane and `+` are short and stay whole. A new item goes into `MenuItem`, or it cannot be left out.
 - **Pointing changes nothing.** A theme is worn by a press or Enter, since a window that changes its colours under the

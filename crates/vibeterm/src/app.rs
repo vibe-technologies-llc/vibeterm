@@ -36,7 +36,7 @@ use menu::{Awaited, Deed};
 use palette::{Choice, Purpose};
 use pointer::Pointer;
 use touch::Touches;
-use vibeterm_config::{Bound, Config, PasteWarning};
+use vibeterm_config::{Bound, Config, Overrides, PasteWarning, Settings, Start};
 use vibeterm_core::{CellSize, GridSize, Key, KeyEvent, Modifiers};
 use vibeterm_font::{Fonts, Hinting, Lettering, Prose, Styles, Typeface, Weights, pixels_of};
 use vibeterm_pty::Program;
@@ -50,8 +50,8 @@ use vibeterm_ui::{
 use vibeterm_vk::Wanted;
 use vibeterm_vt::{Colours, Event as Said, OwnPatterns, SearchOptions};
 use vibeterm_wayland::{
-    Arrived, Can, Clipboard, Configured, Event, PointerShape, SCALE_ONE, Shown, Source, States,
-    Window,
+    Arrived, Begins, Can, Clipboard, Configured, Event, PointerShape, SCALE_ONE, Shown, Source,
+    States, Window,
 };
 use watched::Watched;
 
@@ -182,6 +182,8 @@ struct Dress {
     zoom: f32,
     tried: Option<String>,
     hinting: Hinting,
+    options: Arc<Overrides>,
+    held: Vec<String>,
 }
 
 struct Worn {
@@ -294,7 +296,9 @@ pub fn run(house: &Arc<House>, id: WindowId, mut opening: Opening) -> Result<()>
     let making = opening.making.take().unwrap_or_else(Making::begun);
     let is_measuring = opening.is_measuring;
     let is_carried = opening.hung.is_some();
-    let loaded = Loaded::from(&house.places);
+    let options = Arc::clone(&opening.options);
+    let loaded = Loaded::from(&house.places).under(&house.places.config, &options);
+    let begins = begins(&opening, loaded.config.as_ref());
     let window = Window::open(
         &house.wire,
         vibeterm_wayland::Opening {
@@ -302,6 +306,7 @@ pub fn run(house: &Arc<House>, id: WindowId, mut opening: Opening) -> Result<()>
             title: opening.title.as_deref().unwrap_or(NAME),
             token: opening.token.take(),
             hung: opening.hung.take(),
+            begins,
         },
     )?;
 
@@ -322,7 +327,7 @@ pub fn run(house: &Arc<House>, id: WindowId, mut opening: Opening) -> Result<()>
 
     let mut faults = loaded.faults.clone();
 
-    let dress = match Dress::of(loaded, &house.fonts, &mut faults) {
+    let dress = match Dress::of(loaded, options, &house.fonts, &mut faults) {
         Ok(dress) => dress,
 
         Err(error) => {
@@ -331,6 +336,7 @@ pub fn run(house: &Arc<House>, id: WindowId, mut opening: Opening) -> Result<()>
         }
     };
     let worn = Worn { dress, faults };
+    let set_by = opening.moved.as_ref().map(|moved| moved.set_by.clone());
 
     let mut app = App::new(Arc::clone(house), id, opening, worn, window, herald, news);
 
@@ -353,6 +359,10 @@ pub fn run(house: &Arc<House>, id: WindowId, mut opening: Opening) -> Result<()>
     moved
         .iter()
         .for_each(|shell| shell.wear(app.dress.colours()));
+
+    if let Some(set_by) = set_by {
+        app.set_the_terminals(moved.iter(), &set_by);
+    }
 
     let artist = Artist {
         canvas: app.window.canvas(),
@@ -394,6 +404,31 @@ pub fn run(house: &Arc<House>, id: WindowId, mut opening: Opening) -> Result<()>
     ended
 }
 
+fn begins(opening: &Opening, config: Option<&Config>) -> Begins {
+    if let Some(saved) = &opening.restored {
+        return match (saved.full_screen, saved.maximized) {
+            (true, _) => Begins::FullScreen,
+            (false, true) => Begins::Maximized,
+            (false, false) => Begins::Ordinary,
+        };
+    }
+
+    if opening.moved.is_some() {
+        return Begins::Ordinary;
+    }
+
+    let start = opening
+        .start
+        .or_else(|| config.map(|config| config.window.start))
+        .unwrap_or_default();
+
+    match start {
+        Start::Window => Begins::Ordinary,
+        Start::Maximized => Begins::Maximized,
+        Start::FullScreen => Begins::FullScreen,
+    }
+}
+
 impl Open {
     fn hang_up(&self) {
         self.shell.hang_up();
@@ -409,8 +444,17 @@ impl Open {
 }
 
 impl Dress {
-    fn of(loaded: Loaded, fonts: &Fonts, faults: &mut Vec<String>) -> Result<Self> {
-        let config = loaded.config.unwrap_or_default();
+    fn of(
+        loaded: Loaded,
+        options: Arc<Overrides>,
+        fonts: &Fonts,
+        faults: &mut Vec<String>,
+    ) -> Result<Self> {
+        let config = loaded.config.unwrap_or_else(|| {
+            Settings::parsed_under("", &options)
+                .map(|settings| settings.config)
+                .unwrap_or_default()
+        });
         let is_dark = true;
 
         let theme = chosen(&config, &loaded.themes, is_dark, faults)?;
@@ -424,6 +468,8 @@ impl Dress {
             labels: loaded.labels,
             themes: loaded.themes,
             config,
+            held: options.holds(),
+            options,
             theme,
             is_dark,
             is_still: false,
@@ -515,14 +561,6 @@ impl App {
             restored,
             ..
         } = opening;
-
-        if let Some(saved) = &restored {
-            if saved.full_screen {
-                window.fill_the_screen(true);
-            } else if saved.maximized {
-                window.maximize(true);
-            }
-        }
 
         if let Some(moved) = &moved {
             dress.zoom = moved.zoom;
@@ -1819,7 +1857,50 @@ fn closed_reply(id: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{closed_reply, pressed_reply};
+    use vibeterm_config::{Config, Start};
+    use vibeterm_ui::{Pane, Tab};
+    use vibeterm_wayland::Begins;
+
+    use super::{Moved, begins, closed_reply, pressed_reply};
+    use crate::{house::Opening, record::SavedWindow};
+
+    #[test]
+    fn a_new_window_begins_as_said_but_a_restored_one_as_it_was_and_a_torn_off_one_ordinary() {
+        let mut config = Config::default();
+
+        config.window.start = Start::Maximized;
+
+        let asked = |start| Opening {
+            start,
+            ..Opening::default()
+        };
+        let restored = |maximized, full_screen| Opening {
+            start: Some(Start::FullScreen),
+            restored: Some(SavedWindow {
+                columns: 80,
+                rows: 24,
+                maximized,
+                full_screen,
+                focused: 0,
+                tabs: Vec::new(),
+            }),
+            ..Opening::default()
+        };
+        let torn_off = Opening {
+            moved: Some(Box::new(Moved::empty(Tab::of(Pane::new(String::new()))))),
+            ..Opening::default()
+        };
+        let began = |opening: Opening| begins(&opening, Some(&config));
+
+        assert_eq!(began(asked(None)), Begins::Maximized);
+        assert_eq!(began(asked(Some(Start::FullScreen))), Begins::FullScreen);
+        assert_eq!(began(asked(Some(Start::Window))), Begins::Ordinary);
+        assert_eq!(begins(&asked(None), None), Begins::Ordinary);
+        assert_eq!(began(restored(false, false)), Begins::Ordinary);
+        assert_eq!(began(restored(true, false)), Begins::Maximized);
+        assert_eq!(began(restored(true, true)), Begins::FullScreen);
+        assert_eq!(began(torn_off), Begins::Ordinary);
+    }
 
     #[test]
     fn a_closed_notice_is_told_back_with_its_id_or_zero() {

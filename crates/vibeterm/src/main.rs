@@ -45,7 +45,7 @@ use std::{
 };
 
 use clap::Parser;
-use vibeterm_config::Settings;
+use vibeterm_config::{Overrides, Settings, Start};
 use vibeterm_font::Fonts;
 use vibeterm_theme::Catalog;
 use vibeterm_wayland::Wire;
@@ -212,11 +212,12 @@ fn done(arguments: Arguments) -> Result<()> {
         }
 
         other => {
+            let options = Overrides::said(&arguments.options)?;
             let Settings {
                 config,
                 strangers,
                 lines_of_labels,
-            } = Settings::read(&places.config)?;
+            } = Settings::read_under(&places.config, &options)?;
 
             for stranger in strangers {
                 tracing::warn!("{stranger}");
@@ -310,13 +311,31 @@ fn open(arguments: Arguments, places: Places) -> Result<()> {
         && arguments.app_id.is_none()
         && arguments.title.is_none()
         && arguments.size.is_none()
+        && !arguments.maximized
+        && !arguments.full_screen
+        && arguments.options.is_empty()
         && !arguments.alone;
+    let start = match (arguments.maximized, arguments.full_screen) {
+        (true, _) => Some(Start::Maximized),
+        (_, true) => Some(Start::FullScreen),
+        (false, false) => None,
+    };
+    let options = Overrides::said(&arguments.options)?;
+
+    if !arguments.alone {
+        options.of_one_window()?;
+    }
+
+    options.check(&places.config)?;
+
     let launch = Launch::here(
         arguments.working_directory,
         arguments.execute,
         arguments.app_id,
         arguments.title,
         arguments.size,
+        start,
+        options,
     );
     let is_a_host = launch.execute.is_empty();
     let door = joining::door(&places).filter(|_| !arguments.alone);

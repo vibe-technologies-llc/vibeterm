@@ -1968,3 +1968,95 @@ fn what_a_label_of_ones_own_finds_is_typed_at_the_prompt_whole() {
 
     assert_eq!(read, "#42.");
 }
+
+#[test]
+fn a_window_starts_maximized_or_full_screen_with_no_frame_at_another_size() {
+    for (settings, arguments) in [
+        ("start = \"maximized\"", &[][..]),
+        ("", &["--maximized"][..]),
+        ("start = \"full-screen\"", &[][..]),
+        ("start = \"maximized\"", &["--full-screen"][..]),
+    ] {
+        let Some(mut hosted) = Hosted::with_window_settings_and(settings, arguments, TELL_THE_SIZE)
+        else {
+            return;
+        };
+
+        let told = hosted.wait_for("sizes", |sizes| last_size(sizes).is_some());
+        let frame = hosted.wait_for_windows(1)[0];
+
+        let (rows, columns) = last_size(&told).unwrap();
+
+        assert!(rows > 16 && columns > 70, "{settings} {arguments:?} {told}");
+        assert_eq!(
+            (frame.width, frame.height),
+            (1200, 800),
+            "{settings} {arguments:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(hosted.path("sizes")).unwrap(),
+            told,
+            "{settings} {arguments:?}"
+        );
+    }
+}
+
+#[test]
+fn two_windows_of_one_process_have_options_of_their_own() {
+    let Some(mut hosted) = Hosted::running_with(
+        &["-o", "window.columns=60", "-o", "window.lines=12"],
+        TELL_THE_SIZE,
+    ) else {
+        return;
+    };
+
+    let first = hosted.wait_for("sizes", |sizes| last_size(sizes).is_some());
+
+    for (option, named) in [
+        ("window.colour=red", "`window.colour` is no setting"),
+        (
+            "window.start=tiny",
+            "the option `window.start=tiny` is not taken",
+        ),
+        ("window.gpu=other", "say it with --alone"),
+    ] {
+        let refused = hosted.launched_beside(&["-o", option, "-e", "/bin/true"]);
+        let said = String::from_utf8_lossy(&refused.stderr).into_owned();
+
+        assert!(!refused.status.success(), "{option}");
+        assert!(said.contains(named), "{option}: {said}");
+    }
+
+    for (name, arguments) in [
+        (
+            "with",
+            &["-o", "window.columns=50", "-o", "window.lines=10"][..],
+        ),
+        ("without", &[][..]),
+    ] {
+        let program = format!("stty size > $OUT/{name}");
+        let mut whole = arguments.to_vec();
+
+        whole.extend(["-e", "/bin/sh", "-c", &program]);
+
+        let launched = hosted.launched_beside(&whole);
+
+        assert!(
+            launched.status.success(),
+            "{}",
+            String::from_utf8_lossy(&launched.stderr)
+        );
+    }
+
+    hosted.wait_for_windows(1);
+
+    assert_eq!(last_size(&first), Some((12, 60)));
+    assert_eq!(
+        hosted.wait_for("with", |size| size.ends_with('\n')),
+        "10 50\n"
+    );
+    assert_eq!(
+        hosted.wait_for("without", |size| size.ends_with('\n')),
+        "16 70\n"
+    );
+}

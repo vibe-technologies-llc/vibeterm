@@ -23,6 +23,21 @@ The panel lists what
 and
 .B [labels]
 hold, with a way to remove each. An entry is added or changed in the file.
+.SS For one window
+.BI "\-o " SECTION.KEY=VALUE
+on the command line, given as often as wanted, lays a setting over the file for the window it opens and for no other, as
+.BR "\-o theme=nord \-o font.size=14" .
+The value is read as TOML, and as plain text where it is not TOML. A file saved meanwhile is taken up with the options laid over it again, and nothing of them is ever written: the panel changes the file, and says which settings the command line holds.
+A window opened from that one, or a tab torn off it, has the settings of the file; a tab taken into another window has that window's. Windows brought back at the next start have none of them.
+.PP
+An unknown key, or a value that is not taken, is refused before a window opens.
+.BR version ,
+.BR window.restore ,
+.B window.gpu
+and
+.B terminal.obeys\-programs\-inside
+are of the whole process, and are taken only with
+.BR \-\-alone .
 .SH KEYS
 .TP
 .BR version " = 2"
@@ -93,6 +108,18 @@ OpenType features to turn on, or off with a minus, as \(dqzero, ss01, cv02=3, \-
 .TQ
 .BR lines " = 32"
 How large a window opens, in cells, from 2 to 1000.
+.TP
+.BR start " = \(dqwindow\(dq"
+How a new window begins:
+.BR window ,
+.B maximized
+or
+.BR full\-screen .
+A restored window is as it was left, and one made by tearing a tab off is an ordinary one.
+.B \-\-maximized
+and
+.B \-\-full\-screen
+on the command line win over this for the window they open.
 .TP
 .BR padding " = 8"
 The room around the text, in pixels at a scale of one.

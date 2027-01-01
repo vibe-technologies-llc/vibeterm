@@ -56,6 +56,7 @@ impl Stand {
                 families: &self.families,
                 interface_families: &self.families,
                 is_dark: true,
+                held: &[],
             },
             measure: &self.measure,
         }
@@ -1593,4 +1594,35 @@ fn mouse_settings_and_word_breaks_are_shown_written_and_reset_in_the_panel() {
         stand.config.terminal.word_breaks,
         Config::default().terminal.word_breaks
     );
+}
+
+#[test]
+fn what_the_command_line_holds_says_so_and_the_rest_does_not() {
+    let stand = Stand::new();
+    let held = ["theme.dark", "window.padding", "keys.copy"].map(str::to_owned);
+
+    let mut around = stand.around();
+
+    around.told.held = &held;
+
+    let mut said: Vec<String> = super::fields::all(&around.told)
+        .into_iter()
+        .filter(|field| {
+            field
+                .needs
+                .is_some_and(|needs| needs.contains("command line"))
+        })
+        .map(|field| field.key)
+        .collect();
+    let keys = super::fields::of(Section::Keys, &around.told);
+    let of_keys = keys
+        .iter()
+        .filter(|field| field.needs.is_some())
+        .map(|field| field.key.as_str())
+        .collect::<Vec<_>>();
+
+    said.sort();
+
+    assert_eq!(said, ["keys.copy", "theme", "theme", "window.padding"]);
+    assert_eq!(of_keys, ["keys.copy"]);
 }

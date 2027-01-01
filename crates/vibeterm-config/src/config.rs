@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
 use crate::{
-    Dimming, Error, Families, Features, FontSize, Hosts, Keys, Length, Menu, Opacity, Patterns,
-    Result, Sent, Spacing, Stranger, Themes, Thickness, WheelLines,
+    Dimming, Error, Families, Features, FontSize, Hosts, Keys, Length, Menu, Opacity, Overrides,
+    Patterns, Result, Sent, Spacing, Stranger, Themes, Thickness, WheelLines,
     migration::{MIGRATIONS, brought_up_to_date, newest},
     stranger::lines_of_entries,
 };
@@ -75,6 +75,7 @@ pub struct Window {
     pub opacity: Opacity,
     pub blur: bool,
     pub restore: bool,
+    pub start: Start,
     pub tabs: TabStyle,
     pub tab_strip: TabStripShown,
     pub tabs_at: TabsAt,
@@ -127,6 +128,15 @@ pub enum PasteWarning {
     #[default]
     Risky,
     Lines,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Start {
+    #[default]
+    Window,
+    Maximized,
+    FullScreen,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -271,6 +281,7 @@ impl Default for Window {
             opacity: Opacity::default(),
             blur: false,
             restore: false,
+            start: Start::default(),
             tabs: TabStyle::default(),
             tab_strip: TabStripShown::default(),
             tabs_at: TabsAt::default(),
@@ -323,21 +334,24 @@ pub struct Settings {
 
 impl Settings {
     pub fn read(path: &Path) -> Result<Self> {
-        match fs::read_to_string(path) {
-            Ok(text) => Self::parsed(&text),
-            Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(source) => Err(Error::Read {
-                path: path.to_path_buf(),
-                source,
-            }),
-        }
+        Self::read_under(path, &Overrides::default())
+    }
+
+    pub fn read_under(path: &Path, overrides: &Overrides) -> Result<Self> {
+        Self::parsed_under(&text_of(path)?, overrides)
     }
 
     pub fn parsed(text: &str) -> Result<Self> {
+        Self::parsed_under(text, &Overrides::default())
+    }
+
+    pub fn parsed_under(text: &str, overrides: &Overrides) -> Result<Self> {
         let settings = text.parse::<Table>().map_err(|source| Error::NotToml {
             source: Box::new(source),
         })?;
-        let settings = brought_up_to_date(settings, MIGRATIONS)?;
+        let mut settings = brought_up_to_date(settings, MIGRATIONS)?;
+
+        overrides.lay_over(&mut settings)?;
 
         let mut unread = Vec::new();
 
@@ -360,13 +374,24 @@ impl Settings {
     }
 }
 
+pub(crate) fn text_of(path: &Path) -> Result<String> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(source) => Err(Error::Read {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
     use vibeterm_core::{Key, KeyEvent, Modifiers};
 
-    use super::{Bell, Config, CursorShape, Hinting, Settings};
+    use super::{Bell, Config, CursorShape, Hinting, Settings, Start};
     use crate::Error;
 
     fn parsed(text: &str) -> crate::Result<Config> {
@@ -521,6 +546,26 @@ mod tests {
         assert!(!older.window.blur);
         assert!(settings.strangers.is_empty(), "{:?}", settings.strangers);
         assert!(settings.config.window.blur);
+    }
+
+    #[test]
+    fn a_new_window_is_an_ordinary_one_unless_the_file_says_how_it_starts() {
+        let older = parsed("[window]\ncolumns = 80\n").unwrap();
+
+        assert_eq!(older.window.start, Start::Window);
+
+        for (written, start) in [
+            ("window", Start::Window),
+            ("maximized", Start::Maximized),
+            ("full-screen", Start::FullScreen),
+        ] {
+            let settings = Settings::parsed(&format!("[window]\nstart = \"{written}\"\n")).unwrap();
+
+            assert!(settings.strangers.is_empty(), "{:?}", settings.strangers);
+            assert_eq!(settings.config.window.start, start);
+        }
+
+        assert!(Settings::parsed("[window]\nstart = \"minimized\"\n").is_err());
     }
 
     #[test]

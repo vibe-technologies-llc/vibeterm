@@ -108,6 +108,7 @@ pub struct Told<'a> {
     pub families: &'a [String],
     pub interface_families: &'a [String],
     pub is_dark: bool,
+    pub held: &'a [String],
 }
 
 impl<'a> Told<'a> {

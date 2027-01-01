@@ -10,7 +10,7 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex};
-use vibeterm_config::Settings;
+use vibeterm_config::{Overrides, Settings, Start};
 use vibeterm_core::GridSize;
 use vibeterm_font::Fonts;
 use vibeterm_pty::{PaneOrigin, Program};
@@ -57,6 +57,8 @@ pub struct Opening {
     pub app_id: Option<String>,
     pub title: Option<String>,
     pub cells: Option<GridSize>,
+    pub start: Option<Start>,
+    pub options: Arc<Overrides>,
     pub moved: Option<Box<Moved>>,
     pub size: Option<(u32, u32)>,
     pub hung: Option<Hung>,

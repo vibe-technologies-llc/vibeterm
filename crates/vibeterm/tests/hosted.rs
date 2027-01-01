@@ -119,6 +119,21 @@ impl Hosted {
         Some(hosted)
     }
 
+    pub fn with_window_settings_and(
+        window_settings: &str,
+        arguments: &[&str],
+        program: &str,
+    ) -> Option<Self> {
+        let mut hosted = Self::empty()?;
+        let settings = SETTINGS.replace("[window]", &format!("[window]\n{window_settings}"));
+        let mut whole = arguments.to_vec();
+
+        whole.extend(["-e", "/bin/sh", "-c", program]);
+        fs::write(hosted.path("vibeterm/config.toml"), settings).unwrap();
+        hosted.open(&whole);
+        Some(hosted)
+    }
+
     pub fn with_window_settings(window_settings: &str) -> Option<Self> {
         let mut hosted = Self::empty()?;
         let settings = SETTINGS.replace("[window]", &format!("[window]\n{window_settings}"));

@@ -1,5 +1,6 @@
 use std::{fmt, sync::Arc};
 
+use vibeterm_config::Config;
 use vibeterm_ui::{Closed, Landing, PaneId, Rect, Tab, TabId, Tabs};
 use vibeterm_wayland::{Carried, Dragged, Hung, States};
 
@@ -18,6 +19,7 @@ pub struct Moved {
     pub tab: Tab,
     pub(super) open: Vec<(PaneId, Open)>,
     pub(super) zoom: f32,
+    pub(super) set_by: Box<Config>,
 }
 
 #[cfg(test)]
@@ -27,6 +29,7 @@ impl Moved {
             tab,
             open: Vec::new(),
             zoom: 1.0,
+            set_by: Box::default(),
         }
     }
 }
@@ -302,6 +305,7 @@ impl App {
             tab: taken,
             open,
             zoom: self.dress.zoom,
+            set_by: Box::new(self.dress.config.clone()),
         };
 
         for (pane, _) in &moved.open {
@@ -335,6 +339,7 @@ impl App {
             tab: self.tabs.tab_mut(tab)?.take_out(pane)?,
             open: vec![self.open.remove_entry(&pane)?],
             zoom: self.dress.zoom,
+            set_by: Box::new(self.dress.config.clone()),
         };
 
         self.forget_the_question_about(pane);
@@ -581,7 +586,9 @@ impl App {
     }
 
     pub(super) fn welcome(&mut self, moved: Moved) {
-        let Moved { tab, open, .. } = moved;
+        let Moved {
+            tab, open, set_by, ..
+        } = moved;
         let id = tab.id;
 
         let pane = tab.focused();
@@ -594,6 +601,8 @@ impl App {
         for (_, open) in &open {
             open.shell.wear(self.dress.colours());
         }
+
+        self.set_the_terminals(open.iter().map(|(_, open)| &open.shell), &set_by);
 
         self.open.extend(open);
 

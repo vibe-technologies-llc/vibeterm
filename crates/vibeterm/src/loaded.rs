@@ -1,6 +1,6 @@
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
-use vibeterm_config::{Config, Settings};
+use vibeterm_config::{Config, Overrides, Settings};
 use vibeterm_theme::{Catalog, Theme};
 use vibeterm_vt::OwnPatterns;
 
@@ -56,6 +56,42 @@ impl Loaded {
             labels,
         }
     }
+
+    pub fn under(mut self, path: &Path, options: &Overrides) -> Self {
+        if options.is_empty() {
+            return self;
+        }
+
+        self.config = match Settings::read_under(path, options) {
+            Ok(Settings {
+                config,
+                lines_of_labels,
+                ..
+            }) => {
+                let (labels, refused) = own_labels::compiled(&config.labels, &lines_of_labels);
+
+                for fault in refused.iter().map(ToString::to_string) {
+                    if !self.faults.contains(&fault) {
+                        self.faults.push(fault);
+                    }
+                }
+
+                self.labels = labels;
+                Some(config)
+            }
+
+            Err(error) => {
+                let fault = in_a_line(&error);
+
+                if !self.faults.contains(&fault) {
+                    self.faults.push(fault);
+                }
+
+                None
+            }
+        };
+        self
+    }
 }
 
 fn all_of(catalog: &Catalog) -> Result<Vec<(String, Theme)>> {
@@ -79,4 +115,60 @@ pub fn in_a_line(error: &dyn std::error::Error) -> String {
     }
 
     line
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, fs, process};
+
+    use vibeterm_config::{Config, Overrides};
+
+    use super::Loaded;
+
+    #[test]
+    fn a_label_said_on_the_command_line_is_looked_for_in_that_window() {
+        let path = env::temp_dir().join(format!("vibeterm-labelled-{}.toml", process::id()));
+
+        fs::write(&path, "[window]\npadding = 5\n").unwrap();
+
+        let under = |said: &str| Loaded::default().under(&path, &Overrides::said(&[said]).unwrap());
+
+        let fit = under("labels.issue=#\\d+");
+        let unfit = under("labels.issue=(");
+
+        fs::remove_file(&path).unwrap();
+
+        assert!(!fit.labels.is_empty() && fit.faults.is_empty());
+        assert!(unfit.labels.is_empty());
+        assert_eq!(unfit.faults.len(), 1);
+    }
+
+    #[test]
+    fn a_window_keeps_its_options_over_what_the_file_says_now() {
+        let path = env::temp_dir().join(format!("vibeterm-loaded-{}.toml", process::id()));
+        let options = Overrides::said(&["window.padding=1"]).unwrap();
+
+        let heard = |text: &str| {
+            fs::write(&path, text).unwrap();
+
+            let told = Loaded {
+                config: Some(Config::default()),
+                ..Loaded::default()
+            };
+
+            told.under(&path, &options)
+        };
+
+        let changed = heard("[window]\npadding = 5\nblur = true\n");
+        let broken = heard("[window\n");
+
+        fs::remove_file(&path).unwrap();
+
+        let config = changed.config.unwrap();
+
+        assert_eq!(config.window.padding, 1);
+        assert!(config.window.blur);
+        assert_eq!(broken.config, None);
+        assert_eq!(broken.faults.len(), 1);
+    }
 }

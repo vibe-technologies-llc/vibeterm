@@ -3,7 +3,7 @@ use std::{borrow::Cow, iter};
 use vibeterm_config::{
     Action, Bell, Change, Chord, Config, CursorMotion, CursorShape, CursorSpeed, Dimming, FontSize,
     Hinting, HostColour, HostRule, Length, Menu, MenuItem, Opacity, PasteWarning, RightClick, Said,
-    ScrollbarShown, Spacing, Strokes, TabStripShown, TabStyle, TabsAt, Themes, Thickness,
+    ScrollbarShown, Spacing, Start, Strokes, TabStripShown, TabStyle, TabsAt, Themes, Thickness,
     WheelLines,
 };
 use vibeterm_theme::{Appearance, Theme};
@@ -11,6 +11,7 @@ use vibeterm_theme::{Appearance, Theme};
 use super::{FAMILY, Section, Shown, Told};
 
 const FOLLOWS: &str = "One theme by day and one by night";
+const SAID_ON_THE_COMMAND_LINE: &str = "Said on the command line, which holds it in this window";
 const TO_BIND: &str = "Enter, then the keys; Backspace for none; several strokes in the file";
 const THEME: &str = "theme";
 const THE_FILE: &str = "The settings file";
@@ -158,7 +159,12 @@ const PLACES: &[(Section, &str, &[&str])] = &[
     (
         Section::Window,
         "New windows",
-        &["window.columns", "window.lines", "window.restore"],
+        &[
+            "window.start",
+            "window.columns",
+            "window.lines",
+            "window.restore",
+        ],
     ),
     (
         Section::Window,
@@ -583,17 +589,39 @@ pub fn all(told: &Told<'_>) -> Vec<Field> {
     }
 
     placed.extend(keys(told.config));
-    placed
+    marked_where_held(placed, told.held)
 }
 
 pub fn of(section: Section, told: &Told<'_>) -> Vec<Field> {
     if section == Section::Keys {
-        return keys(told.config);
+        return marked_where_held(keys(told.config), told.held);
     }
 
     let mut fields = all(told);
 
     fields.retain(|field| field.section == section);
+    fields
+}
+
+fn marked_where_held(mut fields: Vec<Field>, held: &[String]) -> Vec<Field> {
+    for field in &mut fields {
+        let is_held = held.iter().any(|held| {
+            let (longer, shorter) = if held.len() > field.key.len() {
+                (held, &field.key)
+            } else {
+                (&field.key, held)
+            };
+
+            longer
+                .strip_prefix(shorter.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        });
+
+        if is_held {
+            field.needs = Some(SAID_ON_THE_COMMAND_LINE);
+        }
+    }
+
     fields
 }
 
@@ -1036,6 +1064,20 @@ fn window(config: &Config) -> Vec<Field> {
             },
         )
     };
+    let start = |config: &Config| {
+        Control::Choice(
+            vec![
+                ("Window", Said::Text("window".to_owned())),
+                ("Maximized", Said::Text("maximized".to_owned())),
+                ("Full screen", Said::Text("full-screen".to_owned())),
+            ],
+            match config.window.start {
+                Start::Window => 0,
+                Start::Maximized => 1,
+                Start::FullScreen => 2,
+            },
+        )
+    };
     let tabs_at = |config: &Config| {
         named(
             &["Top", "Bottom"],
@@ -1064,6 +1106,12 @@ fn window(config: &Config) -> Vec<Field> {
             "Padding",
             "The room around the text",
             (padding(config), padding(&made)),
+        ),
+        field(
+            "window.start",
+            "Start as",
+            "How a new window begins, unless it is restored or torn off",
+            (start(config), start(&made)),
         ),
         field(
             "window.restore",

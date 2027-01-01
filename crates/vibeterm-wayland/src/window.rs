@@ -151,6 +151,15 @@ pub struct Opening<'a> {
     pub title: &'a str,
     pub token: Option<String>,
     pub hung: Option<Hung>,
+    pub begins: Begins,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Begins {
+    #[default]
+    Ordinary,
+    Maximized,
+    FullScreen,
 }
 
 impl Wire {
@@ -192,6 +201,7 @@ impl Window {
             title,
             token,
             hung,
+            begins,
         } = opening;
         let connection = wire.connection.clone();
         let mut farewell: Vec<Box<dyn FnOnce()>> = Vec::new();
@@ -341,6 +351,12 @@ impl Window {
 
         if let Some(inputs) = inputs {
             inputs.destroy();
+        }
+
+        match begins {
+            Begins::Ordinary => {}
+            Begins::Maximized => top.set_maximized(),
+            Begins::FullScreen => top.set_fullscreen(None),
         }
 
         surface.commit();

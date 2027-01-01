@@ -19,6 +19,14 @@ paths:
   stands in for one shipped. A broken one is passed over with a warning, and the others load.
 - **A theme says six colours and the sixteen named ones.** The 240 above them are xterm's, as programs
   count on. The shipped themes are such files too (`crates/vibeterm-theme/themes`), read by the same code.
+- **One window may be told settings of its own** (`Overrides`, `-o`): dotted keys whose values are read as TOML, else as
+  text, laid over the table of the file before it is read, and over it again at each save (`Loaded::under`). Nothing of
+  them is written. The process that was started refuses an unknown key or a value not taken before it asks the one that
+  holds the windows, and, without `--alone`, what belongs to the process (`OF_THE_PROCESS`). A window opened from such a
+  window has none of them, a tab that comes in takes those of the window it came to (`set_the_terminals`), and saved
+  windows keep none.
+- **A new window begins as `start` or the command line says** (`Start`), a restored one as it was, and one a tab was torn
+  off into as an ordinary one.
 - **A saved file is taken up at once**, settings and themes alike (`tell_of_changes`, by inotify, a folder
   not yet made included). A file that does not load leaves what is in effect, and says so in the window.
 - **A key nobody knows is told of** (`Stranger`), with the line it is on, and changes nothing.

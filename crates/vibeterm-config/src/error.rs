@@ -33,6 +33,18 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("`{text}` is not an option written as SECTION.KEY=VALUE")]
+    NotAnOption { text: String },
+    #[error("`{key}` belongs to the whole process; say it with --alone")]
+    OfTheProcess { key: String },
+    #[error("`{key}` is no setting")]
+    NoSuchSetting { key: String },
+    #[error("the option `{option}` is not taken")]
+    OptionNotTaken {
+        option: String,
+        #[source]
+        source: Box<Error>,
+    },
     #[error("`version` is not a whole number from 1")]
     NotAVersion,
     #[error("the settings are of version {found}, and this vibeterm reads up to {newest}")]

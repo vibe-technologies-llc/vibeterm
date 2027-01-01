@@ -22,6 +22,7 @@ use std::{
 
 use parking_lot::Mutex;
 use rustix::{net::sockopt::socket_peercred, process::getuid};
+use vibeterm_config::{Overrides, Start};
 use vibeterm_core::GridSize;
 use vibeterm_pty::Program;
 
@@ -47,7 +48,7 @@ const MOST_BYTES: usize = 8 << 20;
 const END: u8 = 0;
 const UNTOLD: i32 = 0;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Launch {
     pub folder: Option<PathBuf>,
     pub execute: Vec<OsString>,
@@ -55,6 +56,8 @@ pub struct Launch {
     pub app_id: Option<String>,
     pub title: Option<String>,
     pub size: Option<Cells>,
+    pub start: Option<Start>,
+    pub options: Overrides,
     pub environment: Vec<(OsString, OsString)>,
 }
 
@@ -97,6 +100,8 @@ impl Launch {
         app_id: Option<String>,
         title: Option<String>,
         size: Option<Cells>,
+        start: Option<Start>,
+        options: Overrides,
     ) -> Self {
         Self {
             folder: folder
@@ -107,6 +112,8 @@ impl Launch {
             app_id: app_id.filter(|app_id| !app_id.is_empty()),
             title: title.filter(|title| !title.is_empty()),
             size,
+            start,
+            options,
             environment: env::vars_os().filter(|(name, _)| name != TOKEN).collect(),
         }
     }
@@ -129,6 +136,8 @@ impl Launch {
                 columns: size.columns,
                 rows: size.rows,
             }),
+            start: self.start,
+            options: Arc::new(self.options),
             ..Opening::default()
         }
     }
@@ -155,6 +164,13 @@ impl Launch {
                 .unwrap_or_default()
                 .as_bytes(),
         );
+        write(self.start.map_or("", spelled).as_bytes());
+        write(self.options.written().count().to_string().as_bytes());
+
+        for option in self.options.written() {
+            write(option.as_bytes());
+        }
+
         write(self.execute.len().to_string().as_bytes());
 
         for argument in &self.execute {
@@ -181,7 +197,25 @@ impl Launch {
             "" => None,
             text => Some(text.parse::<Cells>().ok()?),
         };
+        let start = match std::str::from_utf8(parts.next()?).ok()? {
+            "" => None,
+            text => Some(
+                [Start::Window, Start::Maximized, Start::FullScreen]
+                    .into_iter()
+                    .find(|start| spelled(*start) == text)?,
+            ),
+        };
         let count: usize = std::str::from_utf8(parts.next()?).ok()?.parse().ok()?;
+        let options = parts
+            .by_ref()
+            .take(count)
+            .map(|option| String::from_utf8(option.to_vec()).ok())
+            .collect::<Option<Vec<_>>>()
+            .filter(|options| options.len() == count)?;
+        let options = Overrides::said(&options).ok()?;
+        let count: usize = std::str::from_utf8(parts.next()?).ok()?.parse().ok()?;
+
+        options.of_one_window().ok()?;
 
         let execute: Vec<OsString> = parts.by_ref().take(count).map(owned).collect();
 
@@ -202,8 +236,18 @@ impl Launch {
             app_id: Some(app_id).filter(|app_id| !app_id.is_empty()),
             title: Some(title).filter(|title| !title.is_empty()),
             size,
+            start,
+            options,
             environment,
         })
+    }
+}
+
+const fn spelled(start: Start) -> &'static str {
+    match start {
+        Start::Window => "window",
+        Start::Maximized => "maximized",
+        Start::FullScreen => "full-screen",
     }
 }
 
@@ -544,6 +588,7 @@ mod tests {
     };
 
     use rustix::process::getuid;
+    use vibeterm_config::{Overrides, Start};
 
     use super::{
         Door, Launch, Waiter, clear_doors_no_one_answers_at, is_door_folder_trusted, is_peer_ours,
@@ -602,6 +647,8 @@ mod tests {
             app_id: Some("org.example.term".to_owned()),
             title: Some("Notes".to_owned()),
             size: Some("120x36".parse().unwrap()),
+            start: Some(Start::FullScreen),
+            options: Overrides::said(&["theme=nord", "send.\"ctrl+=\"=two\nlines"]).unwrap(),
             environment: vec![
                 ("PATH".into(), "/bin:/usr/bin".into()),
                 ("EMPTY".into(), "".into()),
@@ -616,10 +663,31 @@ mod tests {
     #[test]
     fn a_launch_with_a_bad_size_from_the_socket_is_refused() {
         for bad in ["1x10", "1001x10", "10x0", "10x1001", "wide"] {
-            let packet = format!("\0\0\0\0{bad}\00\0");
+            let packet = format!("\0\0\0\0{bad}\0\00\00\0");
 
             assert_eq!(Launch::read(packet.as_bytes()), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_launch_with_what_no_window_may_be_told_is_refused() {
+        let heard = |start: &str, option: &str| {
+            let packet = format!("\0\0\0\0\0{start}\01\0{option}\00\0");
+
+            Launch::read(packet.as_bytes())
+        };
+
+        assert!(heard("maximized", "theme=nord").is_some());
+        assert!(heard("minimized", "theme=nord").is_none());
+        assert!(heard("", "theme").is_none());
+        assert!(heard("", "window.restore=true").is_none());
+    }
+
+    #[test]
+    fn a_launch_as_an_older_build_wrote_it_is_not_taken_for_one_of_ours() {
+        let older = "/a folder\0\0\0\0\x002\0ssh\0host\0PATH\0/bin\0";
+
+        assert_eq!(Launch::read(older.as_bytes()), None);
     }
 
     #[test]
