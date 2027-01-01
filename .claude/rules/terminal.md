@@ -110,6 +110,9 @@ paths:
   It gives every reading of a path, likeliest first, and never looks at a file; whoever asked does. It
   looks no further than a few rows beside the screen, so nothing printed makes it slow.
 - **A `Marker` selects by the keyboard**, a cursor that goes over the scrollback and is drawn in place of the program's.
+  It keeps what is `Sought` for as long as it lasts, and goes to the nearest match strictly past it either way, round the
+  ends, never to one the scrollback has dropped (`go_to_a_match`). While it is what seeks, matches that come in leave the
+  view where it is, and the current one is the one under it (`seek_from_the_marker`).
 - **A click at a prompt is a `Reach`**: a shell that says `click_events=1` is told of it, as fish is, and any other is sent
   arrow keys, inside the wrapped line alone and never into what it only suggests.
 - **Everything a program sends is bounded**: string lengths, parameters, titles, links, pictures.

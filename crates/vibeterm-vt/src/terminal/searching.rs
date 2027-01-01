@@ -549,9 +549,65 @@ impl Terminal {
 
         searching.matches.drain(..over);
         self.matches = searching.matches;
-        self.match_shown = self.matches.len().saturating_sub(1);
-        self.show_the_match();
+
+        if self.marker.as_ref().is_some_and(|marker| marker.seeks) {
+            self.show_the_match_under_the_marker();
+        } else {
+            self.match_shown = self.matches.len().saturating_sub(1);
+            self.show_the_match();
+        }
+
         self.matches.len()
+    }
+
+    pub fn go_to_a_match(&mut self, is_forward: bool) -> bool {
+        let Some(at) = self.marker.as_ref().map(|marker| marker.at) else {
+            return false;
+        };
+        let first = self.first_line_kept();
+        let end = self.line_past_the_screen();
+
+        let from = self
+            .matches
+            .partition_point(|found| found.from.line < first);
+        let past = self.matches.partition_point(|found| found.from.line < end);
+
+        let kept = &self.matches[from..past];
+
+        let found = if is_forward {
+            kept.get(kept.partition_point(|found| found.from <= at))
+                .or_else(|| kept.first())
+        } else {
+            kept[..kept.partition_point(|found| found.from < at)]
+                .last()
+                .or_else(|| kept.last())
+        };
+        let Some(found) = found.map(|found| found.from) else {
+            return false;
+        };
+
+        let to = self.letter_under(found);
+
+        self.lead_the_marker(to, false);
+        true
+    }
+
+    pub(super) fn show_the_match_under_the_marker(&mut self) {
+        let Some(marker) = self.marker.as_ref().filter(|marker| marker.seeks) else {
+            return;
+        };
+        let at = marker.at;
+        let place = self.matches.partition_point(|found| found.to <= at);
+
+        self.match_shown = if self
+            .matches
+            .get(place)
+            .is_some_and(|found| found.from <= at)
+        {
+            place
+        } else {
+            self.matches.len()
+        };
     }
 
     pub fn lines_found(&self, mut searching: Searching, most: usize) -> (usize, Vec<LineFound>) {

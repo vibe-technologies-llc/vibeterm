@@ -21,7 +21,7 @@ use coasting::Coast;
 pub use copying::{Copying, Piece, WhatToCopy};
 pub use finding::{Found, PathSeen};
 pub use hidden::Hidden;
-pub use marking::Step;
+pub use marking::{Sought, Step};
 pub use pictures::{Placement, Shown, Spot};
 pub use prompts::Reach;
 pub use searching::{LineFound, SearchOptions, Searching};

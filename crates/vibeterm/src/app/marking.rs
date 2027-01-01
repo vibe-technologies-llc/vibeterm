@@ -1,14 +1,21 @@
-use std::time::Instant;
+use std::{mem, sync::Arc, time::Instant};
 
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
 use vibeterm_ui::Message;
-use vibeterm_vt::{By, Step};
+use vibeterm_vt::{By, Sought, Step};
 use vibeterm_wayland::Clipboard;
 
-use super::App;
+use super::{App, Searching};
+use crate::shell::Shell;
 
 const KEYS: &str = "Arrows or hjkl move, w and b by words. Shift or v selects, V by lines, \
-                    Ctrl+v a block. Enter copies, Escape leaves.";
+                    Ctrl+v a block, / ? n N search. Enter copies, Escape leaves.";
+
+#[derive(Debug, Default)]
+pub(super) struct MarkSearch {
+    pub typing: Option<bool>,
+    awaited: Vec<bool>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Marked {
@@ -17,6 +24,8 @@ enum Marked {
     Turned,
     Copied,
     Left,
+    Sought(bool),
+    SoughtAgain(bool),
 }
 
 impl App {
@@ -35,6 +44,7 @@ impl App {
 
         drop(terminal);
         self.leave_the_search();
+        shell.terminal().stop_searching();
         self.stage.touched(shell.pane);
         self.is_stale = true;
         self.is_urgent = true;
@@ -56,6 +66,25 @@ impl App {
         let Some(shell) = self.shell() else {
             return false;
         };
+
+        match marked {
+            Marked::Sought(is_forward) => self.seek_from_the_marker(&shell, is_forward),
+            Marked::SoughtAgain(is_turned) => self.seek_again(shell.clone(), is_turned),
+
+            _ => self.change_what_is_marked(&shell, marked),
+        }
+
+        self.stage.struck();
+        self.stage.touched(shell.pane);
+        self.is_stale = true;
+        true
+    }
+
+    fn change_what_is_marked(&mut self, shell: &Shell, marked: Marked) {
+        if matches!(marked, Marked::Copied | Marked::Left) {
+            self.leave_the_search();
+        }
+
         let mut terminal = shell.terminal();
 
         let text = match marked {
@@ -80,10 +109,13 @@ impl App {
                     .filter(|_| marked == Marked::Copied);
 
                 terminal.end_marking();
+                terminal.stop_searching();
                 terminal.select_nothing();
                 terminal.show_the_end();
                 text
             }
+
+            Marked::Sought(_) | Marked::SoughtAgain(_) => None,
         };
 
         drop(terminal);
@@ -95,11 +127,111 @@ impl App {
                 lines => format!("Copied {lines} lines"),
             });
         }
+    }
 
-        self.stage.struck();
+    fn seek_from_the_marker(&mut self, shell: &Shell, is_forward: bool) {
+        shell.terminal().seek_from_the_marker();
+        self.show_the_search_field(None);
+        self.mark_search = MarkSearch {
+            typing: Some(is_forward),
+            awaited: Vec::new(),
+        };
+    }
+
+    pub(super) fn seek_what_was_typed(&mut self, is_forward: bool) {
+        let typed = self.search.as_ref().map(|search| search.field.text.clone());
+        let (Some(shell), Some(typed)) = (self.shell(), typed) else {
+            self.leave_the_search();
+            return;
+        };
+
+        self.mark_search.typing = None;
+        self.search = None;
+        self.look_at_the_chrome();
         self.stage.touched(shell.pane);
         self.is_stale = true;
-        true
+
+        let sought = if typed.is_empty() {
+            shell.terminal().what_is_sought().map(|sought| Sought {
+                is_forward,
+                ..sought
+            })
+        } else {
+            Some(Sought {
+                wanted: typed.clone(),
+                options: self.search_options,
+                is_forward,
+            })
+        };
+        let Some(sought) = sought else {
+            return;
+        };
+
+        shell.terminal().remember_what_is_sought(sought.clone());
+
+        if typed.is_empty() {
+            self.search_anew(shell, sought, is_forward);
+        } else if self.is_awaiting_matches_of(&shell) {
+            self.mark_search.awaited.push(is_forward);
+        } else {
+            shell.terminal().go_to_a_match(is_forward);
+        }
+    }
+
+    fn seek_again(&mut self, shell: Arc<Shell>, is_turned: bool) {
+        let Some(sought) = shell.terminal().what_is_sought() else {
+            return;
+        };
+        let is_forward = sought.is_forward != is_turned;
+
+        if self.is_awaiting_matches_of(&shell) {
+            self.mark_search.awaited.push(is_forward);
+            return;
+        }
+
+        let is_there = shell.terminal().go_to_a_match(is_forward);
+
+        if !is_there {
+            self.search_anew(shell, sought, is_forward);
+        }
+    }
+
+    fn is_awaiting_matches_of(&self, shell: &Shell) -> bool {
+        self.searching
+            .as_ref()
+            .is_some_and(|searching| searching.pane == shell.pane)
+    }
+
+    fn search_anew(&mut self, shell: Arc<Shell>, sought: Sought, is_forward: bool) {
+        shell.terminal().seek_from_the_marker();
+
+        let pane = shell.pane;
+        let serial = self.searcher.ask(shell, sought.wanted, sought.options);
+
+        self.searching = Some(Searching {
+            pane,
+            serial,
+            steps: 0,
+        });
+        self.mark_search.awaited = vec![is_forward];
+    }
+
+    pub(super) fn lead_to_what_was_awaited(&mut self, shell: &Shell) {
+        let awaited = mem::take(&mut self.mark_search.awaited);
+
+        if awaited.is_empty() {
+            return;
+        }
+
+        let mut terminal = shell.terminal();
+
+        for is_forward in awaited {
+            terminal.go_to_a_match(is_forward);
+        }
+
+        drop(terminal);
+        self.stage.touched(shell.pane);
+        self.is_stale = true;
     }
 }
 
@@ -173,6 +305,10 @@ fn marked_by(event: &KeyEvent) -> Option<Marked> {
         'o' => Some(Marked::Turned),
         'y' => Some(Marked::Copied),
         'q' | 'i' => Some(Marked::Left),
+        '/' => Some(Marked::Sought(true)),
+        '?' => Some(Marked::Sought(false)),
+        'n' => Some(Marked::SoughtAgain(false)),
+        'N' => Some(Marked::SoughtAgain(true)),
         _ => None,
     }
 }
@@ -214,6 +350,33 @@ mod tests {
         );
         assert_eq!(with(Key::Letter('t'), Modifiers::CONTROL), None);
         assert_eq!(with(Key::Left, Modifiers::ALT), None);
+    }
+
+    #[test]
+    fn the_signs_that_search_are_those_that_are_typed_whatever_keys_type_them() {
+        let typed = |letter, shifted| {
+            marked_by(&KeyEvent {
+                shifted: Some(shifted),
+                ..KeyEvent::pressed(Key::Letter(letter), Modifiers::SHIFT)
+            })
+        };
+
+        assert_eq!(
+            with(Key::Letter('/'), Modifiers::NONE),
+            Some(Marked::Sought(true))
+        );
+        assert_eq!(typed('/', '?'), Some(Marked::Sought(false)));
+        assert_eq!(typed('7', '/'), Some(Marked::Sought(true)));
+        assert_eq!(typed('ß', '?'), None);
+        assert_eq!(
+            with(Key::Letter('n'), Modifiers::NONE),
+            Some(Marked::SoughtAgain(false))
+        );
+        assert_eq!(
+            with(Key::Letter('n'), Modifiers::SHIFT),
+            Some(Marked::SoughtAgain(true))
+        );
+        assert_eq!(with(Key::Letter('n'), Modifiers::CONTROL), None);
     }
 
     #[test]

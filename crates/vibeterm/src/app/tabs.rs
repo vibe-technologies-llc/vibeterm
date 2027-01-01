@@ -6,7 +6,9 @@ use vibeterm_ui::{Closed, Host, Name, Pane, PaneId, Question, Rename, Renamed, T
 use vibeterm_vt::{CursorShape, Settings};
 use vibeterm_wayland::Event;
 
-use super::{App, Asking, AwaitedOpen, Closing, HeldInput, NAME, Open, OpenKind};
+use super::{
+    App, Asking, AwaitedOpen, Closing, HeldInput, NAME, Open, OpenKind, marking::MarkSearch,
+};
 use crate::{
     error::{Error, Result},
     folders::{FOLDER_WAIT, KnownFolder},
@@ -551,6 +553,7 @@ impl App {
     pub(super) fn leave_the_search(&mut self) {
         self.searcher.stop();
         self.searching = None;
+        self.mark_search = MarkSearch::default();
 
         if self.search.take().is_none() {
             return;

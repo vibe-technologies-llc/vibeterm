@@ -8,7 +8,7 @@ use vibeterm_vt::{
 };
 use vibeterm_wayland::Clipboard;
 
-use super::{App, Asking, PasteWarning, Searching};
+use super::{App, Asking, PasteWarning, Searching, marking::MarkSearch};
 use crate::{
     opening::{Spot, Way as OpenWay, started_beside},
     scrollback::{ScrollbackReady, copy_to_file},
@@ -136,6 +136,14 @@ impl App {
         if let Some((_, action)) = action_met.filter(|_| !is_for_the_search) {
             self.swallow(event);
             self.perform(action, event.stroke == Stroke::Repeat);
+            return;
+        }
+
+        let is_entered = event.key == Key::Enter && event.stroke != Stroke::Release;
+
+        if let Some(is_forward) = self.mark_search.typing.filter(|_| is_entered) {
+            self.swallow(event);
+            self.seek_what_was_typed(is_forward);
             return;
         }
 
@@ -746,6 +754,8 @@ impl App {
                 }
             }
 
+            Searched::Older | Searched::Newer if self.mark_search.typing.is_some() => {}
+
             Searched::Older | Searched::Newer => {
                 let is_forward = searched == Searched::Older;
 
@@ -783,6 +793,7 @@ impl App {
             return;
         };
         let Some(search) = &mut self.search else {
+            self.lead_to_what_was_awaited(&shell);
             return;
         };
 
@@ -923,6 +934,16 @@ impl App {
             .shell()
             .and_then(|shell| shell.terminal().selected_text())
             .filter(|text| !text.contains('\n'));
+
+        if let Some(shell) = self.shell() {
+            shell.terminal().seek_apart_from_the_marker();
+        }
+
+        self.mark_search = MarkSearch::default();
+        self.show_the_search_field(selected);
+    }
+
+    pub(super) fn show_the_search_field(&mut self, text: Option<String>) {
         let mut search = Search {
             minds_case: self.search_options.minds_case,
             whole_words: self.search_options.whole_words,
@@ -934,7 +955,7 @@ impl App {
         self.leave_the_naming();
         self.leave_the_settings();
 
-        if let Some(text) = selected {
+        if let Some(text) = text {
             search.field.insert(&text);
         }
 

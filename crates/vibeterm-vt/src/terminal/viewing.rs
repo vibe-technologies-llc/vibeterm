@@ -231,7 +231,7 @@ impl Terminal {
 
         self.tell_how_commands_went(view);
         self.tell_what_is_out_of_sight(view);
-        view.cursor = match self.marker {
+        view.cursor = match &self.marker {
             Some(marker) => self.marker_seen(marker.at, top, rows),
             None => self.cursor_seen(rows_above, rows),
         };

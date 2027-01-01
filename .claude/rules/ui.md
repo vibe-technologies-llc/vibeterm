@@ -79,6 +79,10 @@ paths:
   saved. Then it shows what it is given and sorts nothing.
 - **The scroll bar hides** (`Stirred`): it is there while the scrollback is scrolled and for a moment after, and where the pointer
   is on it. Output alone never brings it up, and it asks for one frame more, to go. `scrollbar` keeps it or leaves it out.
+- **While selecting by the keyboard `/` and `?` open the search field, empty** (`MarkSearch`), looking down and up.
+  Enter closes it, leaves the matches lit and takes the marker there, once they are in; Enter on nothing looks for the
+  last again. `n` and `N` go on from the marker, and leaving the marking ends the search. The chord that searches is as
+  it is anywhere.
 - **A message is at the top right** (`Message`), under the search where that is open. Only the address of a link pointed at is at the foot, on the left.
 - **A question shows what it is about** where that can be seen (`showing`), and one about something hidden begins on no
   (`unless_sure`). A low window leaves out its middle lines, never the last. What could be dressed up is told on a line of its own, uncut: the host before the user (`spelled_out`).

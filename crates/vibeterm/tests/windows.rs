@@ -214,6 +214,48 @@ fn a_word_taken_by_two_clicks_is_copied_and_pasted() {
 }
 
 #[test]
+fn what_is_searched_for_while_selecting_by_the_keyboard_is_selected_and_copied() {
+    let program = format!("printf 'a needle one needle two\\n'; {KEEP_ALL_READ}");
+    let Some(mut hosted) = Hosted::running(&program) else {
+        return;
+    };
+
+    hosted.wait_for("ready", |text| text == "ready");
+    hosted.wait_for_windows(1);
+
+    hosted.hands.strike("ctrl+shift+ ");
+    hosted.hands.say("/needle\n");
+    hosted.hands.say("vny");
+    hosted.hands.strike("ctrl+shift+v");
+    hosted.wait_for("read", |text| text == "needle one n");
+}
+
+#[test]
+fn what_was_searched_for_is_looked_for_again_after_the_field_is_escaped() {
+    let program = format!("printf 'a needle one needle two needle ten\\n'; {KEEP_ALL_READ}");
+    let Some(mut hosted) = Hosted::running(&program) else {
+        return;
+    };
+
+    hosted.wait_for("ready", |text| text == "ready");
+    hosted.wait_for_windows(1);
+
+    hosted.hands.strike("ctrl+shift+ ");
+    hosted.hands.say("/needle\n");
+    hosted.hands.say("/zz");
+    hosted.hands.strike("escape");
+
+    for keys in ["n", "v?\n"] {
+        hosted.hands.say(keys);
+        thread::sleep(Duration::from_millis(200));
+    }
+
+    hosted.hands.say("y");
+    hosted.hands.strike("ctrl+shift+v");
+    hosted.wait_for("read", |text| text == "needle one n");
+}
+
+#[test]
 fn a_menu_copies_and_pastes_and_keeps_its_keys_from_the_program() {
     let program = format!("yes abcdefg-wordy | head -c 6000 | tr '\\n' ' '; {KEEP_ALL_READ}");
     let Some(mut hosted) = Hosted::running(&program) else {

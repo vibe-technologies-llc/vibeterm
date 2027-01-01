@@ -1,5 +1,12 @@
-use super::{Scroll, Terminal};
+use super::{Scroll, Terminal, searching::SearchOptions};
 use crate::{By, Edge, Point, Selection, Span};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sought {
+    pub wanted: String,
+    pub options: SearchOptions,
+    pub is_forward: bool,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -28,10 +35,12 @@ struct Picked {
     is_held: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Marker {
     pub at: Edge,
     picked: Option<Picked>,
+    pub seeks: bool,
+    sought: Option<Sought>,
 }
 
 impl Terminal {
@@ -46,7 +55,12 @@ impl Terminal {
         };
 
         self.select_nothing();
-        self.marker = Some(Marker { at, picked: None });
+        self.marker = Some(Marker {
+            at,
+            picked: None,
+            seeks: false,
+            sought: None,
+        });
     }
 
     pub fn end_marking(&mut self) {
@@ -58,7 +72,29 @@ impl Terminal {
     }
 
     pub fn picks_by(&self) -> Option<By> {
-        self.marker?.picked.map(|picked| picked.by)
+        self.marker.as_ref()?.picked.map(|picked| picked.by)
+    }
+
+    pub fn seek_from_the_marker(&mut self) {
+        if let Some(marker) = &mut self.marker {
+            marker.seeks = true;
+        }
+    }
+
+    pub fn seek_apart_from_the_marker(&mut self) {
+        if let Some(marker) = &mut self.marker {
+            marker.seeks = false;
+        }
+    }
+
+    pub fn what_is_sought(&self) -> Option<Sought> {
+        self.marker.as_ref()?.sought.clone()
+    }
+
+    pub fn remember_what_is_sought(&mut self, sought: Sought) {
+        if let Some(marker) = &mut self.marker {
+            marker.sought = Some(sought);
+        }
     }
 
     pub fn pick(&mut self, by: By) {
@@ -88,17 +124,27 @@ impl Terminal {
         {
             std::mem::swap(&mut picked.from, &mut marker.at);
             self.select_what_is_marked();
+            self.show_the_match_under_the_marker();
             self.show_the_marker();
         }
     }
 
     pub fn step_the_marker(&mut self, step: Step, is_held: bool) {
-        let Some(Marker { at, picked }) = self.marker else {
+        let Some(at) = self.marker.as_ref().map(|marker| marker.at) else {
             return;
         };
         let to = self.stepped(at, step);
 
-        let picked = match picked {
+        self.lead_the_marker(to, is_held);
+    }
+
+    pub(super) fn lead_the_marker(&mut self, to: Edge, is_held: bool) {
+        let Some(marker) = &mut self.marker else {
+            return;
+        };
+        let at = marker.at;
+
+        marker.picked = match marker.picked {
             None if is_held => Some(Picked {
                 by: By::Letter,
                 from: at,
@@ -108,8 +154,9 @@ impl Terminal {
             picked => picked,
         };
 
-        self.marker = Some(Marker { at: to, picked });
+        marker.at = to;
         self.select_what_is_marked();
+        self.show_the_match_under_the_marker();
         self.show_the_marker();
     }
 
@@ -199,7 +246,7 @@ impl Terminal {
         })
     }
 
-    fn letter_under(&self, at: Edge) -> Edge {
+    pub(super) fn letter_under(&self, at: Edge) -> Edge {
         let is_a_half = self
             .row_of(at.line)
             .and_then(|row| row.cells().get(usize::from(at.column)).copied())
@@ -293,6 +340,7 @@ impl Terminal {
         let Some(Marker {
             at,
             picked: Some(Picked { by, from, .. }),
+            ..
         }) = self.marker
         else {
             self.selection = None;

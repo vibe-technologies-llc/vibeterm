@@ -100,7 +100,7 @@ pane are refused by default so nothing printed or run in a terminal can drive an
 | `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Alt+1` to `Alt+9` | go between tabs |
 | `Ctrl+Shift+J` | go to the tab that waits for you |
 | `Ctrl+Shift+C`, `Ctrl+Shift+V` | copy, paste |
-| `Ctrl+Shift+Space` | select with the keyboard: arrows or `hjkl`, `Shift` or `v` to select, `Enter` to copy |
+| `Ctrl+Shift+Space` | select with the keyboard: arrows or `hjkl`, `Shift` or `v` to select, `/` `?` `n` `N` to search, `Enter` to copy |
 | `Ctrl+Shift+G`, `Ctrl+Shift+Y` | open, copy a link, a path or a commit by the letters shown on it |
 | `Ctrl+Shift+S` | open a tab on the host the `ssh` of this one is on |
 | `Ctrl+Shift+F` | search the scrollback (`Alt+C` case, `Alt+W` whole words, `Alt+R` regex) |
