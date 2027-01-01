@@ -22,7 +22,7 @@ pub use crate::{
     change::{Change, Said},
     chord::{Chord, Meeting},
     config::{
-        Config, Cursor, CursorMotion, CursorShape, CursorSpeed, Font, Hinting, PasteWarning,
+        Bell, Config, Cursor, CursorMotion, CursorShape, CursorSpeed, Font, Hinting, PasteWarning,
         RightClick, ScrollbarShown, Settings, TabStyle, Terminal, Window,
     },
     dimming::Dimming,

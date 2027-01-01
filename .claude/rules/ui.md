@@ -83,6 +83,13 @@ paths:
   Enter closes it, leaves the matches lit and takes the marker there, once they are in; Enter on nothing looks for the
   last again. `n` and `N` go on from the marker, and leaving the marking ends the search. The chord that searches is as
   it is anywhere.
+- **A bell is seen or heard** (`bell`, `Ways`): a wash of the accent over the body of each pane shown that rang, the
+  compositor's sound for any pane of the window, both or neither, and a flash where the sound cannot be had. `Bells` begins
+  a flash no sooner than a third of a second after the last, which panes ringing during it join, so that no flood of bells
+  strobes, and asks for a sound at most every tenth of a second. A bell kept from a closed pane never flashes. The render
+  thread works the wash out from the time in the frame (`wash`), thinned over a dark ground
+  (`opacity_seen_as`, since the passes blend in linear light, where a little of a bright colour over black is a lot), asking for frames only while it lasts, or for the one that
+  takes it away where motion is off.
 - **A message is at the top right** (`Message`), under the search where that is open. Only the address of a link pointed at is at the foot, on the left.
 - **A question shows what it is about** where that can be seen (`showing`), and one about something hidden begins on no
   (`unless_sure`). A low window leaves out its middle lines, never the last. What could be dressed up is told on a line of its own, uncut: the host before the user (`spelled_out`).

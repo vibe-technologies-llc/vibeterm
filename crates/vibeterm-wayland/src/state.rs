@@ -65,6 +65,7 @@ use wayland_protocols::{
             xdg_toplevel::{self, XdgToplevel},
             xdg_wm_base::{self, XdgWmBase},
         },
+        system_bell::v1::client::xdg_system_bell_v1::XdgSystemBellV1,
         toplevel_drag::v1::client::{
             xdg_toplevel_drag_manager_v1::XdgToplevelDragManagerV1,
             xdg_toplevel_drag_v1::XdgToplevelDragV1,
@@ -1008,6 +1009,7 @@ delegate_noop!(State: WpCursorShapeDeviceV1);
 delegate_noop!(State: ZwpPrimarySelectionDeviceManagerV1);
 delegate_noop!(State: ZwpTextInputManagerV3);
 delegate_noop!(State: XdgActivationV1);
+delegate_noop!(State: XdgSystemBellV1);
 delegate_noop!(State: WpAlphaModifierV1);
 delegate_noop!(State: WpAlphaModifierSurfaceV1);
 delegate_noop!(State: ExtBackgroundEffectSurfaceV1);

@@ -58,6 +58,7 @@ use crate::{
     aloud::Voice,
     app_id,
     beginning::Making,
+    bell::{Bells, Ways},
     desktop::Notice,
     drawing::{Artist, draw},
     error::Result,
@@ -231,6 +232,7 @@ struct App {
     way_out: WayOut,
     drops_on: Option<PaneId>,
     fading: Option<Fading>,
+    bells: Bells,
 
     pointer: Pointer,
     touches: Touches,
@@ -613,6 +615,7 @@ impl App {
             way_out: WayOut::default(),
             drops_on: None,
             fading: None,
+            bells: Bells::default(),
             shut: Vec::new(),
             temp_files: Vec::new(),
             told_the_focus: None,
@@ -1044,7 +1047,11 @@ impl App {
                 self.record_dirty = true;
             }
 
-            Said::Rang => self.call_for_a_look(pane),
+            Said::Rang => {
+                self.ring_the_bell(pane);
+                self.call_for_a_look(pane);
+            }
+
             Said::Progressed(progress) => self.take_progress(pane, progress),
             Said::StatusChanged(status) => self.take_status(pane, status.as_ref()),
 
@@ -1104,6 +1111,20 @@ impl App {
 
     fn is_looked_at(&self, pane: PaneId) -> bool {
         self.is_focused && self.tabs.focused().is_shown(pane)
+    }
+
+    fn ring_the_bell(&mut self, pane: PaneId) {
+        let now = Instant::now();
+        let ways = Ways::of(self.dress.config.terminal.bell, self.window.can_ring());
+        let is_seen = self.panel.is_none() && self.tabs.focused().is_shown(pane);
+
+        if ways.sounds && self.bells.sound(now) {
+            self.window.ring();
+        }
+
+        if ways.flashes && is_seen && self.bells.flash(pane, now) {
+            self.is_stale = true;
+        }
     }
 
     fn call_for_a_look(&mut self, pane: PaneId) {
@@ -1394,6 +1415,7 @@ impl App {
             on: place.cells.moved(window.x, window.y),
             within: place.body.moved(window.x, window.y),
             has_the_keys,
+            flash: self.bells.flash_of(place.pane),
             scrollbar: self.scrollbar(place),
             reading: self.reading(place),
             production: self.is_production(place.pane).map(|_| {

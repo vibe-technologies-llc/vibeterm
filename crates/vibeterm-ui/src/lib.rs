@@ -40,5 +40,5 @@ pub use crate::{
     sketch::{Ink, Sketch},
     split::{Divider, Landing, Parted, Side, Split, SplitShape},
     tabs::{Closed, Hearing, Mark, Pane, PaneId, State, Tab, TabId, Tabs, Working, who_hears},
-    wear::{Wear, contrast, mixed},
+    wear::{Wear, contrast, mixed, opacity_seen_as},
 };

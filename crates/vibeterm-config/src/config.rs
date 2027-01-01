@@ -150,6 +150,16 @@ pub enum RightClick {
     Paste,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Bell {
+    #[default]
+    Flash,
+    Sound,
+    Both,
+    None,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Terminal {
@@ -177,6 +187,7 @@ pub struct Terminal {
     pub command_marks: bool,
     pub shell_marks: bool,
     pub notify_after: u32,
+    pub bell: Bell,
     pub obeys_programs_inside: bool,
 }
 
@@ -273,6 +284,7 @@ impl Default for Terminal {
             command_marks: true,
             shell_marks: true,
             notify_after: DEFAULT_NOTIFY_AFTER,
+            bell: Bell::default(),
             obeys_programs_inside: false,
         }
     }
@@ -326,7 +338,7 @@ mod tests {
 
     use vibeterm_core::{Key, KeyEvent, Modifiers};
 
-    use super::{Config, CursorShape, Hinting, Settings};
+    use super::{Bell, Config, CursorShape, Hinting, Settings};
     use crate::Error;
 
     fn parsed(text: &str) -> crate::Result<Config> {
@@ -515,6 +527,29 @@ mod tests {
 
         assert!(empty.strangers.is_empty(), "{:?}", empty.strangers);
         assert_eq!(empty.config.terminal.word_breaks, "");
+    }
+
+    #[test]
+    fn the_bell_flashes_unless_the_file_says_how_else_it_rings() {
+        let older = parsed("[terminal]\nscrollback-lines = 500\n").unwrap();
+
+        assert_eq!(Config::default().terminal.bell, Bell::Flash);
+        assert_eq!(older.terminal.bell, Bell::Flash);
+
+        for (written, bell) in [
+            ("flash", Bell::Flash),
+            ("sound", Bell::Sound),
+            ("both", Bell::Both),
+            ("none", Bell::None),
+        ] {
+            let settings =
+                Settings::parsed(&format!("[terminal]\nbell = \"{written}\"\n")).unwrap();
+
+            assert!(settings.strangers.is_empty(), "{:?}", settings.strangers);
+            assert_eq!(settings.config.terminal.bell, bell);
+        }
+
+        assert!(Settings::parsed("[terminal]\nbell = \"loud\"\n").is_err());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use vibeterm_config::{Action, Change, Config, Menu, MenuItem, Said, Settings};
+use vibeterm_config::{Action, Bell, Change, Config, Menu, MenuItem, Said, Settings};
 use vibeterm_core::{Key, KeyEvent, Modifiers};
 use vibeterm_theme::{Catalog, Theme};
 
@@ -1370,6 +1370,27 @@ fn a_number_reaches_all_that_the_settings_file_can_say() {
 
         assert_eq!(shown, written, "{key}");
     }
+}
+
+#[test]
+fn the_bell_is_chosen_beside_the_notices_and_written_as_the_file_says_it() {
+    let mut stand = Stand::new();
+
+    let panel = stand.panel_on("terminal.bell");
+
+    let fields = panel.fields(&stand.around());
+    let field = &fields[stand.place(&panel, "terminal.bell")];
+
+    let notices = &fields[stand.place(&panel, "terminal.notify-after")];
+
+    assert_eq!(field.control.names(), ["Flash", "Sound", "Both", "None"]);
+    assert_eq!(field.group, notices.group);
+
+    let said = field.control.said_by(1).unwrap();
+
+    stand.take(&[Asked::Change(Change::of("terminal.bell", said))]);
+
+    assert_eq!(stand.config.terminal.bell, Bell::Sound);
 }
 
 #[test]

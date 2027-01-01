@@ -32,6 +32,7 @@ pub struct OnScreen {
     pub on: Rect,
     pub within: Rect,
     pub has_the_keys: bool,
+    pub flash: Option<Instant>,
     pub scrollbar: Scrollbar,
     pub reading: Reading,
     pub production: Option<Rect>,

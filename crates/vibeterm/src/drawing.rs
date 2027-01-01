@@ -12,8 +12,8 @@ use vibeterm_core::{CellSize, GridSize};
 use vibeterm_font::Fonts;
 use vibeterm_render::{CursorLook, CursorPath, Renderer, Scene, Screen, spoken};
 use vibeterm_ui::{
-    COMES, Entrance, Moment, Mover, OutOfSight, PaneId, Position, Rect, Secret, Shape, Sketch,
-    Spring, Stand, Stirred, mixed,
+    CARD_RADIUS, COMES, Entrance, Moment, Mover, OutOfSight, PaneId, Position, Rect, Secret, Shape,
+    Sketch, Spring, Stand, Stirred, mixed, opacity_seen_as,
 };
 use vibeterm_vk::{Painted, Painter, Primed, Wanted};
 use vibeterm_vt::{Colours, CommandSeen, Hidden, View};
@@ -21,8 +21,10 @@ use vibeterm_wayland::Canvas;
 
 use crate::{
     beginning::Making,
+    bell::wash,
     crew,
     error::{Error, Result},
+    layout::EDGE,
     mending::{Fault, Mending, Step},
     motion::CursorGlide,
     news::{Herald, News},
@@ -558,6 +560,9 @@ impl Drawing {
         );
 
         draw_over_the_text(screen, &seat.view, &mut sketch);
+
+        let washes_again_at = wash_over(screen, frame, now, &mut sketch);
+
         sketch.entered();
         self.drawn = sketch.shapes;
 
@@ -566,6 +571,10 @@ impl Drawing {
         }
 
         if let Some(at) = bar_hides_at {
+            self.wake_at(at);
+        }
+
+        if let Some(at) = washes_again_at {
             self.wake_at(at);
         }
     }
@@ -740,6 +749,40 @@ pub fn with_what_is_out_of_sight<R>(
     })
 }
 
+fn wash_over(
+    screen: &OnScreen,
+    frame: &Frame,
+    now: Instant,
+    sketch: &mut Sketch<'_>,
+) -> Option<Instant> {
+    let wash = wash(screen.flash?, now, frame.motions.is_still)?;
+    let corner = if frame.tiles.has_cards {
+        frame.measure.of(CARD_RADIUS - EDGE)
+    } else {
+        0.0
+    };
+
+    wash_the_body(screen.within, frame.window, corner, wash.strength, sketch);
+    Some(wash.changes_at)
+}
+
+fn wash_the_body(within: Rect, window: Rect, corner: f32, strength: f32, sketch: &mut Sketch<'_>) {
+    let body = within.moved(-window.x, -window.y);
+    let from_above_its_top = Rect {
+        y: body.y - corner,
+        height: body.height + corner,
+        ..body
+    };
+
+    let outer = sketch.clip_within(body);
+
+    let accent = sketch.wear.accent;
+    let opacity = opacity_seen_as(accent, sketch.wear.ground, strength);
+
+    sketch.faded(from_above_its_top, accent, opacity, corner);
+    sketch.clip_to(outer);
+}
+
 fn draw_over_the_text(screen: &OnScreen, view: &View, sketch: &mut Sketch<'_>) {
     let OnScreen {
         cells,
@@ -777,5 +820,49 @@ fn draw_over_the_text(screen: &OnScreen, view: &View, sketch: &mut Sketch<'_>) {
         .and_then(|secret| Some((secret, row_of(secret.line)?)))
     {
         secret.draw(row, width, sketch);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vibeterm_theme::Catalog;
+    use vibeterm_ui::{Measure, Rect, Shape, Sketch, Wear};
+
+    use super::wash_the_body;
+
+    #[test]
+    fn a_wash_covers_the_body_of_its_pane_in_a_window_with_a_shadow_around_it() {
+        const CORNER: f32 = 8.0;
+
+        let catalog = Catalog::shipped();
+        let wear = Wear::of(catalog.theme(catalog.names().next().unwrap()).unwrap());
+        let measure = Measure::like(1.0, 8.0, 17.0);
+        let window = Rect::new(24.0, 24.0, 800.0, 600.0);
+        let body = Rect::new(2.0, 60.0, 396.0, 538.0);
+
+        let mut sketch = Sketch::new(&wear, &measure);
+
+        wash_the_body(
+            body.moved(window.x, window.y),
+            window,
+            CORNER,
+            0.1,
+            &mut sketch,
+        );
+
+        let [
+            Shape::ClipTo(clip),
+            Shape::Fill { rect, radius, .. },
+            Shape::ClipTo(None),
+        ] = sketch.shapes[..]
+        else {
+            panic!("{:?}", sketch.shapes);
+        };
+
+        assert_eq!(clip, Some(body));
+        assert_eq!(rect.shared_with(&body), body);
+        assert_eq!((rect.x, rect.right()), (body.x, body.right()));
+        assert_eq!((rect.bottom(), rect.y), (body.bottom(), body.y - CORNER));
+        assert_eq!(radius, CORNER);
     }
 }

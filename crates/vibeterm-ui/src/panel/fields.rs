@@ -1,7 +1,7 @@
 use std::{borrow::Cow, iter};
 
 use vibeterm_config::{
-    Action, Change, Chord, Config, CursorMotion, CursorShape, CursorSpeed, Dimming, FontSize,
+    Action, Bell, Change, Chord, Config, CursorMotion, CursorShape, CursorSpeed, Dimming, FontSize,
     Hinting, HostColour, HostRule, Length, Menu, MenuItem, Opacity, PasteWarning, RightClick, Said,
     ScrollbarShown, Spacing, TabStyle, Themes, Thickness, WheelLines,
 };
@@ -144,7 +144,11 @@ const PLACES: &[(Section, &str, &[&str])] = &[
     (
         Section::Shell,
         "Progress",
-        &["terminal.progress-bar", "terminal.notify-after"],
+        &[
+            "terminal.progress-bar",
+            "terminal.notify-after",
+            "terminal.bell",
+        ],
     ),
     (
         Section::Window,
@@ -1115,6 +1119,17 @@ fn terminal(config: &Config) -> Vec<Field> {
             },
         )
     };
+    let bell = |config: &Config| {
+        named(
+            &["Flash", "Sound", "Both", "None"],
+            match config.terminal.bell {
+                Bell::Flash => 0,
+                Bell::Sound => 1,
+                Bell::Both => 2,
+                Bell::None => 3,
+            },
+        )
+    };
     let scrollbar = |config: &Config| {
         named(
             &["Auto-hide", "Always", "Never"],
@@ -1305,6 +1320,12 @@ fn terminal(config: &Config) -> Vec<Field> {
             "Notify after",
             "When a command took at least this long",
             (after(config), after(&made)),
+        ),
+        field(
+            "terminal.bell",
+            "Bell",
+            "A flash of the pane, the desktop's sound, both, or nothing",
+            (bell(config), bell(&made)),
         ),
         field(
             "terminal.obeys-programs-inside",

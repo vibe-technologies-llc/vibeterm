@@ -41,6 +41,7 @@ use wayland_protocols::{
             xdg_toplevel::{ResizeEdge, XdgToplevel},
             xdg_wm_base::XdgWmBase,
         },
+        system_bell::v1::client::xdg_system_bell_v1::XdgSystemBellV1,
         toplevel_drag::v1::client::xdg_toplevel_drag_manager_v1::XdgToplevelDragManagerV1,
     },
 };
@@ -180,6 +181,7 @@ pub struct Window {
     arriving: Receiver<Arrived>,
     connection: Connection,
     carriers: Option<XdgToplevelDragManagerV1>,
+    bell: Option<XdgSystemBellV1>,
     farewell: Vec<Box<dyn FnOnce()>>,
 }
 
@@ -293,6 +295,9 @@ impl Window {
         let carriers = globals
             .bind::<XdgToplevelDragManagerV1, _, _>(&handle, 1..=1, ())
             .ok();
+        let bell = globals
+            .bind::<XdgSystemBellV1, _, _>(&handle, 1..=1, ())
+            .ok();
 
         farewell.push(Box::new(move || base.destroy()));
         state.activation = bound_activation(&globals, &queue);
@@ -363,6 +368,7 @@ impl Window {
             arriving,
             connection,
             carriers,
+            bell,
             farewell,
         })
     }
@@ -645,6 +651,16 @@ impl Window {
         }
     }
 
+    pub fn can_ring(&self) -> bool {
+        self.bell.is_some()
+    }
+
+    pub fn ring(&self) {
+        if let Some(bell) = &self.bell {
+            bell.ring(Some(self.surface()));
+        }
+    }
+
     pub fn come_forward(&self, token: String) {
         if let Some(activation) = &self.state.activation {
             activation.activate(token, self.surface());
@@ -686,6 +702,10 @@ impl Drop for Window {
 
         if let Some(carriers) = &self.carriers {
             carriers.destroy();
+        }
+
+        if let Some(bell) = &self.bell {
+            bell.destroy();
         }
 
         if let Some(pointer) = self.pointer.take() {

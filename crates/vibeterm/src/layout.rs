@@ -10,7 +10,7 @@ use vibeterm_wayland::{Can, Margins, SCALE_ONE, Sides, States};
 const SHADOW: u32 = 24;
 const GRIP: u32 = 8;
 const CORNER: f64 = 18.0;
-const EDGE: f32 = 2.0;
+pub const EDGE: f32 = 2.0;
 const UNDER_A_NAME: f32 = 2.0;
 const LEAST_COLUMNS: u16 = 8;
 const LEAST_ROWS: u16 = 2;

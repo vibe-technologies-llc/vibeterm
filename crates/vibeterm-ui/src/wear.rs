@@ -197,6 +197,17 @@ pub fn contrast(one: Rgb, other: Rgb) -> f32 {
     one.max(other) / one.min(other)
 }
 
+pub fn opacity_seen_as(colour: Rgb, over: Rgb, share: f32) -> f32 {
+    let from = luminance(over);
+    let all_the_way = luminance(colour) - from;
+
+    if all_the_way.abs() < f32::EPSILON {
+        return share;
+    }
+
+    ((luminance(mixed(over, colour, share)) - from) / all_the_way).clamp(0.0, share)
+}
+
 fn luminance(colour: Rgb) -> f32 {
     let part = |part: u8| {
         let value = f32::from(part) / 255.0;
@@ -219,7 +230,23 @@ mod tests {
     use vibeterm_core::Rgb;
     use vibeterm_theme::Catalog;
 
-    use super::{ACCENT, LETTER, ON_ACCENT, TEXT, TINTED, Wear, contrast, mixed};
+    use super::{ACCENT, LETTER, ON_ACCENT, TEXT, TINTED, Wear, contrast, mixed, opacity_seen_as};
+
+    #[test]
+    fn what_is_laid_over_a_dark_ground_is_thinned_and_never_thickened_over_a_light_one() {
+        let dark = Rgb::new(15, 15, 17);
+        let light = Rgb::new(255, 255, 255);
+        let accent = Rgb::new(196, 167, 231);
+        let ink = Rgb::new(80, 60, 160);
+
+        let over_the_dark = opacity_seen_as(accent, dark, 0.18);
+        let over_the_light = opacity_seen_as(ink, light, 0.18);
+
+        assert!((0.03..0.06).contains(&over_the_dark), "{over_the_dark}");
+        assert_eq!(over_the_light, 0.18);
+        assert_eq!(opacity_seen_as(accent, dark, 0.0), 0.0);
+        assert_eq!(opacity_seen_as(accent, accent, 0.18), 0.18);
+    }
 
     #[test]
     fn every_theme_shipped_leaves_the_interface_legible() {

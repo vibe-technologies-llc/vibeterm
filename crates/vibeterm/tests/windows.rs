@@ -1816,3 +1816,63 @@ fn an_idle_window_with_the_desktop_heard_wakes_for_nothing() {
         woke.join("\n")
     );
 }
+
+fn hear_a_bell_and_go_back_to_idle(bell: &str) {
+    const REST: Duration = Duration::from_secs(3);
+    const MOST_SWITCHES: u64 = 2;
+    const RING_TWICE: &str = "printf ready > $OUT/ready; sleep 1; printf '\\a'; sleep 0.05; \
+                              printf '\\a'; stty raw -echo; printf rang > $OUT/rang; \
+                              exec cat > $OUT/read";
+
+    let setting = format!("bell = \"{bell}\"");
+    let Some(mut hosted) = Hosted::running_with_terminal_settings(&setting, RING_TWICE) else {
+        return;
+    };
+
+    hosted.wait_for("rang", |text| text == "rang");
+    thread::sleep(Duration::from_secs(2));
+
+    let pid = hosted.terminal_pid();
+    let before = thread_switches(pid);
+
+    thread::sleep(REST);
+
+    let woke: Vec<String> = thread_switches(pid)
+        .into_iter()
+        .filter_map(|(tid, (name, voluntary, nonvoluntary))| {
+            let (_, voluntary_before, nonvoluntary_before) =
+                before.get(&tid).cloned().unwrap_or_default();
+
+            let switches = voluntary.saturating_sub(voluntary_before)
+                + nonvoluntary.saturating_sub(nonvoluntary_before);
+
+            (switches > MOST_SWITCHES).then(|| format!("{tid} ({name}): +{switches}"))
+        })
+        .collect();
+
+    assert!(woke.is_empty(), "threads woke after a {bell}: {woke:?}");
+
+    hosted.hands.say("x");
+
+    hosted.wait_for("read", |text| text == "x");
+}
+
+#[test]
+fn a_window_is_idle_again_after_a_bell_that_flashed() {
+    hear_a_bell_and_go_back_to_idle("flash");
+}
+
+#[test]
+fn a_window_is_idle_again_after_a_bell_that_sounded() {
+    hear_a_bell_and_go_back_to_idle("sound");
+}
+
+#[test]
+fn a_window_is_idle_again_after_a_bell_that_did_both() {
+    hear_a_bell_and_go_back_to_idle("both");
+}
+
+#[test]
+fn a_window_is_idle_again_after_a_bell_that_did_nothing() {
+    hear_a_bell_and_go_back_to_idle("none");
+}

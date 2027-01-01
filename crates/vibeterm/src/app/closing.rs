@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use vibeterm_ui::{PaneId, Split, TabId};
+use vibeterm_vt::Event as Said;
 
 use super::{App, Moved, OpenKind};
 use crate::{
@@ -109,7 +110,14 @@ impl App {
         }
 
         for news in news.take_all() {
-            self.hear(news);
+            match news {
+                News::Said {
+                    pane,
+                    event: Said::Rang,
+                } => self.call_for_a_look(pane),
+
+                news => self.hear(news),
+            }
         }
 
         self.sync_tabs();

@@ -1,6 +1,7 @@
 mod aloud;
 mod app;
 mod beginning;
+mod bell;
 mod cli;
 mod crew;
 mod desktop;
