@@ -52,7 +52,6 @@ What people coming from kitty, Ghostty, WezTerm, foot or Konsole will look for a
 
 - [S] A bell that is seen or heard: a flash, the compositor's sound (`xdg_system_bell_v1`), or neither. Now one rung in the
   pane that has the keys does nothing at all.
-- [M] Searching while selecting by the keyboard: `/`, `?`, `n` and `N`.
 - [M] A tab strip that is not there while there is one tab, where asked for, or that stands at the bottom.
 - [M] Chords of several strokes, as `ctrl+a>c`.
 - [M] Labels for what one's own regular expressions find, as the numbers of issues, and a way to put what was picked at the
