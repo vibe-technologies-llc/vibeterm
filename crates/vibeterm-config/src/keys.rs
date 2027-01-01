@@ -44,6 +44,7 @@ actions! {
     SelectByKeys "select-by-keys" "Select with the keyboard" ["ctrl+shift+space"],
     OpenByLetters "open-by-letters" "Open what is on screen by its letters" ["ctrl+shift+g"],
     CopyByLetters "copy-by-letters" "Copy what is on screen by its letters" ["ctrl+shift+y"],
+    TypeByLetters "type-by-letters" "Put what is on screen at the prompt by its letters" [],
     Search "search" "Search the scrollback" ["ctrl+shift+f"],
     SearchTabs "search-tabs" "Search every tab" ["ctrl+alt+shift+f"],
     OpenTab "open-tab" "Open a tab" ["ctrl+shift+t"],

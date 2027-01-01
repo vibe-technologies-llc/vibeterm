@@ -22,6 +22,7 @@ mod mending;
 mod motion;
 mod news;
 mod opening;
+mod own_labels;
 mod places;
 mod record;
 mod remote;
@@ -211,10 +212,18 @@ fn done(arguments: Arguments) -> Result<()> {
         }
 
         other => {
-            let Settings { config, strangers } = Settings::read(&places.config)?;
+            let Settings {
+                config,
+                strangers,
+                lines_of_labels,
+            } = Settings::read(&places.config)?;
 
             for stranger in strangers {
                 tracing::warn!("{stranger}");
+            }
+
+            for refusal in own_labels::compiled(&config.labels, &lines_of_labels).1 {
+                tracing::warn!("{refusal}");
             }
 
             match other {

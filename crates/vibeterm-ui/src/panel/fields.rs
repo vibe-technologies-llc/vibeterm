@@ -23,6 +23,7 @@ pub const REMOVE: &str = "Remove";
 pub(super) const WORD_BREAKS: &str = "terminal.word-breaks";
 const SENT: &str = "send";
 const HOSTS: &str = "hosts";
+const LABELS: &str = "labels";
 const PLACES: &[(Section, &str, &[&str])] = &[
     (Section::Appearance, "Theme", &[THEME]),
     (
@@ -144,6 +145,7 @@ const PLACES: &[(Section, &str, &[&str])] = &[
     (Section::Shell, "Typing", &["terminal.ctrl-deletes-words"]),
     (Section::Shell, "Sent by chords", &[SENT]),
     (Section::Shell, "Hosts", &[HOSTS]),
+    (Section::Shell, "Labels", &[LABELS]),
     (
         Section::Shell,
         "Progress",
@@ -561,6 +563,7 @@ pub fn all(told: &Told<'_>) -> Vec<Field> {
         menu(told.config),
         sent(told.config),
         hosts(told.config),
+        labels(told.config),
     ]
     .concat();
 
@@ -1435,6 +1438,23 @@ fn hosts(config: &Config) -> Vec<Field> {
         .collect()
 }
 
+fn labels(config: &Config) -> Vec<Field> {
+    config
+        .labels
+        .iter()
+        .map(|(name, said)| {
+            let pattern = written_out(said.pattern());
+            let about = match said.address() {
+                Some(address) => format!("{pattern} opens {}", written_out(address)),
+                None => pattern,
+            };
+
+            entry(LABELS, name, about)
+        })
+        .chain(iter::once(more_in_the_file(LABELS)))
+        .collect()
+}
+
 fn written_out(text: &str) -> String {
     text.chars()
         .map(|letter| {
@@ -1564,7 +1584,8 @@ const fn group_of(action: Action) -> &'static str {
         | Action::SelectAll
         | Action::SelectByKeys
         | Action::OpenByLetters
-        | Action::CopyByLetters => GROUPS[3],
+        | Action::CopyByLetters
+        | Action::TypeByLetters => GROUPS[3],
 
         _ => GROUPS[4],
     }

@@ -13,6 +13,7 @@ mod keys;
 mod menu;
 mod migration;
 mod opacity;
+mod patterns;
 mod sent;
 mod stranger;
 mod strokes;
@@ -35,6 +36,7 @@ pub use crate::{
     keys::{Action, Bound, Chords, Keys},
     menu::{Menu, MenuItem, When},
     opacity::Opacity,
+    patterns::{Pattern, Patterns},
     sent::Sent,
     stranger::Stranger,
     strokes::Strokes,

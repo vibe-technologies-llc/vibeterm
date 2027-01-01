@@ -10,14 +10,15 @@ use std::{
 };
 
 use vibeterm_ui::PaneId;
-use vibeterm_vt::{Found, LinkSeen, PathSeen};
+use vibeterm_vt::{Found, LinkSeen, OwnPatterns, PathSeen, SeenLines};
+use vibeterm_wayland::quoted;
 
 use crate::{
     crew,
     house::Environment,
     layouts::Layout,
     news::{Herald, News},
-    opening::{Spot, Way, file_in},
+    opening::{Spot, Way, address_to_look_up, file_in},
     remote::{Connection, hosts_known},
     shell::Shell,
     transfer::place_to_fetch,
@@ -32,13 +33,35 @@ pub enum Opens {
     Address,
     Host,
     Path(Spot),
+    Own(String),
     Nothing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ByLetters {
+    Open,
+    Copy,
+    Type,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thing {
     pub link: LinkSeen,
     pub opens: Opens,
+}
+
+impl Thing {
+    pub fn typed_as(&self) -> String {
+        let address = &self.link.address;
+        let is_a_path_as_written = matches!(self.opens, Opens::Path(_))
+            && !address.to_ascii_lowercase().starts_with(NAMES_A_FILE);
+
+        if is_a_path_as_written {
+            quoted(address)
+        } else {
+            address.clone()
+        }
+    }
 }
 
 pub enum Wanted {
@@ -51,7 +74,8 @@ pub enum Wanted {
         shell: Arc<Shell>,
         host: String,
         found: Vec<Found>,
-        copies: bool,
+        own: Option<(Arc<OwnPatterns>, SeenLines)>,
+        does: ByLetters,
     },
     Way {
         spot: Spot,
@@ -83,7 +107,7 @@ pub enum Sought {
     Everything {
         pane: PaneId,
         things: Vec<Thing>,
-        copies: bool,
+        does: ByLetters,
     },
     Way {
         way: Way,
@@ -151,9 +175,15 @@ fn sought(wanted: Wanted) -> Sought {
             shell,
             host,
             found,
-            copies,
+            own,
+            does,
         } => {
             let folder = shell.folder_to_keep();
+            let found = match own {
+                Some((patterns, seen)) => patterns.put_among(&seen, does == ByLetters::Open, found),
+
+                None => found,
+            };
             let mut things: Vec<Thing> = Vec::new();
 
             for found in found.into_iter().rev() {
@@ -167,7 +197,7 @@ fn sought(wanted: Wanted) -> Sought {
             Sought::Everything {
                 pane: shell.pane,
                 things,
-                copies,
+                does,
             }
         }
 
@@ -223,6 +253,18 @@ fn thing_in(found: Found, folder: Option<&Path>, host: &str) -> Option<Thing> {
             link,
             opens: Opens::Nothing,
         }),
+
+        Found::Own(own) => {
+            let opens = own
+                .leads_to
+                .and_then(|leading| address_to_look_up(&leading.place, &leading.put_in))
+                .map_or(Opens::Nothing, Opens::Own);
+
+            Some(Thing {
+                link: own.link,
+                opens,
+            })
+        }
 
         Found::Path(paths) => {
             let folder = folder?;
@@ -286,9 +328,9 @@ fn is_there(path: &Path) -> bool {
 mod tests {
     use std::path::Path;
 
-    use vibeterm_vt::{Found, LinkSeen, PathSeen};
+    use vibeterm_vt::{Found, Leading, LinkSeen, OwnSeen, PathSeen};
 
-    use super::{Opens, thing_in};
+    use super::{Opens, Thing, thing_in};
 
     fn address(address: &str) -> Found {
         Found::Address(LinkSeen {
@@ -343,5 +385,55 @@ mod tests {
         assert_eq!(opened(seen("/dev/null"), Some(folder)), None);
         assert_eq!(opened(seen("/etc"), None), None);
         assert_eq!(opened(address("file:///etc"), None), None);
+    }
+
+    #[test]
+    fn a_find_of_ones_own_shows_the_whole_match_and_opens_its_group_encoded() {
+        let own = |place: &str| {
+            Found::Own(OwnSeen {
+                link: LinkSeen {
+                    address: "T-a b/c".to_owned(),
+                    on: vec![(0, 0..7)],
+                },
+                leads_to: Some(Leading {
+                    place: place.to_owned(),
+                    put_in: "a b/c".to_owned(),
+                }),
+            })
+        };
+
+        let led = thing_in(own("https://example.org/{}"), None, "here").unwrap();
+
+        assert_eq!(led.link.address, "T-a b/c");
+        assert_eq!(led.typed_as(), "T-a b/c");
+        assert_eq!(
+            led.opens,
+            Opens::Own("https://example.org/a%20b%2Fc".to_owned())
+        );
+        assert_eq!(opened(own("javascript:{}"), None), Some(Opens::Nothing));
+    }
+
+    #[test]
+    fn a_path_is_typed_quoted_as_a_dropped_file_is() {
+        let typed = |address: &str| {
+            let spot = crate::opening::Spot {
+                path: "/a".into(),
+                line: None,
+                column: None,
+            };
+
+            Thing {
+                link: LinkSeen {
+                    address: address.to_owned(),
+                    on: Vec::new(),
+                },
+                opens: Opens::Path(spot),
+            }
+            .typed_as()
+        };
+
+        assert_eq!(typed("a (1).txt"), "'a (1).txt'");
+        assert_eq!(typed("src/main.rs"), "src/main.rs");
+        assert_eq!(typed("file:///a(1)"), "file:///a(1)");
     }
 }

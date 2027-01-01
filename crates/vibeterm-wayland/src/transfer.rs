@@ -259,7 +259,7 @@ fn bytes_without_percents(path: &str) -> Vec<u8> {
     bytes
 }
 
-fn quoted(path: &str) -> String {
+pub fn quoted(path: &str) -> String {
     let is_plain = path
         .chars()
         .all(|letter| letter.is_alphanumeric() || "/._-+:@%,=~".contains(letter));

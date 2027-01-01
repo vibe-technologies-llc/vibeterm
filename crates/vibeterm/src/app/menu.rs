@@ -12,7 +12,7 @@ use vibeterm_wayland::{Clipboard, PointerButton};
 
 use super::App;
 use crate::{
-    opening::{by_the_desktop, started_beside},
+    opening::{address_to_look_up, by_the_desktop, started_beside},
     remote::Connection,
     seeking::{Opens, Thing, Wanted},
     transfer::name_in,
@@ -785,7 +785,10 @@ fn items_of(thing: Thing) -> Vec<Offered> {
 
     match &thing.opens {
         Opens::Nothing => vec![copies(&format!("Copy {shown}"))],
-        Opens::Address => vec![opens("Open the link".to_owned()), copies("Copy the link")],
+
+        Opens::Address | Opens::Own(_) => {
+            vec![opens("Open the link".to_owned()), copies("Copy the link")]
+        }
 
         Opens::Host => vec![
             opens(format!("Connect to {shown}")),
@@ -909,47 +912,9 @@ pub(super) fn shortened(text: &str) -> String {
     format!("{}…", start.trim_end())
 }
 
-fn address_to_look_up(place: &str, words: &str) -> Option<String> {
-    const PUT_IN: &str = "{}";
-
-    let is_of_the_web = ["https://", "http://"]
-        .iter()
-        .any(|scheme| place.starts_with(scheme));
-
-    if !is_of_the_web || !place.contains(PUT_IN) {
-        return None;
-    }
-
-    let mut escaped = String::with_capacity(words.len());
-
-    for byte in words.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
-            escaped.push(char::from(byte));
-        } else {
-            escaped.push_str(&format!("%{byte:02X}"));
-        }
-    }
-
-    Some(place.replace(PUT_IN, &escaped))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{LONGEST_SHOWN, address_to_look_up, as_markdown, in_a_row, shortened};
-
-    #[test]
-    fn what_is_looked_up_cannot_leave_its_place_in_the_address() {
-        let place = "https://example.org/?q={}&x=1";
-
-        assert_eq!(
-            address_to_look_up(place, "a b&c=/é#").as_deref(),
-            Some("https://example.org/?q=a%20b%26c%3D%2F%C3%A9%23&x=1")
-        );
-
-        for unusable in ["", "https://example.org/", "file:///{}", "--help {}"] {
-            assert_eq!(address_to_look_up(unusable, "a"), None, "{unusable}");
-        }
-    }
+    use super::{LONGEST_SHOWN, as_markdown, in_a_row, shortened};
 
     #[test]
     fn a_long_selection_is_told_in_a_short_row() {

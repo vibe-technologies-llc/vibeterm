@@ -95,6 +95,7 @@ fn everything_on_screen_is_found_once_and_in_order() {
             Found::Address(link) => link.address,
             Found::Commit(link) => format!("commit {}", link.address),
             Found::Path(paths) => paths[0].path.clone(),
+            Found::Own(own) => own.link.address,
         })
         .collect();
 

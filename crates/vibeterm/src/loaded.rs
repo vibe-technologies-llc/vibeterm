@@ -1,22 +1,35 @@
+use std::sync::Arc;
+
 use vibeterm_config::{Config, Settings};
 use vibeterm_theme::{Catalog, Theme};
+use vibeterm_vt::OwnPatterns;
 
-use crate::{error::Result, places::Places};
+use crate::{error::Result, own_labels, places::Places};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Loaded {
     pub config: Option<Config>,
     pub themes: Vec<(String, Theme)>,
     pub faults: Vec<String>,
+    pub labels: Arc<OwnPatterns>,
 }
 
 impl Loaded {
     pub fn from(places: &Places) -> Self {
         let mut faults = Vec::new();
+        let mut labels = Arc::default();
 
         let config = match Settings::read(&places.config) {
-            Ok(Settings { config, strangers }) => {
+            Ok(Settings {
+                config,
+                strangers,
+                lines_of_labels,
+            }) => {
+                let (patterns, refused) = own_labels::compiled(&config.labels, &lines_of_labels);
+
                 faults.extend(strangers.iter().map(ToString::to_string));
+                faults.extend(refused.iter().map(ToString::to_string));
+                labels = patterns;
                 Some(config)
             }
 
@@ -40,6 +53,7 @@ impl Loaded {
             config,
             themes: all_of(&catalog).unwrap_or_default(),
             faults,
+            labels,
         }
     }
 }

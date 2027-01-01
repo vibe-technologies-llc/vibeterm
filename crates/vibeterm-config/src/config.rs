@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -7,9 +8,10 @@ use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
 use crate::{
-    Dimming, Error, Families, Features, FontSize, Hosts, Keys, Length, Menu, Opacity, Result, Sent,
-    Spacing, Stranger, Themes, Thickness, WheelLines,
+    Dimming, Error, Families, Features, FontSize, Hosts, Keys, Length, Menu, Opacity, Patterns,
+    Result, Sent, Spacing, Stranger, Themes, Thickness, WheelLines,
     migration::{MIGRATIONS, brought_up_to_date, newest},
+    stranger::lines_of_entries,
 };
 
 const DEFAULT_SCROLLBACK: usize = 10_000;
@@ -31,6 +33,7 @@ pub struct Config {
     pub hosts: Hosts,
     pub keys: Keys,
     pub send: Sent,
+    pub labels: Patterns,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -233,6 +236,7 @@ impl Default for Config {
             hosts: Hosts::default(),
             keys: Keys::default(),
             send: Sent::default(),
+            labels: Patterns::default(),
         }
     }
 }
@@ -314,6 +318,7 @@ impl Default for Terminal {
 pub struct Settings {
     pub config: Config,
     pub strangers: Vec<Stranger>,
+    pub lines_of_labels: BTreeMap<String, usize>,
 }
 
 impl Settings {
@@ -345,7 +350,10 @@ impl Settings {
 
         unread.extend(config.keys.unknown().map(|name| format!("keys.{name}")));
 
+        let names = config.labels.iter().map(|(name, _)| name);
+
         Ok(Self {
+            lines_of_labels: lines_of_entries(text, "labels", names),
             strangers: Stranger::found(text, unread),
             config,
         })

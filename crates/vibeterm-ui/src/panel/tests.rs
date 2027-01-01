@@ -1465,11 +1465,12 @@ fn the_slider_of_the_size_gives_the_sizes_in_use_their_share_of_it() {
 }
 
 #[test]
-fn what_is_sent_and_the_hosts_are_listed_and_each_can_be_removed() {
+fn what_is_sent_the_hosts_and_the_labels_are_listed_and_each_can_be_removed() {
     let mut stand = Stand::new();
 
     stand.config = Settings::parsed(
-        "[send]\n\"ctrl+alt+x\" = \"a\\u001b\\r\"\n\n[hosts.\"prod-*\"]\nproduction = true\n",
+        "[send]\n\"ctrl+alt+x\" = \"a\\u001b\\r\"\n\n[hosts.\"prod-*\"]\nproduction = true\n\n\
+         [labels]\nissue = '#\\d+'\nticket = { pattern = 'T', address = 'https://a/{}' }\n",
     )
     .unwrap()
     .config;
@@ -1490,15 +1491,24 @@ fn what_is_sent_and_the_hosts_are_listed_and_each_can_be_removed() {
                 "prod-*".to_owned(),
                 "colour by its name, production".to_owned()
             ),
+            ("issue".to_owned(), "#\\d+".to_owned()),
+            ("ticket".to_owned(), "T opens https://a/{}".to_owned()),
         ]
     );
     assert!(
         super::knobs(&stand.around().told)
             .iter()
-            .all(|knob| !knob.key.starts_with("send") && !knob.key.starts_with("hosts"))
+            .all(|knob| !knob.key.starts_with("send")
+                && !knob.key.starts_with("hosts")
+                && !knob.key.starts_with("labels"))
     );
 
-    for key in ["send.\"ctrl+alt+x\"", "hosts.\"prod-*\""] {
+    for key in [
+        "send.\"ctrl+alt+x\"",
+        "hosts.\"prod-*\"",
+        "labels.\"issue\"",
+        "labels.\"ticket\"",
+    ] {
         let mut panel = stand.panel_on(key);
 
         let asked = stand.press(&mut panel, Key::Enter);

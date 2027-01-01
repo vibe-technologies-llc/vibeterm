@@ -14,6 +14,7 @@ use super::{App, Fading, chosen, interface_of, typeface_of};
 use crate::{
     loaded::{Loaded, in_a_line},
     opening::Spot,
+    own_labels,
     seeking::Wanted,
 };
 
@@ -113,8 +114,12 @@ impl App {
 
         self.dress.themes = loaded.themes;
 
-        let config = loaded.config.unwrap_or_else(|| self.dress.config.clone());
+        let (config, labels) = match loaded.config {
+            Some(config) => (config, loaded.labels),
+            None => (self.dress.config.clone(), Arc::clone(&self.dress.labels)),
+        };
 
+        self.dress.labels = labels;
         self.wear(config, &mut faults);
 
         if !faults.is_empty() {
@@ -305,8 +310,16 @@ impl App {
             .and_then(|()| Settings::read(&self.house.places.config));
 
         match read {
-            Ok(Settings { config, .. }) => {
+            Ok(Settings {
+                config,
+                lines_of_labels,
+                ..
+            }) => {
                 let mut faults = Vec::new();
+
+                if config.labels != self.dress.config.labels {
+                    self.dress.labels = own_labels::compiled(&config.labels, &lines_of_labels).0;
+                }
 
                 self.wear(config, &mut faults);
 

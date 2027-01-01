@@ -109,6 +109,10 @@ paths:
 - **What is on screen is found by one finder** (`everything_found`, `paths_at`): addresses, paths with their line, commits.
   It gives every reading of a path, likeliest first, and never looks at a file; whoever asked does. It
   looks no further than a few rows beside the screen, so nothing printed makes it slow.
+- **One's own patterns** (`OwnPatterns`, at most `MOST_OWN_PATTERNS`) are matched on the same joined lines, copied out
+  under the terminal's lock (`lines_seen`) and matched outside it, with the limits of a searched pattern. A pattern that
+  matches the empty string is refused and an empty match passed over. `put_among` takes a built-in find out where one's
+  own overlaps it; of two of one's own the one that begins first, then the longer, then by name.
 - **A `Marker` selects by the keyboard**, a cursor that goes over the scrollback and is drawn in place of the program's.
   It keeps what is `Sought` for as long as it lasts, and goes to the nearest match strictly past it either way, round the
   ends, never to one the scrollback has dropped (`go_to_a_match`). While it is what seeks, matches that come in leave the

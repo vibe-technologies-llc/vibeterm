@@ -20,7 +20,7 @@ pub use crate::{
     event::{Can, Clipboard, Configured, Event, Pointed, PointerButton, Sides, States, Touched},
     keyboard::Keyboard,
     state::{LINES_A_NOTCH, PIXELS_A_LINE},
-    transfer::{Arrived, Source},
+    transfer::{Arrived, Source, quoted},
     wake::Waker,
     window::{Opening, PointerShape, SCALE_ONE, Window, Wire},
 };

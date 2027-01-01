@@ -7,6 +7,7 @@ mod files;
 mod finding;
 mod hidden;
 mod marking;
+mod own;
 mod pictures;
 mod prompts;
 mod searching;
@@ -22,6 +23,9 @@ pub use copying::{Copying, Piece, WhatToCopy};
 pub use finding::{Found, PathSeen};
 pub use hidden::Hidden;
 pub use marking::{Sought, Step};
+pub use own::{
+    Leading, MOST_OWN_PATTERNS, OwnPattern, OwnPatterns, OwnSeen, PassedOver, SeenLines, Unfit,
+};
 pub use pictures::{Placement, Shown, Spot};
 pub use prompts::Reach;
 pub use searching::{LineFound, SearchOptions, Searching};

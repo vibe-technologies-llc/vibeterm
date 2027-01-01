@@ -55,6 +55,11 @@ paths:
 - **Layouts** (`layouts`, a TOML file each beside the themes, folder `0700`, file `0600`) hold a tab as a saved window does, and also the command each pane
   was running. They are written only when asked for, after what they would run was shown, since any output can claim to be a command. Opening one runs them, once the
   shell has said its first prompt (`run_once_prompted`). A name can name nothing outside the folder (`fit_to_name_a_file`).
+- **`[labels]` are patterns of one's own** (`Patterns`), a string or a table of `pattern` and `address`. The settings
+  hold them as written; the binary compiles them as the file is loaded (`own_labels`), and one it can make nothing of is
+  told of with its line and passed over, never a failure to load (`PassedOver`). An address is taken only where
+  `address_to_look_up` can put words into it, as `web-search` is held to; the group of the pattern goes there, and the
+  whole match is what is shown, copied and typed.
 - **A host's rules** are a table each under `[hosts]`, by a name or a pattern (`rule_for`). The closest wins and leaves what it does not say to the others.
 - **Saved windows** (`Record`, under `$XDG_STATE_HOME/vibeterm/`, folder `0700`, file `0600`, written
   beside and renamed whole) are kept only while `restore` under `[window]` is on, per display and

@@ -104,7 +104,10 @@ paths:
 - **A question shows what it is about** where that can be seen (`showing`), and one about something hidden begins on no
   (`unless_sure`). A low window leaves out its middle lines, never the last. What could be dressed up is told on a line of its own, uncut: the host before the user (`spelled_out`).
 - **`Labels` are typed, never pressed**: no label begins another, those nearest the bottom are the shortest to reach, and any other key
-  leaves. They and a `Secret` are drawn by the render thread from the lines they are on, so they stay on their text while it scrolls.
+  leaves. They open, copy or put at the prompt (`ByLetters`): what is typed goes the way of a paste, asked about as one
+  is, and a path is quoted as a dropped file is (`typed_as`). Opening labels one's own finds only where they lead to an
+  address; Ctrl and a press know nothing of them, since a finder run at each move of the pointer would match every
+  pattern there. They and a `Secret` are drawn by the render thread from the lines they are on, so they stay on their text while it scrolls.
 - **A password's prompt is written in the terminal's own cells**, in the place of its line and with its cursor
   (`look_at_a_prompt`), so it has the font, the size and the row of the text around it. Only the lock is drawn over them.
   It keeps the words of the program, and one that only says "password" is named by who asks. A `Secret` holds how many
@@ -116,7 +119,7 @@ paths:
   a time (`Shown`). One table (`PLACES`) says where every setting is, and a test that each is somewhere. `Changed` at the foot lists
   only what the file says otherwise, with a way to the file. What is found is headed by where it belongs, and the heading leads there. A change is seen at once and written to the settings file. There is no Apply, and each setting has a way
   back to its default. Clearing `WORD_BREAKS` writes an empty string rather than resetting it, since only white space then ends a word; its undo restores the default. Nothing can be set there that the file cannot say, and a number is held to what its type in
-  `vibeterm-config` takes and no narrower. What `[send]` and `[hosts]` hold is a row each (`Control::Remove`), its
+  `vibeterm-config` takes and no narrower. What `[send]`, `[hosts]` and `[labels]` hold is a row each (`Control::Remove`), its
   control characters written out, with a line that opens the file to add or change one.
 - **A setting that does nothing yet says why** (`needs`) in place of what it is about, and can be set all the same.
 - **What the menu of the screen offers is chosen in the settings** (`MenuItem`), beside the menu as it would be (`Preview`). Only that menu

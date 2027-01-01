@@ -1946,3 +1946,25 @@ fn a_window_is_idle_again_after_a_bell_that_did_both() {
 fn a_window_is_idle_again_after_a_bell_that_did_nothing() {
     hear_a_bell_and_go_back_to_idle("none");
 }
+
+#[test]
+fn what_a_label_of_ones_own_finds_is_typed_at_the_prompt_whole() {
+    let settings = "[keys]\ntype-by-letters = \"ctrl+shift+u\"\n[labels]\nissue = '#(\\d+)'";
+    let program = format!("printf 'see #42 here\\n'; {KEEP_ALL_READ}");
+
+    let Some(mut hosted) = Hosted::running_with_terminal_settings(settings, &program) else {
+        return;
+    };
+
+    hosted.wait_for("ready", |text| text == "ready");
+    hosted.wait_for_windows(1);
+
+    hosted.hands.strike("ctrl+shift+u");
+    thread::sleep(Duration::from_millis(500));
+    hosted.hands.say("a");
+    hosted.hands.say(".");
+
+    let read = hosted.wait_for("read", |text| text.ends_with('.'));
+
+    assert_eq!(read, "#42.");
+}

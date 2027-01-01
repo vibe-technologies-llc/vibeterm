@@ -18,9 +18,10 @@ writes the same file and keeps its comments.
 prints the settings in effect.
 .PP
 The panel lists what
-.B [send]
-and
+.BR [send] ,
 .B [hosts]
+and
+.B [labels]
 hold, with a way to remove each. An entry is added or changed in the file.
 .SH KEYS
 .TP
@@ -377,6 +378,7 @@ The settings panel shows sequences and records single strokes only.
 .B select\-by\-keys
 .B open\-by\-letters
 .B copy\-by\-letters
+.B type\-by\-letters
 .B search
 .B search\-tabs
 .B open\-tab
@@ -446,6 +448,39 @@ The settings panel shows sequences and records single strokes only.
 Each key is a chord and holds the text it sends to the program instead of what it would.
 It may be a sequence of strokes, written as under
 .BR [keys] .
+.SS [labels]
+What patterns of one's own find on screen is labelled beside the links, paths and commits: by
+.B copy\-by\-letters
+and
+.BR type\-by\-letters ,
+and by
+.B open\-by\-letters
+where it has an address. Each key is a name of one's own and holds a regular expression, as
+.BR "issue = \(aq#\ed+\(aq" ,
+or a table of
+.B pattern
+and
+.BR address .
+.PP
+A pattern is matched on one line at a time, a wrapped line being one, as far as the screen and a few rows
+beside it. What is shown, copied and typed is the whole match. Where it overlaps a link, a path or a commit,
+one's own find is taken; of two of one's own, the one that begins first, then the longer, then the first by name.
+.PP
+No more than 32 are looked for. A pattern that is not valid, is too large or matches nothing at all is
+passed over, and the window says so.
+.TP
+.B pattern
+The regular expression.
+.TP
+.B address
+An address of
+.B http
+or
+.B https
+in which
+.B {}
+stands for the first group of the pattern, or for the whole match where it has none, percent encoded, as in
+.BR web\-search .
 .SH THEMES
 A theme is a TOML file in
 .IR ~/.config/vibeterm/themes/ ,
@@ -483,6 +518,9 @@ open\-tab = [\(dqctrl+shift+t\(dq, \(dqctrl+a>c\(dq]
 
 [send]
 \(dqshift+enter\(dq = \(dq\eu001b\er\(dq
+
+[labels]
+issue = { pattern = \(aq#(\ed+)\(aq, address = \(aqhttps://example.org/issues/{}\(aq }
 .fi
 .SH SEE ALSO
 .BR vibeterm (1)

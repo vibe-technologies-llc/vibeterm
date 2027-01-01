@@ -48,7 +48,7 @@ use vibeterm_ui::{
     Tabs, Tiled, Tiles, Wear, draw_what_is_pulled, production_line,
 };
 use vibeterm_vk::Wanted;
-use vibeterm_vt::{Colours, Event as Said, SearchOptions};
+use vibeterm_vt::{Colours, Event as Said, OwnPatterns, SearchOptions};
 use vibeterm_wayland::{
     Arrived, Can, Clipboard, Configured, Event, PointerShape, SCALE_ONE, Shown, Source, States,
     Window,
@@ -176,6 +176,7 @@ struct Dress {
     typeface: Typeface,
     interface: Arc<Prose>,
     bound: Bound,
+    labels: Arc<OwnPatterns>,
     is_dark: bool,
     is_still: bool,
     zoom: f32,
@@ -420,6 +421,7 @@ impl Dress {
             typeface,
             wear: Wear::of(&theme),
             bound: config.keys.bound(),
+            labels: loaded.labels,
             themes: loaded.themes,
             config,
             theme,

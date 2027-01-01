@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 
 use toml_edit::{Document, Item};
 
@@ -32,11 +32,44 @@ impl Stranger {
                 line: document
                     .as_ref()
                     .and_then(|document| start_of(document.as_item(), &key))
-                    .map(|start| text[..start].matches('\n').count() + 1),
+                    .map(|start| line_at(text, start)),
                 key,
             })
             .collect()
     }
+}
+
+pub(crate) fn lines_of_entries<'a>(
+    text: &str,
+    table: &str,
+    names: impl Iterator<Item = &'a str>,
+) -> BTreeMap<String, usize> {
+    let mut names = names.peekable();
+
+    if names.peek().is_none() {
+        return BTreeMap::new();
+    }
+
+    let Ok(document) = Document::parse(text) else {
+        return BTreeMap::new();
+    };
+    let Some(entries) = document.get(table).and_then(Item::as_table_like) else {
+        return BTreeMap::new();
+    };
+
+    names
+        .filter_map(|name| {
+            let (key, item) = entries.get_key_value(name)?;
+
+            let start = key.span().or_else(|| item.span())?.start;
+
+            Some((name.to_owned(), line_at(text, start)))
+        })
+        .collect()
+}
+
+fn line_at(text: &str, start: usize) -> usize {
+    text[..start].matches('\n').count() + 1
 }
 
 fn start_of(item: &Item, key: &str) -> Option<usize> {

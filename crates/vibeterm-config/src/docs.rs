@@ -41,6 +41,7 @@ fn manual_example(page: &str) -> Option<String> {
 
     Some(
         body.replace("\\(dq", "\"")
+            .replace("\\(aq", "'")
             .replace("\\-", "-")
             .replace("\\e", "\\"),
     )

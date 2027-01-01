@@ -101,7 +101,7 @@ pane are refused by default so nothing printed or run in a terminal can drive an
 | `Ctrl+Shift+J` | go to the tab that waits for you |
 | `Ctrl+Shift+C`, `Ctrl+Shift+V` | copy, paste |
 | `Ctrl+Shift+Space` | select with the keyboard: arrows or `hjkl`, `Shift` or `v` to select, `/` `?` `n` `N` to search, `Enter` to copy |
-| `Ctrl+Shift+G`, `Ctrl+Shift+Y` | open, copy a link, a path or a commit by the letters shown on it |
+| `Ctrl+Shift+G`, `Ctrl+Shift+Y` | open, copy a link, a path or a commit by the letters shown on it, or what your own patterns find; `type-by-letters`, with no key of its own, puts it at the prompt |
 | `Ctrl+Shift+S` | open a tab on the host the `ssh` of this one is on |
 | `Ctrl+Shift+F` | search the scrollback (`Alt+C` case, `Alt+W` whole words, `Alt+R` regex) |
 | `Ctrl+Alt+Shift+F` | search every tab, and go to the line |
@@ -202,6 +202,9 @@ smooth-scrolling = true
 
 [send]
 "shift+enter" = "\u001b\r"
+
+[labels]                  # what else is labelled on screen
+issue = { pattern = '#(\d+)', address = 'https://example.org/issues/{}' }
 ```
 
 ## Themes

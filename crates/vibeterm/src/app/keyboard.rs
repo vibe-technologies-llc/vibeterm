@@ -12,6 +12,7 @@ use super::{App, Asking, PasteWarning, Searching, marking::MarkSearch};
 use crate::{
     opening::{Spot, Way as OpenWay, started_beside},
     scrollback::{ScrollbackReady, copy_to_file},
+    seeking::ByLetters,
     shell::{Shell, Way},
 };
 
@@ -899,8 +900,9 @@ impl App {
             Action::PasteSelection => self.paste_from(Clipboard::Primary),
             Action::SelectAll => self.select_all(),
             Action::SelectByKeys => self.begin_marking(),
-            Action::OpenByLetters => self.label_what_is_seen(false),
-            Action::CopyByLetters => self.label_what_is_seen(true),
+            Action::OpenByLetters => self.label_what_is_seen(ByLetters::Open),
+            Action::CopyByLetters => self.label_what_is_seen(ByLetters::Copy),
+            Action::TypeByLetters => self.label_what_is_seen(ByLetters::Type),
             Action::TabThere => self.connect_as_here(None),
             Action::SplitThere => self.connect_as_here(Some(Side::Right)),
             Action::CopyOutput => self.copy_the_output(),

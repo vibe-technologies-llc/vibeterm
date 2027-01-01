@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use vibeterm_core::KeyEvent;
 use vibeterm_ui::{Label, Labelled, Labels, PaneId, Question};
 use vibeterm_vt::LinkSeen;
@@ -7,32 +9,40 @@ use super::{App, Asking, Sees, Sought, Thing};
 use crate::{
     opening::{Way, by_the_desktop, started_beside},
     remote::Connection,
-    seeking::Opens,
+    seeking::{ByLetters, Opens},
     transfer::Transfer,
 };
 
-const NOTHING_FOUND: &str = "There is no link, path or commit on screen";
+const NOTHING_FOUND: &str = "There is nothing on screen to label";
 
 pub(super) struct Labelling {
     pane: PaneId,
-    copies: bool,
+    does: ByLetters,
     links: LinkSeen,
     labels: Labels<Thing>,
 }
 
 impl App {
-    pub(super) fn label_what_is_seen(&mut self, copies: bool) {
+    pub(super) fn label_what_is_seen(&mut self, does: ByLetters) {
         let Some(shell) = self.shell() else {
             return;
         };
-        let found = shell.terminal().everything_found();
+        let labels = &self.dress.labels;
+
+        let (found, own) = {
+            let terminal = shell.terminal();
+            let own = (!labels.is_empty()).then(|| (Arc::clone(labels), terminal.lines_seen()));
+
+            (terminal.everything_found(), own)
+        };
 
         self.leave_the_search();
         self.seeker.ask(Sees::Everything {
             shell,
             host: self.host.clone(),
             found,
-            copies,
+            own,
+            does,
         });
     }
 
@@ -63,11 +73,7 @@ impl App {
                 folder,
             } => self.take_what_the_menu_waits_for(asked, thing, folder),
 
-            Sought::Everything {
-                pane,
-                things,
-                copies,
-            } => self.label(pane, things, copies),
+            Sought::Everything { pane, things, does } => self.label(pane, things, does),
 
             Sought::Way { way, name } => match way {
                 Way::InATab(program) => {
@@ -87,7 +93,7 @@ impl App {
         }
     }
 
-    fn label(&mut self, pane: PaneId, things: Vec<Thing>, copies: bool) {
+    fn label(&mut self, pane: PaneId, things: Vec<Thing>, does: ByLetters) {
         let is_in_the_way = self.question.is_some() || self.panel.is_some();
 
         if pane != self.focused_pane() || is_in_the_way {
@@ -101,7 +107,7 @@ impl App {
 
         self.labels = Some(Labelling {
             pane,
-            copies,
+            does,
             links: LinkSeen {
                 address: String::new(),
                 on: things
@@ -120,7 +126,7 @@ impl App {
             return;
         };
         let labelled = labelling.labels.typed(event);
-        let copies = labelling.copies;
+        let (does, pane) = (labelling.does, labelling.pane);
 
         self.is_stale = true;
         self.is_urgent = true;
@@ -132,12 +138,18 @@ impl App {
             Labelled::Chosen(thing) => {
                 self.labels = None;
 
-                if copies {
-                    self.copy_a_thing(&thing);
-                } else {
-                    self.open_a_thing(thing);
+                match does {
+                    ByLetters::Open => self.open_a_thing(thing),
+                    ByLetters::Copy => self.copy_a_thing(&thing),
+                    ByLetters::Type => self.type_a_thing(pane, &thing),
                 }
             }
+        }
+    }
+
+    fn type_a_thing(&mut self, pane: PaneId, thing: &Thing) {
+        if pane == self.focused_pane() {
+            self.paste(&thing.typed_as());
         }
     }
 
@@ -152,6 +164,10 @@ impl App {
 
             Opens::Address => {
                 started_beside(&by_the_desktop(thing.link.address.as_ref()), None);
+            }
+
+            Opens::Own(address) => {
+                started_beside(&by_the_desktop(address.as_ref()), None);
             }
 
             Opens::Path(spot) => self.seeker.ask(Sees::Way {

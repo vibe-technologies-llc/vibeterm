@@ -3,6 +3,7 @@ mod commands;
 mod finding;
 mod hiding;
 mod marking;
+mod own;
 mod pictures;
 mod random;
 mod recorded;

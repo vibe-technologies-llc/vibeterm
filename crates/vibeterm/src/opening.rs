@@ -332,6 +332,30 @@ fn start_of(path: &Path) -> Option<Vec<u8>> {
     Some(start)
 }
 
+pub fn address_to_look_up(place: &str, words: &str) -> Option<String> {
+    const PUT_IN: &str = "{}";
+
+    let is_of_the_web = ["https://", "http://"]
+        .iter()
+        .any(|scheme| place.starts_with(scheme));
+
+    if !is_of_the_web || !place.contains(PUT_IN) {
+        return None;
+    }
+
+    let mut escaped = String::with_capacity(words.len());
+
+    for byte in words.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            escaped.push(char::from(byte));
+        } else {
+            escaped.push_str(&format!("%{byte:02X}"));
+        }
+    }
+
+    Some(place.replace(PUT_IN, &escaped))
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -343,7 +367,7 @@ mod tests {
         process,
     };
 
-    use super::{Spot, Way, file_in};
+    use super::{Spot, Way, address_to_look_up, file_in};
 
     fn spot(path: &Path, line: Option<u32>, column: Option<u32>) -> Spot {
         Spot {
@@ -468,5 +492,19 @@ mod tests {
         assert!(at.editor_way(None, Some(&visual)).is_some());
         assert!(at.editor_way(None, Some(&editor)).is_some());
         assert!(at.editor_way(Some("/bin/sh"), Some(nothing)).is_some());
+    }
+
+    #[test]
+    fn what_is_looked_up_cannot_leave_its_place_in_the_address() {
+        let place = "https://example.org/?q={}&x=1";
+
+        assert_eq!(
+            address_to_look_up(place, "a b&c=/é#").as_deref(),
+            Some("https://example.org/?q=a%20b%26c%3D%2F%C3%A9%23&x=1")
+        );
+
+        for unusable in ["", "https://example.org/", "file:///{}", "--help {}"] {
+            assert_eq!(address_to_look_up(unusable, "a"), None, "{unusable}");
+        }
     }
 }

@@ -1,7 +1,7 @@
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use super::{
-    LinkSeen, Terminal,
+    LinkSeen, OwnSeen, Terminal,
     viewing::{address_around, begins_an_address, push_column},
 };
 use crate::{Edge, Link};
@@ -10,7 +10,7 @@ const PARTS_WORDS: &str = " \t\"'`|<>│";
 const PARTS_NAMES: &str = "()[]{},;=";
 const ENDS_NO_NAME: &str = ".,:;!?";
 const LONGEST_PATH: usize = 512;
-const MOST_FOUND: usize = 1024;
+pub(super) const MOST_FOUND: usize = 1024;
 const MOST_WORDS: usize = 16_384;
 const ROWS_BESIDE: u64 = 4;
 const SHORTEST_COMMIT: usize = 7;
@@ -31,6 +31,19 @@ pub enum Found {
     Address(LinkSeen),
     Path(Vec<PathSeen>),
     Commit(LinkSeen),
+    Own(OwnSeen),
+}
+
+impl Found {
+    pub(super) fn begins_at(&self) -> Option<(u64, u16)> {
+        let on = match self {
+            Self::Address(link) | Self::Commit(link) => &link.on,
+            Self::Path(paths) => &paths.first()?.on,
+            Self::Own(own) => &own.link.on,
+        };
+
+        on.first().map(|(line, columns)| (*line, columns.start))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,44 +69,61 @@ impl Terminal {
     }
 
     pub fn everything_found(&self) -> Vec<Found> {
-        let first = self.first_line_seen();
-        let end = first + u64::from(self.size().rows.get());
-
         let mut found = Vec::new();
-        let mut next = first;
 
-        while next < end && found.len() < MOST_FOUND {
+        self.for_each_line_seen(|lines, letters| {
+            self.find_links_named(lines, &mut found);
+            find_in_text(letters, &mut found);
+            found.len() < MOST_FOUND
+        });
+
+        let shown = self.lines_shown();
+
+        found.retain_mut(|found| {
+            let on = match found {
+                Found::Address(link) | Found::Commit(link) => vec![&mut link.on],
+                Found::Path(paths) => paths.iter_mut().map(|path| &mut path.on).collect(),
+                Found::Own(own) => vec![&mut own.link.on],
+            };
+
+            on.into_iter().all(|on| {
+                on.retain(|(line, _)| shown.contains(line));
+                !on.is_empty()
+            })
+        });
+        found
+    }
+
+    pub(super) fn lines_shown(&self) -> Range<u64> {
+        let first = self.first_line_seen();
+
+        first..first + u64::from(self.size().rows.get())
+    }
+
+    pub(super) fn for_each_line_seen(&self, mut visit: impl FnMut(Range<u64>, &Letters) -> bool) {
+        let shown = self.lines_shown();
+        let near = shown.start.saturating_sub(ROWS_BESIDE)..shown.end + ROWS_BESIDE;
+        let mut next = shown.start;
+
+        while next < shown.end {
             let Some(whole) = self.whole_line(next) else {
                 break;
             };
             let last = whole.letters.last().map_or(next, |(_, edge)| edge.line);
-
-            self.find_links_named(next..(last + 1).min(end), &mut found);
-
-            let near = first.saturating_sub(ROWS_BESIDE)..end + ROWS_BESIDE;
             let start = whole
                 .letters
                 .partition_point(|(_, edge)| edge.line < near.start);
             let stop = whole
                 .letters
                 .partition_point(|(_, edge)| edge.line < near.end);
+            let lines = next..(last + 1).min(shown.end);
 
-            find_in_text(&whole.letters[start..stop], &mut found);
+            if !visit(lines, &whole.letters[start..stop]) {
+                break;
+            }
+
             next = last.max(next) + 1;
         }
-
-        found.retain_mut(|found| {
-            let on = match found {
-                Found::Address(link) | Found::Commit(link) => vec![&mut link.on],
-                Found::Path(paths) => paths.iter_mut().map(|path| &mut path.on).collect(),
-            };
-
-            on.into_iter().all(|on| {
-                on.retain(|(line, _)| (first..end).contains(line));
-                !on.is_empty()
-            })
-        });
-        found
     }
 
     fn find_links_named(&self, lines: Range<u64>, found: &mut Vec<Found>) {

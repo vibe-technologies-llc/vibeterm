@@ -8,7 +8,7 @@ use crate::{By, Edge, Match, Row, Span};
 const CELLS_IN_A_PIECE: usize = 64 * 1024;
 const MOST_MATCHES: usize = 10_000;
 const MOST_REGEX_LINE_CELLS: usize = 64 * 1024;
-const PATTERN_SIZE_LIMIT: usize = 1 << 20;
+pub(super) const PATTERN_SIZE_LIMIT: usize = 1 << 20;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SearchOptions {
