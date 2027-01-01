@@ -335,6 +335,28 @@ Each key names an action and holds a chord such as
 .BR \(dqctrl+shift+c\(dq ,
 or a list of them. An empty list leaves the action without a key.
 .PP
+Up to four strokes struck one after another are written with
+.B >
+between them, as
+.BR \(dqctrl+a>c\(dq ,
+where spaces round the
+.B >
+are allowed. A
+.B >
+parts strokes only where a whole stroke stands before it, so
+.BR \(dqctrl+>\(dq
+is one stroke and
+.BR \(dqctrl+a>>\(dq
+is Ctrl+A and then
+.BR > .
+After a stroke that begins such a sequence the window waits for the next, without a time limit, and says what was struck in its corner.
+A key that goes on with none, Escape among them, ends the waiting, as do a press of the pointer, the window losing the focus and a change of tab.
+Nothing struck in a sequence is typed into the program.
+.PP
+A sequence wins over a shorter binding that is its beginning.
+One written in the file takes that beginning from the default chords of every action; of two written in the file the longer wins and the shorter is never done.
+The settings panel shows sequences and records single strokes only.
+.PP
 .B copy
 .B paste
 .B paste\-selection
@@ -409,6 +431,8 @@ or a list of them. An empty list leaves the action without a key.
 .B full\-screen
 .SS [send]
 Each key is a chord and holds the text it sends to the program instead of what it would.
+It may be a sequence of strokes, written as under
+.BR [keys] .
 .SH THEMES
 A theme is a TOML file in
 .IR ~/.config/vibeterm/themes/ ,
@@ -442,7 +466,7 @@ family = \(dqJetBrains Mono\(dq
 size = 13
 
 [keys]
-open\-tab = [\(dqctrl+shift+t\(dq, \(dqctrl+alt+t\(dq]
+open\-tab = [\(dqctrl+shift+t\(dq, \(dqctrl+a>c\(dq]
 
 [send]
 \(dqshift+enter\(dq = \(dq\eu001b\er\(dq

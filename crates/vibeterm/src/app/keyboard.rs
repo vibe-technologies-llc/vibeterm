@@ -22,14 +22,22 @@ const NO_OUTPUT_KNOWN: &str =
     "No output of a command is known here; the shell has to mark it (OSC 133)";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ByTheClipboard {
+pub(super) enum ByTheClipboard {
     Paste,
     Copy,
     Cut,
 }
 
 impl ByTheClipboard {
-    fn asked_by(event: &KeyEvent, action: Option<Action>) -> Option<Self> {
+    pub(super) fn of(action: Action) -> Option<Self> {
+        match action {
+            Action::Paste => Some(Self::Paste),
+            Action::Copy => Some(Self::Copy),
+            _ => None,
+        }
+    }
+
+    pub(super) fn asked_by(event: &KeyEvent, action: Option<Action>) -> Option<Self> {
         let is = |held: Modifiers, letter: char| {
             Chord::new(held, Key::Letter(letter)).is_struck_by(event)
         };
@@ -49,10 +57,20 @@ impl ByTheClipboard {
 
 impl App {
     pub(super) fn take_key(&mut self, event: &KeyEvent) {
+        if self.is_a_repeat_of_what_was_spent(event) {
+            return;
+        }
+
         if event.stroke == Stroke::Release
             && let Some(place) = self.swallowed.iter().position(|key| *key == event.key)
         {
             self.swallowed.swap_remove(place);
+            return;
+        }
+
+        self.stop_waiting_where_one_is_no_more();
+
+        if self.go_on_waiting(event) {
             return;
         }
 
@@ -65,7 +83,7 @@ impl App {
             return;
         }
 
-        if self.edit_by_the_clipboard(event) {
+        if self.begin_waiting(event) || self.edit_by_the_clipboard(event) {
             return;
         }
 
@@ -163,7 +181,7 @@ impl App {
         self.type_in_the_shell(event);
     }
 
-    fn typed_in(&self) -> Option<&TextField> {
+    pub(super) fn typed_in(&self) -> Option<&TextField> {
         if let Some(rename) = &self.rename {
             return Some(&rename.field);
         }
@@ -184,25 +202,29 @@ impl App {
     }
 
     fn edit_by_the_clipboard(&mut self, event: &KeyEvent) -> bool {
-        let Some(field) = self.typed_in().filter(|_| event.stroke != Stroke::Release) else {
+        if self.typed_in().is_none() || event.stroke == Stroke::Release {
+            return false;
+        }
+
+        let action = self.action_of(event).filter(|_| !self.is_finding_a_chord());
+
+        let is_edited =
+            ByTheClipboard::asked_by(event, action).is_some_and(|asked| self.edit_the_field(asked));
+
+        if is_edited {
+            self.swallow(event);
+        }
+
+        is_edited
+    }
+
+    pub(super) fn edit_the_field(&mut self, asked: ByTheClipboard) -> bool {
+        let Some(field) = self.typed_in() else {
             return false;
         };
         let selected = field.selected_text().map(str::to_owned);
 
-        let finds_a_chord = self.rename.is_none()
-            && self.palette.is_none()
-            && self
-                .panel
-                .as_ref()
-                .is_some_and(|panel| panel.is_seeking_alone());
-        let action = self.action_of(event).filter(|_| !finds_a_chord);
-
-        let Some(asked) = ByTheClipboard::asked_by(event, action) else {
-            return false;
-        };
-
         if asked == ByTheClipboard::Paste {
-            self.swallow(event);
             self.paste_from(Clipboard::Clipboard);
             return true;
         }
@@ -211,7 +233,6 @@ impl App {
             return false;
         };
 
-        self.swallow(event);
         self.window.copy(Clipboard::Clipboard, &selected);
 
         if asked == ByTheClipboard::Cut {
@@ -222,27 +243,47 @@ impl App {
         true
     }
 
-    fn leave_the_settings_by(&mut self, action: Action) -> bool {
+    pub(super) fn is_finding_a_chord(&self) -> bool {
+        self.rename.is_none()
+            && self.palette.is_none()
+            && self
+                .panel
+                .as_ref()
+                .is_some_and(|panel| panel.is_seeking_alone())
+    }
+
+    pub(super) fn leads_out_of_the_settings(&self, action: Action) -> bool {
+        self.place_out_of_the_settings(action).is_some()
+    }
+
+    fn place_out_of_the_settings(&self, action: Action) -> Option<Option<usize>> {
         let last = self.tabs.open().len() - 1;
-        let goes_to = match action {
-            Action::OpenSettings | Action::CloseTab => None,
-            Action::NextTab | Action::TabOne => Some(0),
-            Action::PreviousTab | Action::LastTab => Some(last),
-            Action::FormerTab => Some(self.tabs.focused_place()),
-            Action::TabTwo => Some(1),
-            Action::TabThree => Some(2),
-            Action::TabFour => Some(3),
-            Action::TabFive => Some(4),
-            Action::TabSix => Some(5),
-            Action::TabSeven => Some(6),
-            Action::TabEight => Some(7),
-            _ => return false,
+
+        match action {
+            Action::OpenSettings | Action::CloseTab => Some(None),
+            Action::NextTab | Action::TabOne => Some(Some(0)),
+            Action::PreviousTab | Action::LastTab => Some(Some(last)),
+            Action::FormerTab => Some(Some(self.tabs.focused_place())),
+            Action::TabTwo => Some(Some(1)),
+            Action::TabThree => Some(Some(2)),
+            Action::TabFour => Some(Some(3)),
+            Action::TabFive => Some(Some(4)),
+            Action::TabSix => Some(Some(5)),
+            Action::TabSeven => Some(Some(6)),
+            Action::TabEight => Some(Some(7)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn leave_the_settings_by(&mut self, action: Action) -> bool {
+        let Some(goes_to) = self.place_out_of_the_settings(action) else {
+            return false;
         };
 
         match goes_to {
             None => self.close_the_settings(),
 
-            Some(place) if place <= last => {
+            Some(place) if place < self.tabs.open().len() => {
                 self.leave_the_settings();
                 self.focus_at(place);
             }
@@ -265,13 +306,13 @@ impl App {
             .map(str::to_owned)
     }
 
-    fn swallow(&mut self, event: &KeyEvent) {
+    pub(super) fn swallow(&mut self, event: &KeyEvent) {
         if event.stroke == Stroke::Press && !self.swallowed.contains(&event.key) {
             self.swallowed.push(event.key);
         }
     }
 
-    fn is_the_panel_typing(&self) -> bool {
+    pub(super) fn is_the_panel_typing(&self) -> bool {
         self.panel.as_ref().is_some_and(|panel| panel.is_typing())
     }
 
@@ -281,12 +322,14 @@ impl App {
 
     fn action_met_by(&self, event: &KeyEvent) -> Option<(Meeting, Action)> {
         let (meeting, action) = self.dress.bound.struck_by(event)?;
-        let is_for_the_program = scroll_of(action).is_some()
+        (!self.is_for_the_program(action)).then_some((meeting, action))
+    }
+
+    pub(super) fn is_for_the_program(&self, action: Action) -> bool {
+        scroll_of(action).is_some()
             && self
                 .shell()
-                .is_some_and(|shell| shell.terminal().is_alternate());
-
-        (!is_for_the_program).then_some((meeting, action))
+                .is_some_and(|shell| shell.terminal().is_alternate())
     }
 
     fn for_each_that_hears(&mut self, mut visit: impl FnMut(PaneId, &Arc<Shell>)) {
@@ -476,6 +519,11 @@ impl App {
     }
 
     pub(super) fn take_text(&mut self, text: &str) {
+        if self.awaiting.is_some() {
+            self.stop_waiting();
+            return;
+        }
+
         if self.question.is_some() || self.menu.is_some() {
             return;
         }

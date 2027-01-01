@@ -891,6 +891,7 @@ impl App {
             self.pointer.is_hidden = false;
         }
 
+        self.stop_waiting();
         self.halt_what_coasts();
 
         if button == PointerButton::Left

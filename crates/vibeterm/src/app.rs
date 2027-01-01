@@ -1,3 +1,4 @@
+mod awaiting;
 mod by_letters;
 mod carrying;
 mod closing;
@@ -238,6 +239,8 @@ struct App {
     touches: Touches,
     held: Modifiers,
     swallowed: Vec<Key>,
+    spent: Vec<Key>,
+    awaiting: Option<awaiting::Awaiting>,
     pressed_in: Vec<(Key, Vec<PaneId>)>,
     drawn_hearing: Vec<PaneId>,
     composing: String,
@@ -641,6 +644,8 @@ impl App {
             touches: Touches::default(),
             held: Modifiers::NONE,
             swallowed: Vec::new(),
+            spent: Vec::new(),
+            awaiting: None,
             pressed_in: Vec::new(),
             drawn_hearing: Vec::new(),
             composing: String::new(),
@@ -703,6 +708,8 @@ impl App {
             if self.has_started && !self.is_over {
                 self.record_later();
             }
+
+            self.stop_waiting_where_one_is_no_more();
 
             if self.is_stale && self.serial.is_some() && !self.is_over {
                 self.redraw();
@@ -900,6 +907,8 @@ impl App {
 
         if !is_focused {
             self.swallowed.clear();
+            self.spent.clear();
+            self.stop_waiting();
             self.pressed_in.clear();
             self.let_go_of_what_is_held();
             self.leave_the_menu();
@@ -1386,8 +1395,9 @@ impl App {
         let under = self.search_card();
         let card = |message: &Message| message.card(&self.layout.room, under, &self.measure);
 
-        self.message
+        self.told_the_strokes()
             .as_ref()
+            .or(self.message.as_ref())
             .map(card)
             .or_else(|| self.is_marking().then(|| card(&marking::told_the_keys())))
             .or(under)
@@ -1558,7 +1568,13 @@ impl App {
 
         let searched = self.search_card();
 
-        if let Some(message) = self.message.as_ref().or(self.size_told.as_ref()) {
+        let struck = self.told_the_strokes();
+        let told = struck
+            .as_ref()
+            .or(self.message.as_ref())
+            .or(self.size_told.as_ref());
+
+        if let Some(message) = told {
             message.draw(&room, searched, &mut sketch);
         }
 
@@ -1568,7 +1584,7 @@ impl App {
             Message::new(address, Instant::now()).draw_at_the_foot(&room, &mut sketch);
         }
 
-        if self.message.is_none() && self.is_marking() {
+        if self.message.is_none() && struck.is_none() && self.is_marking() {
             marking::told_the_keys().draw(&room, searched, &mut sketch);
         }
 

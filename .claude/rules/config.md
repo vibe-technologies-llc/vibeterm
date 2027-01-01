@@ -30,6 +30,10 @@ paths:
 - **The chord met best wins** (`Meeting`): as written, then by its shifted sign, then by its place on a Latin
   layout, and among equals the first. What an action is bound to is put in a table as the settings are loaded
   (`Bound`), so that no key parses a chord.
+- **A binding is one to four strokes** (`Strokes`), parted by `>` only where a whole stroke stands before it, so that every
+  chord of one stroke means what it did. A longer one wins over a shorter that is its beginning, and one said in the file takes
+  that beginning from the default chords. `Waiting` is the sequence begun: met as well as its weakest stroke, it does what a
+  stroke completes, waits on where one goes on, and ends at any other key, with no timer.
 - **What takes a list may be written in a line** (`Features`, `Families`), so that the panel can set it.
 - **An editor is a program and its arguments**, parted at spaces and started without a shell; a path is put in whole after
   that (`Spot`). Only text by a known name (`WRITTEN`) and what begins as its
@@ -44,7 +48,7 @@ paths:
   download never takes the place of a file (`free_place`).
 - **A font's family is known however its words are parted**, since programs spell them differently.
 - **A key of an action replaces its chords**, and a chord given to one action is taken from the defaults of
-  the others. A name that is no action's takes none.
+  the others, as is the first stroke of a sequence. A name that is no action's takes none.
 - **The manual of the settings** is `packaging/vibeterm-config.5`, and tests hold it to name every key,
   action and the current version, and hold the chords in the manual and README examples to be free or
   their own action's.

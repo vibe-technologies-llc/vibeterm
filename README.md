@@ -165,6 +165,8 @@ files; `shell-marks = false` leaves them alone.
 `Ctrl+,` opens them. They are kept in `~/.config/vibeterm/config.toml`, which is taken up as soon as it is
 saved; whatever it leaves out keeps its default. `man vibeterm-config` lists every key.
 
+A key may also be several strokes one after another, as `ctrl+a>c`, written in the file.
+
 Typing in the settings finds one by its name, and striking a chord finds what it does. `Changed` lists only what you set. What
 the right-click menu offers is picked there too, with the menu shown beside it.
 
@@ -191,7 +193,7 @@ shape = "beam"
 motion = "glide"          # none, glide, trail
 
 [keys]
-open-tab = ["ctrl+shift+t", "ctrl+alt+t"]
+open-tab = ["ctrl+shift+t", "ctrl+a>c"]   # or Ctrl+A, then C
 
 [terminal]
 scrollback-lines = 10000

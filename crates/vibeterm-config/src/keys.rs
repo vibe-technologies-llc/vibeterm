@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use vibeterm_core::KeyEvent;
 
-use crate::{Chord, Meeting, chord::met_best};
+use crate::{Chord, Meeting, Strokes, chord::met_best};
 
 macro_rules! actions {
     ($($action:ident $name:literal $about:literal [$($chord:literal),*]),* $(,)?) => {
@@ -114,12 +114,12 @@ actions! {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum Chords {
-    One(Chord),
-    Several(Vec<Chord>),
+    One(Strokes),
+    Several(Vec<Strokes>),
 }
 
 impl Chords {
-    fn as_slice(&self) -> &[Chord] {
+    fn as_slice(&self) -> &[Strokes] {
         match self {
             Self::One(chord) => std::slice::from_ref(chord),
             Self::Several(chords) => chords,
@@ -132,23 +132,24 @@ impl Chords {
 pub struct Keys(BTreeMap<String, Chords>);
 
 impl Keys {
-    pub fn of(&self, action: Action) -> Vec<Chord> {
+    pub fn of(&self, action: Action) -> Vec<Strokes> {
         match self.0.get(action.name()) {
             Some(chords) => chords.as_slice().to_vec(),
 
             None => {
-                let said: Vec<Chord> = self
+                let begun: Vec<Chord> = self
                     .0
                     .iter()
                     .filter(|(name, _)| is_an_action(name))
-                    .flat_map(|(_, chords)| chords.as_slice().iter().copied())
+                    .flat_map(|(_, chords)| chords.as_slice().iter().map(|strokes| strokes.first()))
                     .collect();
 
                 action
                     .unless_said()
                     .iter()
-                    .filter_map(|chord| chord.parse().ok())
-                    .filter(|chord| !said.contains(chord))
+                    .filter_map(|chord| chord.parse::<Chord>().ok())
+                    .filter(|chord| !begun.contains(chord))
+                    .map(Strokes::from)
                     .collect()
             }
         }
@@ -159,12 +160,21 @@ impl Keys {
     }
 
     pub fn bound(&self) -> Bound {
-        Bound(
-            Action::ALL
-                .iter()
-                .flat_map(|action| self.of(*action).into_iter().map(|chord| (chord, *action)))
-                .collect(),
-        )
+        let mut bound = Bound {
+            alone: Vec::new(),
+            longer: Vec::new(),
+        };
+
+        for action in Action::ALL {
+            for strokes in self.of(*action) {
+                match strokes.alone() {
+                    Some(chord) => bound.alone.push((chord, *action)),
+                    None => bound.longer.push((strokes, *action)),
+                }
+            }
+        }
+
+        bound
     }
 
     pub fn struck_by(&self, event: &KeyEvent) -> Option<Action> {
@@ -180,11 +190,18 @@ impl Keys {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Bound(Vec<(Chord, Action)>);
+pub struct Bound {
+    alone: Vec<(Chord, Action)>,
+    longer: Vec<(Strokes, Action)>,
+}
 
 impl Bound {
     pub fn struck_by(&self, event: &KeyEvent) -> Option<(Meeting, Action)> {
-        met_best(self.0.iter().copied(), event)
+        met_best(self.alone.iter().copied(), event)
+    }
+
+    pub fn longer(&self) -> impl Iterator<Item = (Strokes, Action)> {
+        self.longer.iter().copied()
     }
 }
 
@@ -243,6 +260,23 @@ mod tests {
         assert_eq!(keys.of(Action::Copy), Keys::default().of(Action::Copy));
         assert_eq!(keys.struck_by(&struck), Some(Action::Copy));
         assert_eq!(keys.unknown().collect::<Vec<_>>(), ["opne-tab"]);
+    }
+
+    #[test]
+    fn a_sequence_said_takes_its_beginning_from_the_default_chords() {
+        let keys: Keys = toml::from_str("open-tab = \"ctrl+shift+c>t\"\n").unwrap();
+        let struck = KeyEvent::pressed(Key::Letter('c'), Modifiers::CONTROL | Modifiers::SHIFT);
+
+        assert!(keys.of(Action::Copy).is_empty());
+        assert_eq!(keys.struck_by(&struck), None);
+        assert_eq!(
+            keys.bound()
+                .longer()
+                .map(|(strokes, action)| (strokes.to_string(), action))
+                .collect::<Vec<_>>(),
+            [("ctrl+shift+c>t".to_owned(), Action::OpenTab)]
+        );
+        assert_eq!(keys.of(Action::Paste), Keys::default().of(Action::Paste));
     }
 
     #[test]

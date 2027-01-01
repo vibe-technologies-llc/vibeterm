@@ -104,7 +104,10 @@ impl App {
             panes,
             pane: self.focused_pane(),
             over,
-            message: self.message.as_ref().map(|message| message.text.clone()),
+            message: self
+                .told_the_strokes()
+                .or_else(|| self.message.clone())
+                .map(|message| message.text),
         }
     }
 

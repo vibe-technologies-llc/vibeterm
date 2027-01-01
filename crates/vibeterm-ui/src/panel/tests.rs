@@ -271,6 +271,37 @@ fn an_action_is_found_by_striking_its_keys() {
 }
 
 #[test]
+fn several_strokes_are_shown_kept_and_found_by_the_first() {
+    let mut stand = Stand::new();
+
+    stand.config.keys = toml::from_str("search = [\"ctrl+a>c\", \"f3\"]\n").unwrap();
+
+    let mut panel = stand.panel();
+
+    stand.press_with(&mut panel, Key::Letter('a'), Modifiers::CONTROL);
+
+    assert_eq!(stand.keys(&panel), ["keys.search"]);
+
+    let around = stand.around();
+    let fields = panel.fields(&around);
+    let shown = fields[0].control.shown();
+
+    assert_eq!(shown, "ctrl+a>c  f3");
+
+    stand.take(&[Asked::Change(Change::of("cursor.blink", Said::Yes(true)))]);
+
+    assert_eq!(
+        stand.config.keys.of(Action::Search),
+        ["ctrl+a>c", "f3"].map(|bound| bound.parse().unwrap())
+    );
+
+    stand.press(&mut panel, Key::Escape);
+    stand.press_with(&mut panel, Key::Letter('c'), Modifiers::CONTROL);
+
+    assert_eq!(stand.keys(&panel), Vec::<String>::new());
+}
+
+#[test]
 fn a_click_does_what_it_is_on() {
     let mut stand = Stand::new();
 

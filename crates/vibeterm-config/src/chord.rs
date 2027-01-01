@@ -1,6 +1,5 @@
 use std::{cmp::Reverse, fmt, str::FromStr};
 
-use serde::{Deserialize, Serialize};
 use vibeterm_core::{Key, KeyEvent, Modifiers, Stroke};
 
 use crate::{Error, Result};
@@ -33,8 +32,7 @@ const NAMED: [(&str, Key); 18] = [
 ];
 const LAST_FUNCTION: u8 = 35;
 
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
-#[serde(try_from = "String", into = "String")]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Chord {
     pub held: Modifiers,
     pub key: Key,
@@ -158,20 +156,6 @@ impl FromStr for Chord {
         };
 
         Ok(Self { held, key })
-    }
-}
-
-impl TryFrom<String> for Chord {
-    type Error = Error;
-
-    fn try_from(text: String) -> Result<Self> {
-        text.parse()
-    }
-}
-
-impl From<Chord> for String {
-    fn from(chord: Chord) -> Self {
-        chord.to_string()
     }
 }
 

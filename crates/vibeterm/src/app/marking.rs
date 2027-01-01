@@ -61,7 +61,7 @@ impl App {
         }
 
         let Some(marked) = marked_by(event) else {
-            return event.modifiers.without_locks().bits() & !Modifiers::SHIFT.bits() == 0;
+            return is_for_marking(event);
         };
         let Some(shell) = self.shell() else {
             return false;
@@ -233,6 +233,11 @@ impl App {
         self.stage.touched(shell.pane);
         self.is_stale = true;
     }
+}
+
+pub(super) fn is_for_marking(event: &KeyEvent) -> bool {
+    marked_by(event).is_some()
+        || event.modifiers.without_locks().bits() & !Modifiers::SHIFT.bits() == 0
 }
 
 fn marked_by(event: &KeyEvent) -> Option<Marked> {

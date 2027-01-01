@@ -1,4 +1,4 @@
-use crate::{Action, Chord, Config, Keys, Settings};
+use crate::{Action, Config, Keys, Settings, Strokes};
 
 const MANUAL: &str = include_str!("../../../packaging/vibeterm-config.5");
 const README: &str = include_str!("../../../README.md");
@@ -46,7 +46,7 @@ fn manual_example(page: &str) -> Option<String> {
     )
 }
 
-fn taken_chords(toml_text: &str) -> Vec<(Action, Chord, Action)> {
+fn taken_chords(toml_text: &str) -> Vec<(Action, Strokes, Action)> {
     let defaults = Keys::default();
     let settings = Settings::parsed(toml_text).unwrap();
 
@@ -61,7 +61,12 @@ fn taken_chords(toml_text: &str) -> Vec<(Action, Chord, Action)> {
 
         for chord in settings.config.keys.of(action) {
             for &other in Action::ALL {
-                if other != action && defaults.of(other).contains(&chord) {
+                let is_begun = defaults
+                    .of(other)
+                    .iter()
+                    .any(|theirs| theirs.first() == chord.first());
+
+                if other != action && is_begun {
                     conflicts.push((action, chord, other));
                 }
             }
@@ -102,4 +107,11 @@ fn every_chord_in_the_readme_and_manual_examples_is_free_or_its_own_actions() {
     assert_eq!(breaking.len(), 1);
     assert_eq!(breaking[0].0, Action::OpenTab);
     assert_eq!(breaking[0].2, Action::FillTheTab);
+
+    let begun = taken_chords("[keys]\nopen-tab = \"ctrl+shift+t>ctrl+shift+c\"\n");
+    let takes = taken_chords("[keys]\nopen-tab = \"ctrl+shift+c>t\"\n");
+
+    assert!(begun.is_empty(), "{begun:?}");
+    assert_eq!(takes.len(), 1);
+    assert_eq!(takes[0].2, Action::Copy);
 }

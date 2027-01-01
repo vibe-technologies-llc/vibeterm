@@ -150,6 +150,8 @@ impl App {
                 interface_of(config, &self.house.fonts, &self.dress.typeface, faults);
         }
 
+        let has_new_bindings = before.keys != config.keys || before.send != config.send;
+
         if before.keys != config.keys {
             self.dress.bound = config.keys.bound();
         }
@@ -182,6 +184,10 @@ impl App {
 
         let restore = config.window.restore;
         let obeys = config.terminal.obeys_programs_inside;
+
+        if has_new_bindings {
+            self.stop_waiting();
+        }
 
         if has_new_font {
             self.write_anew();

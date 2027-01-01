@@ -15,7 +15,9 @@ mod migration;
 mod opacity;
 mod sent;
 mod stranger;
+mod strokes;
 mod themes;
+mod waiting;
 
 pub use crate::{
     bounded::{Length, Spacing, Thickness, WheelLines},
@@ -35,5 +37,7 @@ pub use crate::{
     opacity::Opacity,
     sent::Sent,
     stranger::Stranger,
+    strokes::Strokes,
     themes::Themes,
+    waiting::{Does, Next, Waiting},
 };

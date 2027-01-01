@@ -6,7 +6,7 @@ use std::{
 
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value};
 
-use crate::{Chord, Error, Result, Settings};
+use crate::{Error, Result, Settings, Strokes};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Said {
@@ -176,13 +176,17 @@ impl Change {
 }
 
 fn remove_every_spelling(table: &mut dyn toml_edit::TableLike, chord: &str) {
-    let Ok(wanted) = chord.parse::<Chord>() else {
+    let Ok(wanted) = chord.parse::<Strokes>() else {
         return;
     };
     let spellings: Vec<String> = table
         .iter()
         .map(|(spelled, _)| spelled.to_owned())
-        .filter(|spelled| spelled.parse::<Chord>().is_ok_and(|chord| chord == wanted))
+        .filter(|spelled| {
+            spelled
+                .parse::<Strokes>()
+                .is_ok_and(|strokes| strokes == wanted)
+        })
         .collect();
 
     for spelled in spellings {

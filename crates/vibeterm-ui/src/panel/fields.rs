@@ -3,14 +3,14 @@ use std::{borrow::Cow, iter};
 use vibeterm_config::{
     Action, Bell, Change, Chord, Config, CursorMotion, CursorShape, CursorSpeed, Dimming, FontSize,
     Hinting, HostColour, HostRule, Length, Menu, MenuItem, Opacity, PasteWarning, RightClick, Said,
-    ScrollbarShown, Spacing, TabStyle, Themes, Thickness, WheelLines,
+    ScrollbarShown, Spacing, Strokes, TabStyle, Themes, Thickness, WheelLines,
 };
 use vibeterm_theme::{Appearance, Theme};
 
 use super::{FAMILY, Section, Shown, Told};
 
 const FOLLOWS: &str = "One theme by day and one by night";
-const TO_BIND: &str = "Enter, then the keys; Backspace for none";
+const TO_BIND: &str = "Enter, then the keys; Backspace for none; several strokes in the file";
 const THEME: &str = "theme";
 const THE_FILE: &str = "The settings file";
 const PRESETS: [&str; 2] = ["Everything", "A short menu"];
@@ -182,7 +182,7 @@ pub enum Control {
     },
     Pick(Vec<String>, String),
     Text(String, &'static str),
-    Chords(Vec<Chord>),
+    Chords(Vec<Strokes>),
     Button(&'static str),
     Remove,
     Themes(Vec<usize>),
@@ -487,7 +487,7 @@ impl Field {
     }
 
     pub fn is_struck_by(&self, chord: Chord) -> bool {
-        matches!(&self.control, Control::Chords(chords) if chords.contains(&chord))
+        matches!(&self.control, Control::Chords(bound) if bound.iter().any(|strokes| strokes.first() == chord))
     }
 }
 

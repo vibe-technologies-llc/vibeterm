@@ -83,6 +83,10 @@ paths:
   Enter closes it, leaves the matches lit and takes the marker there, once they are in; Enter on nothing looks for the
   last again. `n` and `N` go on from the marker, and leaving the marking ends the search. The chord that searches is as
   it is anywhere.
+- **A sequence begins wherever a chord would have done something** (`counts_here`), and not where the first stroke belongs
+  to a field, to selecting by the keyboard or to the program. While it waits the corner shows the strokes struck, every key
+  is the sequence's, and a press of the pointer, the focus leaving the window, a question or another tab end it
+  (`stop_waiting`). Keys spent in it are not repeated into the program (`spent`). The panel shows sequences and records one stroke.
 - **A bell is seen or heard** (`bell`, `Ways`): a wash of the accent over the body of each pane shown that rang, the
   compositor's sound for any pane of the window, both or neither, and a flash where the sound cannot be had. `Bells` begins
   a flash no sooner than a third of a second after the last, which panes ringing during it join, so that no flood of bells

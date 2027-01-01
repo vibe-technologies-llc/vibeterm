@@ -256,6 +256,44 @@ fn what_was_searched_for_is_looked_for_again_after_the_field_is_escaped() {
 }
 
 #[test]
+fn a_sequence_of_strokes_opens_a_tab() {
+    let keys = "[keys]\nopen-tab = \"ctrl+a>c\"";
+    let Some(mut hosted) = Hosted::with_settings(keys) else {
+        return;
+    };
+
+    hosted.hands.say("tab=one; echo $tab > $OUT/first\n");
+    hosted.wait_for("first", |text| text == "one\n");
+
+    hosted.hands.strike("ctrl+a");
+    hosted.hands.strike("c");
+    hosted.hands.say("echo \"<$tab>\" > $OUT/second\n");
+    hosted.wait_for("second", |text| text == "<>\n");
+}
+
+#[test]
+fn nothing_struck_in_a_sequence_reaches_the_program() {
+    let bound = "[keys]\nopen-tab = \"ctrl+a>c\"\n[send]\n\"ctrl+a>ctrl+a\" = \"sent,\"";
+    let Some(mut hosted) = Hosted::running_with_terminal_settings(bound, KEEP_ALL_READ) else {
+        return;
+    };
+
+    hosted.wait_for("ready", |text| text == "ready");
+    hosted.wait_for_windows(1);
+
+    for second in ["x", "escape", "ctrl+a"] {
+        hosted.hands.strike("ctrl+a");
+        hosted.hands.strike(second);
+    }
+
+    hosted.hands.say("done");
+
+    let read = hosted.wait_for("read", |text| text.ends_with("done"));
+
+    assert_eq!(read, "sent,done");
+}
+
+#[test]
 fn a_menu_copies_and_pastes_and_keeps_its_keys_from_the_program() {
     let program = format!("yes abcdefg-wordy | head -c 6000 | tr '\\n' ' '; {KEEP_ALL_READ}");
     let Some(mut hosted) = Hosted::running(&program) else {

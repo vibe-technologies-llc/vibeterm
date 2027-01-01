@@ -55,6 +55,10 @@ pub enum Error {
     NotAFeature { text: String },
     #[error("`{text}` is not a key written as ctrl+shift+c")]
     NotAChord { text: String },
+    #[error("`{text}` is more strokes than four")]
+    TooManyStrokes { text: String },
+    #[error("`{text}` has a `>` with no key after it")]
+    StrokeMissing { text: String },
 }
 
 #[cfg(test)]
