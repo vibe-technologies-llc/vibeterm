@@ -71,6 +71,7 @@ pub struct Canvas {
     pub(crate) queue: QueueHandle<State>,
     pub(crate) acknowledged: Option<u32>,
     pub(crate) blurred: Option<BlurRect>,
+    pub(crate) is_under_kwin: bool,
     pub(crate) told: Option<Shown>,
 }
 
@@ -163,9 +164,7 @@ impl Canvas {
                     Some(blur) => {
                         let region = self.region();
 
-                        for (x, y, width, height) in
-                            rounded_rects(blur.left, blur.top, blur.width, blur.height, blur.radius)
-                        {
+                        for (x, y, width, height) in rects_to_blur(blur, self.is_under_kwin) {
                             region.add(x, y, width, height);
                         }
 
@@ -198,6 +197,18 @@ impl Canvas {
     fn region(&self) -> WlRegion {
         self.compositor.create_region(&self.queue, ())
     }
+}
+
+fn rects_to_blur(body: BlurRect, is_under_kwin: bool) -> Vec<(i32, i32, i32, i32)> {
+    let rounded_at = |left, top| rounded_rects(left, top, body.width, body.height, body.radius);
+
+    let mut rects = rounded_at(body.left, body.top);
+
+    if is_under_kwin && (body.left, body.top) != (0, 0) {
+        rects.extend(rounded_at(0, 0));
+    }
+
+    rects
 }
 
 fn rounded_rects(
@@ -243,7 +254,105 @@ fn rounded_rects(
 
 #[cfg(test)]
 mod tests {
-    use super::rounded_rects;
+    use super::{BlurRect, Margins, rects_to_blur, rounded_rects};
+
+    const WIDTH: i32 = 200;
+    const HEIGHT: i32 = 100;
+    const RADIUS: i32 = 12;
+
+    fn margins_of_windows() -> [Margins; 5] {
+        let floating = Margins::all(24);
+
+        [
+            floating,
+            Margins {
+                left: 0,
+                ..floating
+            },
+            Margins { top: 0, ..floating },
+            Margins {
+                right: 0,
+                bottom: 0,
+                ..floating
+            },
+            Margins::default(),
+        ]
+    }
+
+    fn body_within(margins: Margins) -> BlurRect {
+        BlurRect {
+            left: margins.left as i32,
+            top: margins.top as i32,
+            width: WIDTH,
+            height: HEIGHT,
+            radius: RADIUS as u32,
+        }
+    }
+
+    fn assert_straight_parts_are_covered(rects: &[(i32, i32, i32, i32)], origin: (i32, i32)) {
+        for row in 0..HEIGHT {
+            for column in 0..WIDTH {
+                let is_in_a_corner = !(RADIUS..WIDTH - RADIUS).contains(&column)
+                    && !(RADIUS..HEIGHT - RADIUS).contains(&row);
+                let (x, y) = (origin.0 + column, origin.1 + row);
+
+                let is_covered = rects.iter().any(|&(left, top, width, height)| {
+                    (left..left + width).contains(&x) && (top..top + height).contains(&y)
+                });
+
+                assert!(is_in_a_corner || is_covered, "{column}, {row} of the body");
+            }
+        }
+    }
+
+    #[test]
+    fn kwin_that_reads_the_region_from_the_frame_blurs_the_whole_body() {
+        for margins in margins_of_windows() {
+            let rects = rects_to_blur(body_within(margins), true);
+
+            assert_straight_parts_are_covered(&rects, (0, 0));
+        }
+    }
+
+    #[test]
+    fn kwin_that_reads_the_region_from_the_surface_blurs_the_whole_body() {
+        for margins in margins_of_windows() {
+            let body = body_within(margins);
+            let rects = rects_to_blur(body, true);
+
+            assert_straight_parts_are_covered(&rects, (body.left, body.top));
+        }
+    }
+
+    #[test]
+    fn elsewhere_than_in_kwin_the_region_is_the_body_alone() {
+        for margins in margins_of_windows() {
+            let body = body_within(margins);
+
+            assert_eq!(
+                rects_to_blur(body, false),
+                rounded_rects(body.left, body.top, WIDTH, HEIGHT, RADIUS as u32)
+            );
+        }
+    }
+
+    #[test]
+    fn a_blur_region_never_leaves_the_surface() {
+        for margins in margins_of_windows() {
+            let wide = WIDTH + (margins.left + margins.right) as i32;
+            let high = HEIGHT + (margins.top + margins.bottom) as i32;
+
+            for is_under_kwin in [false, true] {
+                let rects = rects_to_blur(body_within(margins), is_under_kwin);
+
+                assert!(
+                    rects.iter().all(|&(x, y, w, h)| {
+                        x >= 0 && y >= 0 && x + w <= wide && y + h <= high
+                    })
+                );
+            }
+        }
+    }
 
     #[test]
     fn a_square_blur_region_is_one_rectangle_over_the_body() {

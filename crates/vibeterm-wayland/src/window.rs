@@ -320,6 +320,7 @@ impl Window {
             queue: handle,
             acknowledged: None,
             blurred: None,
+            is_under_kwin: is_offered_by_kwin(&globals),
             told: None,
         };
 
@@ -724,6 +725,14 @@ impl Drop for Window {
 
         let _ = self.connection.flush();
     }
+}
+
+fn is_offered_by_kwin(globals: &GlobalList) -> bool {
+    globals.contents().with_list(|offered| {
+        offered
+            .iter()
+            .any(|global| global.interface == "org_kde_kwin_server_decoration_palette_manager")
+    })
 }
 
 fn bound_activation(globals: &GlobalList, queue: &EventQueue<State>) -> Option<XdgActivationV1> {

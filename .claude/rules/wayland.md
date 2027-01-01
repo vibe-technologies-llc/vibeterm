@@ -14,7 +14,9 @@ paths:
   where the window is maximized, tiled on that side or full screen, as do the rounded corners.
 - **Background blur** uses ext-background-effect-v1 (`Shown::blur_radius`), set with the frame's surface
   state only when blur is on and the window is see-through, over the body with its rounded corners and
-  without its shadow.
+  without its shadow. KWin up to 6.8.4 reads that region from the window's frame rather than the surface
+  (its 6.8 branch and master do not, and no release has that yet), and none says its version: under KWin, known by
+  `org_kde_kwin_server_decoration_palette_manager`, the body is also sent at the surface's corner.
 - **The buttons are the ones the compositor says it can do** (`wm_capabilities`).
 - **Scale is fractional**: the buffer is in whole pixels and a viewport fits it to the surface. Without
   the protocol, the whole number the compositor prefers.
